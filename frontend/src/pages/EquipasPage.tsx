@@ -7,6 +7,7 @@ import {
   getFuncoesProfissional,
   getProfissionaisEquipa,
   updateEquipa,
+  updateProfissional,
 } from '../services/equipaService';
 import { getViaturas } from '../services/viaturaService';
 import type {
@@ -60,6 +61,17 @@ const EquipasPage: React.FC = () => {
   const [aGuardarProfissional, setAGuardarProfissional] = useState(false);
   const [erroNovoProfissional, setErroNovoProfissional] = useState<string | null>(null);
 
+  // Edição inline de um profissional já existente (nome/função/contacto),
+  // mostrada no lugar da sua linha na lista de membros.
+  const [profissionalEditandoId, setProfissionalEditandoId] = useState<number | null>(null);
+  const [dadosEditarProfissional, setDadosEditarProfissional] = useState({
+    nome: '',
+    funcaoId: '',
+    contactoTelefonico: '',
+  });
+  const [aGuardarEdicaoProfissional, setAGuardarEdicaoProfissional] = useState(false);
+  const [erroEdicaoProfissional, setErroEdicaoProfissional] = useState<string | null>(null);
+
   // Carrega em paralelo as equipas, as viaturas (para as associar por
   // equipa_codigo) e a lista de profissionais disponíveis para seleção de
   // membros. Usa allSettled para que a falha de uma chamada não impeça as
@@ -99,6 +111,7 @@ const EquipasPage: React.FC = () => {
     setDadosFormulario({ codigo: '', designacao: '', membros: [] });
     setErroEquipa(null);
     fecharFormularioNovoProfissional();
+    fecharEdicaoProfissional();
     setModalAberto(true);
   };
 
@@ -113,6 +126,7 @@ const EquipasPage: React.FC = () => {
     });
     setErroEquipa(null);
     fecharFormularioNovoProfissional();
+    fecharEdicaoProfissional();
     setModalAberto(true);
   };
 
@@ -151,6 +165,7 @@ const EquipasPage: React.FC = () => {
     setModalAberto(false);
     setErroEquipa(null);
     fecharFormularioNovoProfissional();
+    fecharEdicaoProfissional();
   };
 
   // Adiciona ou remove um profissional da lista de membros selecionados no
@@ -204,6 +219,66 @@ const EquipasPage: React.FC = () => {
       );
     } finally {
       setAGuardarProfissional(false);
+    }
+  };
+
+  // Abre a edição inline de um profissional já existente, substituindo a sua
+  // linha na lista de membros por um formulário pré-preenchido.
+  const abrirEdicaoProfissional = (profissional: ProfissionalEquipa) => {
+    fecharFormularioNovoProfissional();
+    setProfissionalEditandoId(profissional.id);
+    const funcao = funcoes.find((f) => f.designacao === profissional.funcao);
+    setDadosEditarProfissional({
+      nome: profissional.nome,
+      funcaoId: funcao ? String(funcao.id) : '',
+      contactoTelefonico: profissional.contactoTelefonico ?? '',
+    });
+    setErroEdicaoProfissional(null);
+  };
+
+  // Repõe o estado de edição de profissional, sem alterar nada.
+  const fecharEdicaoProfissional = () => {
+    setProfissionalEditandoId(null);
+    setDadosEditarProfissional({ nome: '', funcaoId: '', contactoTelefonico: '' });
+    setErroEdicaoProfissional(null);
+  };
+
+  // Grava as alterações ao profissional em edição e atualiza a lista local
+  // (equipas já carregadas mantêm o nome/função antigos até serem
+  // recarregadas, mas o seletor de membros deste modal reflete já o valor novo).
+  const guardarEdicaoProfissional = async () => {
+    if (profissionalEditandoId === null) return;
+    const nome = dadosEditarProfissional.nome.trim();
+    if (!nome) {
+      setErroEdicaoProfissional('Indica o nome do profissional.');
+      return;
+    }
+    if (!dadosEditarProfissional.funcaoId) {
+      setErroEdicaoProfissional('Seleciona a função clínica do profissional.');
+      return;
+    }
+
+    setErroEdicaoProfissional(null);
+    setAGuardarEdicaoProfissional(true);
+    try {
+      const atualizado = await updateProfissional(profissionalEditandoId, {
+        nome,
+        funcaoId: Number(dadosEditarProfissional.funcaoId),
+        contactoTelefonico: dadosEditarProfissional.contactoTelefonico.trim() || null,
+      });
+      setProfissionais((atuais) =>
+        atuais
+          .map((profissional) => (profissional.id === atualizado.id ? atualizado : profissional))
+          .sort((a, b) => a.nome.localeCompare(b.nome, 'pt')),
+      );
+      fecharEdicaoProfissional();
+    } catch (erro) {
+      console.error('Falha ao editar profissional:', erro);
+      setErroEdicaoProfissional(
+        erro instanceof Error ? erro.message : 'Não foi possível guardar as alterações.',
+      );
+    } finally {
+      setAGuardarEdicaoProfissional(false);
     }
   };
 
@@ -529,28 +604,115 @@ const EquipasPage: React.FC = () => {
                         <div className="border rounded p-3 d-flex flex-column gap-2">
                           {profissionais.map((profissional) => {
                             const selecionado = dadosFormulario.membros.includes(profissional.id);
+
+                            if (profissionalEditandoId === profissional.id) {
+                              return (
+                                <div key={profissional.id} className="row g-2 align-items-end">
+                                  <div className="col-12 col-md-5">
+                                    <input
+                                      className="form-control form-control-sm"
+                                      value={dadosEditarProfissional.nome}
+                                      onChange={(evento) =>
+                                        setDadosEditarProfissional((atual) => ({
+                                          ...atual,
+                                          nome: evento.target.value,
+                                        }))
+                                      }
+                                      aria-label="Nome do profissional"
+                                    />
+                                  </div>
+                                  <div className="col-12 col-md-3">
+                                    <select
+                                      className="form-select form-select-sm"
+                                      value={dadosEditarProfissional.funcaoId}
+                                      onChange={(evento) =>
+                                        setDadosEditarProfissional((atual) => ({
+                                          ...atual,
+                                          funcaoId: evento.target.value,
+                                        }))
+                                      }
+                                      aria-label="Função clínica do profissional"
+                                    >
+                                      <option value="">Selecionar...</option>
+                                      {funcoes.map((funcao) => (
+                                        <option key={funcao.id} value={funcao.id}>{funcao.designacao}</option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                  <div className="col-12 col-md-4 d-flex gap-2">
+                                    <input
+                                      className="form-control form-control-sm"
+                                      value={dadosEditarProfissional.contactoTelefonico}
+                                      onChange={(evento) =>
+                                        setDadosEditarProfissional((atual) => ({
+                                          ...atual,
+                                          contactoTelefonico: evento.target.value,
+                                        }))
+                                      }
+                                      placeholder="Telefone"
+                                      aria-label="Telefone do profissional"
+                                    />
+                                  </div>
+                                  {erroEdicaoProfissional && (
+                                    <div className="col-12">
+                                      <div className="alert alert-danger small mb-0 py-1">{erroEdicaoProfissional}</div>
+                                    </div>
+                                  )}
+                                  <div className="col-12 d-flex justify-content-end gap-2">
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm btn-outline-secondary"
+                                      onClick={fecharEdicaoProfissional}
+                                      disabled={aGuardarEdicaoProfissional}
+                                    >
+                                      Cancelar
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm btn-success"
+                                      onClick={guardarEdicaoProfissional}
+                                      disabled={aGuardarEdicaoProfissional}
+                                    >
+                                      {aGuardarEdicaoProfissional ? 'A guardar...' : 'Guardar'}
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            }
+
                             return (
-                              <label
+                              <div
                                 key={profissional.id}
-                                className="form-check d-flex align-items-center gap-2 mb-0"
+                                className="d-flex align-items-center justify-content-between gap-2"
                               >
-                                <input
-                                  className="form-check-input mt-0"
-                                  type="checkbox"
-                                  checked={selecionado}
-                                  // Um profissional inativo só fica desativado (não selecionável)
-                                  // se ainda não for membro; se já estiver selecionado, mantém-se
-                                  // editável para que seja possível remover a associação.
-                                  disabled={!profissional.ativo && !selecionado}
-                                  onChange={(evento) =>
-                                    alternarMembro(profissional.id, evento.target.checked)
-                                  }
-                                />
-                                <span className="form-check-label">
-                                  {profissional.nome} — {profissional.funcao}
-                                  {!profissional.ativo && ' (inativo)'}
-                                </span>
-                              </label>
+                                <label className="form-check d-flex align-items-center gap-2 mb-0 flex-grow-1">
+                                  <input
+                                    className="form-check-input mt-0"
+                                    type="checkbox"
+                                    checked={selecionado}
+                                    // Um profissional inativo só fica desativado (não selecionável)
+                                    // se ainda não for membro; se já estiver selecionado, mantém-se
+                                    // editável para que seja possível remover a associação.
+                                    disabled={!profissional.ativo && !selecionado}
+                                    onChange={(evento) =>
+                                      alternarMembro(profissional.id, evento.target.checked)
+                                    }
+                                  />
+                                  <span className="form-check-label">
+                                    {profissional.nome} — {profissional.funcao}
+                                    {!profissional.ativo && ' (inativo)'}
+                                  </span>
+                                </label>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-outline-secondary"
+                                  onClick={() => abrirEdicaoProfissional(profissional)}
+                                  aria-label={`Editar ${profissional.nome}`}
+                                  title={`Editar ${profissional.nome}`}
+                                >
+                                  <i className="bi bi-pencil"></i>
+                                </button>
+                              </div>
                             );
                           })}
                         </div>

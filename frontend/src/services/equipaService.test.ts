@@ -41,7 +41,12 @@ describe('equipaService', () => {
       body: JSON.stringify(dados),
     });
 
-    await getProfissionaisEquipa();
+    apiFetchMock.mockResolvedValueOnce([
+      { id: 4, nome: 'Enf. Ana', funcao: 'Enfermeiro', ativo: true, contacto_telefonico: '912345678' },
+    ]);
+    await expect(getProfissionaisEquipa()).resolves.toEqual([
+      { id: 4, nome: 'Enf. Ana', funcao: 'Enfermeiro', ativo: true, contactoTelefonico: '912345678' },
+    ]);
     expect(apiFetchMock).toHaveBeenLastCalledWith('/equipas/profissionais');
   });
 });

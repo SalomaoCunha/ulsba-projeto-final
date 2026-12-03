@@ -12,9 +12,30 @@ export async function getEquipas(): Promise<Equipa[]> {
   return apiFetch<Equipa[]>('/equipas');
 }
 
+// O backend devolve contacto_telefonico em snake_case; a app usa camelCase
+// (tal como o resto de ProfissionalEquipa/DadosProfissional).
+interface ProfissionalEquipaBruto {
+  id: number;
+  nome: string;
+  funcao: string;
+  ativo: boolean;
+  contacto_telefonico: string | null;
+}
+
+function mapearProfissional(bruto: ProfissionalEquipaBruto): ProfissionalEquipa {
+  return {
+    id: bruto.id,
+    nome: bruto.nome,
+    funcao: bruto.funcao,
+    ativo: bruto.ativo,
+    contactoTelefonico: bruto.contacto_telefonico,
+  };
+}
+
 // Lista os profissionais disponíveis para integrar equipas (para seleção em formulários).
 export async function getProfissionaisEquipa(): Promise<ProfissionalEquipa[]> {
-  return apiFetch<ProfissionalEquipa[]>('/equipas/profissionais');
+  const brutos = await apiFetch<ProfissionalEquipaBruto[]>('/equipas/profissionais');
+  return brutos.map(mapearProfissional);
 }
 
 // Lista as funções clínicas de referência (médico, enfermeiro, …), para o
@@ -25,7 +46,7 @@ export async function getFuncoesProfissional(): Promise<FuncaoProfissional[]> {
 
 // Cria um novo profissional de raiz — até agora só existiam via seed da BD.
 export async function createProfissional(dados: DadosProfissional): Promise<ProfissionalEquipa> {
-  return apiFetch<ProfissionalEquipa>('/equipas/profissionais', {
+  const bruto = await apiFetch<ProfissionalEquipaBruto>('/equipas/profissionais', {
     method: 'POST',
     body: JSON.stringify({
       nome: dados.nome,
@@ -33,6 +54,23 @@ export async function createProfissional(dados: DadosProfissional): Promise<Prof
       contacto_telefonico: dados.contactoTelefonico,
     }),
   });
+  return mapearProfissional(bruto);
+}
+
+// Atualiza nome, função clínica e/ou contacto de um profissional já existente.
+export async function updateProfissional(
+  profissionalId: number,
+  dados: DadosProfissional,
+): Promise<ProfissionalEquipa> {
+  const bruto = await apiFetch<ProfissionalEquipaBruto>(`/equipas/profissionais/${profissionalId}`, {
+    method: 'PUT',
+    body: JSON.stringify({
+      nome: dados.nome,
+      funcao_id: dados.funcaoId,
+      contacto_telefonico: dados.contactoTelefonico,
+    }),
+  });
+  return mapearProfissional(bruto);
 }
 
 export async function createEquipa(dados: DadosEquipa): Promise<Equipa> {

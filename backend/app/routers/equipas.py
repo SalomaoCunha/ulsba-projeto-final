@@ -7,7 +7,7 @@ from app.schemas import (
     EquipaCriarEditar,
     EquipaResumo,
     FuncaoProfissionalResumo,
-    ProfissionalCriar,
+    ProfissionalCriarEditar,
     ProfissionalEquipaResumo,
 )
 
@@ -184,7 +184,7 @@ def listar_profissionais(conn=Depends(get_conn), utilizador: dict = Depends(get_
     # por equipa, é a lista "candidata" completa.
     return conn.execute(
         """
-        SELECT p.id, p.nome, f.designacao AS funcao, p.ativo
+        SELECT p.id, p.nome, f.designacao AS funcao, p.ativo, p.contacto_telefonico
         FROM profissional p
         JOIN funcao_profissional f ON f.id = p.funcao_id
         ORDER BY p.ativo DESC, p.nome
@@ -203,7 +203,7 @@ def listar_funcoes(conn=Depends(get_conn), utilizador: dict = Depends(get_curren
 
 @router.post("/profissionais", response_model=ProfissionalEquipaResumo, status_code=201)
 def criar_profissional(
-    dados: ProfissionalCriar,
+    dados: ProfissionalCriarEditar,
     conn=Depends(get_conn),
     utilizador: dict = Depends(get_current_user),
 ):
@@ -223,12 +223,47 @@ def criar_profissional(
 
     return conn.execute(
         """
-        SELECT p.id, p.nome, f.designacao AS funcao, p.ativo
+        SELECT p.id, p.nome, f.designacao AS funcao, p.ativo, p.contacto_telefonico
         FROM profissional p
         JOIN funcao_profissional f ON f.id = p.funcao_id
         WHERE p.id = %s
         """,
         (novo_id,),
+    ).fetchone()
+
+
+@router.put("/profissionais/{profissional_id}", response_model=ProfissionalEquipaResumo)
+def editar_profissional(
+    profissional_id: int,
+    dados: ProfissionalCriarEditar,
+    conn=Depends(get_conn),
+    utilizador: dict = Depends(get_current_user),
+):
+    # Até agora só era possível criar um profissional, nunca corrigir o nome,
+    # a função clínica ou o contacto depois de criado.
+    try:
+        cursor = conn.execute(
+            """
+            UPDATE profissional
+            SET nome = %s, funcao_id = %s, contacto_telefonico = %s
+            WHERE id = %s
+            """,
+            (dados.nome.strip(), dados.funcao_id, dados.contacto_telefonico, profissional_id),
+        )
+    except ForeignKeyViolation as erro:
+        raise HTTPException(status_code=400, detail="Função clínica inválida.") from erro
+
+    if cursor.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Profissional não encontrado.")
+
+    return conn.execute(
+        """
+        SELECT p.id, p.nome, f.designacao AS funcao, p.ativo, p.contacto_telefonico
+        FROM profissional p
+        JOIN funcao_profissional f ON f.id = p.funcao_id
+        WHERE p.id = %s
+        """,
+        (profissional_id,),
     ).fetchone()
 
 
