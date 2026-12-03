@@ -20,7 +20,6 @@ export interface Viatura {
   estado: EstadoViatura;
   data_ultima_revisao: string | null;
   periodicidade_revisao_meses: number | null;
-  equipa_codigo: string | null;
 }
 
 // Período em que uma viatura está indisponível (ex.: manutenção), usado para

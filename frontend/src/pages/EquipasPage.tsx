@@ -8,14 +8,12 @@ import {
   getProfissionaisEquipa,
   updateEquipa,
 } from '../services/equipaService';
-import { getViaturas } from '../services/viaturaService';
 import type {
   DadosEquipa,
   Equipa,
   FuncaoProfissional,
   ProfissionalEquipa,
 } from '../types/equipa';
-import type { Viatura } from '../types/viatura';
 import EcraCarregamento from '../components/EcraCarregamento';
 import ModalConfirmacao from '../components/ModalConfirmacao';
 import { comAtrasoMinimo } from '../utils/comAtrasoMinimo';
@@ -27,11 +25,10 @@ interface FormularioEquipa {
 }
 
 // Página de gestão de Equipas: lista as equipas existentes em cartões (com os
-// seus membros e viaturas associadas), permite criar/editar equipas num modal
+// seus membros), permite criar/editar equipas num modal
 // e apagar (ou desativar, se tiver histórico) uma equipa.
 const EquipasPage: React.FC = () => {
   const [equipas, setEquipas] = useState<Equipa[]>([]);
-  const [viaturas, setViaturas] = useState<Viatura[]>([]);
   const [profissionais, setProfissionais] = useState<ProfissionalEquipa[]>([]);
   const [funcoes, setFuncoes] = useState<FuncaoProfissional[]>([]);
   const [carregando, setCarregando] = useState(true);
@@ -60,15 +57,12 @@ const EquipasPage: React.FC = () => {
   const [aGuardarProfissional, setAGuardarProfissional] = useState(false);
   const [erroNovoProfissional, setErroNovoProfissional] = useState<string | null>(null);
 
-  // Carrega em paralelo as equipas, as viaturas (para as associar por
-  // equipa_codigo) e a lista de profissionais disponíveis para seleção de
-  // membros. Usa allSettled para que a falha de uma chamada não impeça as
-  // outras de carregar; a falha em profissionais fica também visível no form.
+  // Carrega equipas, profissionais disponíveis e funções clínicas.
+  // A frota é independente das equipas e não é carregada neste ecrã.
   useEffect(() => {
     comAtrasoMinimo(
       Promise.allSettled([
         getEquipas().then(setEquipas).catch((erro) => console.error('Falha ao carregar equipas:', erro)),
-        getViaturas().then(setViaturas).catch((erro) => console.error('Falha ao carregar viaturas:', erro)),
         getProfissionaisEquipa()
           .then(setProfissionais)
           .catch((erro) => {
@@ -81,17 +75,6 @@ const EquipasPage: React.FC = () => {
       ]),
     ).finally(() => setCarregando(false));
   }, []);
-
-  // Viaturas atualmente atribuídas a esta equipa (associação feita pelo
-  // código da equipa, não pelo id).
-  const viaturasDaEquipa = (equipa: Equipa) => {
-    return viaturas.filter((viatura) => viatura.equipa_codigo === equipa.codigo);
-  };
-
-  // Viaturas sem qualquer equipa atribuída, mostradas num cartão separado.
-  const viaturasSemEquipa = () => {
-    return viaturas.filter((viatura) => viatura.equipa_codigo === null);
-  };
 
   // Abre o modal em modo "criação": limpa o formulário e o id de edição.
   const abrirNovaEquipa = () => {
@@ -261,7 +244,7 @@ const EquipasPage: React.FC = () => {
       <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
         <div>
           <h1 className="h4 fw-bold text-dark mb-1">Equipas</h1>
-          <p className="text-muted mb-0 small">Gestão de equipas, profissionais e viaturas associadas</p>
+          <p className="text-muted mb-0 small">Gestão de equipas e respetivos profissionais</p>
         </div>
         <button
           type="button"
@@ -339,33 +322,10 @@ const EquipasPage: React.FC = () => {
                 )}
               </div>
 
-              <div>
-                <p className="text-muted small fw-medium mb-1">Viaturas</p>
-                {viaturasDaEquipa(equipa).map((viatura) => (
-                  <div key={viatura.id} className="small mb-1">
-                    <span className="fw-medium">{viatura.matricula}</span> — {viatura.designacao ?? 'Sem designação'} ({viatura.estado})
-                  </div>
-                ))}
-              </div>
-
             </div>
           </div>
         ))}
       </div>
-
-      {/* Cartão "Sem equipa atribuída" */}
-      {viaturasSemEquipa().length > 0 && (
-        <div className="mt-3">
-          <div className="ulsba-card">
-            <p className="text-muted small fw-medium mb-1">Sem equipa atribuída</p>
-            {viaturasSemEquipa().map((viatura) => (
-              <div key={viatura.id} className="small mb-1">
-                <span className="fw-medium">{viatura.matricula}</span> — {viatura.designacao ?? 'Sem designação'} ({viatura.estado})
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
 
       {/* Modal de criação/edição de equipa, construído manualmente com classes
           Bootstrap (em vez do componente <Modal> do react-bootstrap) para

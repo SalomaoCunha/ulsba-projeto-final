@@ -6,6 +6,12 @@
 **Tecnologias previstas:** PostgreSQL 16, PostGIS 3, API FastAPI e frontend React/TypeScript  
 **Âmbito:** modelo conceptual, modelo lógico, dicionário de dados e regras de integridade.
 
+> **Atualização de 02/12/2026 — feedback da Prof. Teresa Godinho:** a coluna
+> `equipa.viatura_habitual_id` deixa de existir a partir da migração `0010`.
+> As referências a viaturas em `volta` continuam e representam uma atribuição
+> por volta, independente da equipa. As contagens de atributos da versão 1.1
+> são históricas e não incluem esta remoção.
+
 > **Estado da proposta:** este documento descreve o desenho de dados a validar e implementar. Não atesta que as tabelas, restrições, rotinas ou migrações tenham sido executadas. As regras clínicas e operacionais ainda pendentes de validação pela ULSBA continuam identificadas como provisórias, conforme `docs/requisitos.md`.
 
 ---
@@ -42,7 +48,7 @@ A documentação final dos requisitos distingue pedidos de interface de obrigaç
 | Detalhe da volta num **único ecrã, sem submenus** | Consultas às voltas, paragens, visitas e ocorrências; **o histórico persiste** mesmo sem separador dedicado | RF43–RF45 |
 | Criar volta a partir do calendário, mantendo painel e campos do rascunho | `volta.data` e `volta.estado`; recursos e horários opcionais no rascunho; confirmação com equipa, viatura, horários e >=1 visita | RF43, RF50 |
 | Viaturas com «Agendar» manutenção/indisponibilidade | `viatura_indisponibilidade` guarda intervalos; disponibilidade deve consultar reserva e bloqueios | RF20, RF48, RF50 |
-| Ecrã **Equipas** mostra composição e viatura habitual | `equipa_membro` e `equipa.viatura_habitual_id`, sem confundir a viatura habitual com `volta.viatura_id` | RF24, RF52 |
+| Ecrã **Equipas** mostra composição de profissionais; a viatura é escolhida por volta | `equipa_membro` e `volta.viatura_id` (migração `0010`, feedback de 02/12/2026) | RF24, RF52 |
 | Duração prevista decorre da **complexidade**, não da urgência | `duracao_padrao_complexidade` versionada; `avaliacao_complexidade` independente de `avaliacao_triagem` e `registo_pps` | RF10–RF14, RF39 |
 | Relatório de impressão da volta (*Should*) | Consultas dos dados existentes, com campos nulos claramente apresentados; **não exige uma nova tabela** | RF51 |
 
@@ -218,7 +224,7 @@ As cardinalidades seguintes indicam as relações de negócio **propostas**. Qua
 | `equipa_membro` | Compõe | `equipa` | N:1 |
 | `profissional` | Cumpre escala | `escala_profissional` | 1:N |
 | `escala_profissional` | Escalado em | `equipa` | N:1 |
-| `equipa` | Utiliza habitualmente | `viatura` | N:0..1 |
+
 | `viatura` | Tem indisponibilidade | `viatura_indisponibilidade` | 1:N |
 | `viatura` | Tem bloqueio de agenda | `viatura_bloqueio` | 1:N |
 | `equipa` | Executa volta | `volta` | 1:N |
@@ -517,7 +523,6 @@ erDiagram
         integer id PK
         varchar codigo UK
         varchar designacao
-        integer viatura_habitual_id FK
         boolean ativa
         timestamptz criada_em
     }
@@ -702,7 +707,6 @@ erDiagram
     UTILIZADOR o|--o{ VIATURA_BLOQUEIO : "criado_por"
     UTILIZADOR o|--o| PROFISSIONAL : "utilizador_id"
     FUNCAO_PROFISSIONAL ||--o{ PROFISSIONAL : "funcao_id"
-    VIATURA o|--o{ EQUIPA : "viatura_habitual_id"
     EQUIPA ||--o{ EQUIPA_MEMBRO : "equipa_id"
     PROFISSIONAL ||--o{ EQUIPA_MEMBRO : "profissional_id"
     PROFISSIONAL ||--o{ ESCALA_PROFISSIONAL : "profissional_id"
@@ -764,7 +768,6 @@ erDiagram
     }
     EQUIPA {
         integer id PK
-        integer viatura_habitual_id FK
     }
     VIATURA {
         integer id PK
@@ -790,7 +793,6 @@ erDiagram
     CONCELHO ||--o{ LOCAL : "concelho_id"
     LOCAL ||--o{ UTENTE : "local"
     UTILIZADOR ||--o{ UTENTE : "criado_por"
-    VIATURA o|--o{ EQUIPA : "viatura_habitual_id"
     UTENTE ||--o{ VISITA : "utente"
     EQUIPA o|--o{ VOLTA : "equipa_id"
     VIATURA o|--o{ VOLTA : "viatura_id"
@@ -923,7 +925,6 @@ erDiagram
     }
     EQUIPA {
         integer id PK
-        integer viatura_habitual_id FK
     }
     EQUIPA_MEMBRO {
         integer id PK
@@ -954,7 +955,6 @@ erDiagram
     PROFISSIONAL ||--o{ EQUIPA_MEMBRO : "profissional"
     EQUIPA ||--o{ ESCALA_PROFISSIONAL : "equipa"
     PROFISSIONAL ||--o{ ESCALA_PROFISSIONAL : "profissional"
-    VIATURA o|--o{ EQUIPA : "viatura_habitual_id"
     VIATURA ||--o{ VIATURA_INDISPONIBILIDADE : "viatura"
     UTILIZADOR ||--o{ VIATURA_INDISPONIBILIDADE : "criada_por"
     VIATURA ||--o{ VIATURA_BLOQUEIO : "viatura"
@@ -1116,7 +1116,7 @@ erDiagram
 | `viatura_indisponibilidade` | Períodos em que uma viatura não pode ser usada (revisão, reparação, outro). | `viatura`, `utilizador` |
 | `viatura_bloqueio` | Bloqueios de agenda de uma viatura por intervalo de dias (manutenção ou indisponibilidade pontual), usados para a excluir da Agenda/painel de construção de rota nesses dias. | `viatura`, `utilizador` |
 | `profissional` | Profissional de saúde com a sua função clínica. | `utilizador`, `funcao_profissional` |
-| `equipa` | Equipa com código próprio (A, B, C, …) e viatura habitual opcional. | `viatura` |
+| `equipa` | Equipa com código próprio, sem afetação habitual de viatura. | `equipa_membro` |
 | `equipa_membro` | Composição de uma equipa ao longo do tempo: que profissional pertence a que equipa e em que período. | `equipa`, `profissional` |
 | `escala_profissional` | Escala de serviço efetiva por profissional e equipa, distinta da mera pertença à equipa. | `profissional`, `equipa`, `utilizador` |
 | `local` | Local onde o utente se encontra ou de onde as equipas partem (domicílio, lar, unidade, base). | `concelho` |
@@ -1592,7 +1592,7 @@ Profissional de saúde com a sua função clínica. Pode ou não ter conta de ut
 
 #### `equipa`
 
-Equipa com código próprio (A, B, C, …) e viatura habitual opcional. A composição varia no tempo (equipa_membro).
+Equipa com código próprio (A, B, C, …), sem viatura fixa. A composição varia no tempo (equipa_membro).
 
 **Rastreabilidade:** RF20, RF24, RF52, RNF10. **Sensibilidade:** Dados operacionais (sem dados pessoais).
 
@@ -1601,7 +1601,6 @@ Equipa com código próprio (A, B, C, …) e viatura habitual opcional. A compos
 | `id` | `integer` | PK, NN, IDENTITY | Identificador técnico (chave primária gerada pela base de dados). |
 | `codigo` | `varchar(5)` | NN, UQ | Código legível da equipa (A, B, C, …). |
 | `designacao` | `varchar(80)` | NULL permitido | Designação opcional. |
-| `viatura_habitual_id` | `integer` | FK → `viatura` | Viatura habitualmente associada. Pode diferir da usada numa volta concreta (RF52). |
 | `ativa` | `boolean` | NN, DEF `true` | Equipa em atividade. |
 | `criada_em` | `timestamptz` | NN, DEF `now()` | Instante de criação do registo. |
 
