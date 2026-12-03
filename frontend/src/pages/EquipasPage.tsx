@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   createEquipa,
+  createFuncaoProfissional,
   createProfissional,
   deleteEquipa,
   getEquipas,
@@ -71,6 +72,14 @@ const EquipasPage: React.FC = () => {
   });
   const [aGuardarEdicaoProfissional, setAGuardarEdicaoProfissional] = useState(false);
   const [erroEdicaoProfissional, setErroEdicaoProfissional] = useState<string | null>(null);
+
+  // Criação inline de uma nova função clínica, a partir do seletor de função
+  // do formulário "Novo profissional" ou do de edição — a equipa não se
+  // limita a médicos/enfermeiros (psicólogos, fisioterapeutas, etc.).
+  const [modoNovaFuncao, setModoNovaFuncao] = useState<'criar' | 'editar' | null>(null);
+  const [novaFuncaoDesignacao, setNovaFuncaoDesignacao] = useState('');
+  const [aGuardarFuncao, setAGuardarFuncao] = useState(false);
+  const [erroNovaFuncao, setErroNovaFuncao] = useState<string | null>(null);
 
   // Carrega em paralelo as equipas, as viaturas (para as associar por
   // equipa_codigo) e a lista de profissionais disponíveis para seleção de
@@ -184,6 +193,45 @@ const EquipasPage: React.FC = () => {
     setModoCriarProfissional(false);
     setDadosNovoProfissional({ nome: '', funcaoId: '', contactoTelefonico: '' });
     setErroNovoProfissional(null);
+    fecharNovaFuncao();
+  };
+
+  // Repõe a criação inline de função clínica ao estado inicial e esconde-a.
+  const fecharNovaFuncao = () => {
+    setModoNovaFuncao(null);
+    setNovaFuncaoDesignacao('');
+    setErroNovaFuncao(null);
+  };
+
+  // Cria uma função clínica a partir do seletor de função de qualquer um dos
+  // dois formulários (novo profissional ou edição) e já a seleciona nesse
+  // formulário, poupando o passo de voltar a abrir o seletor.
+  const criarFuncaoInline = async () => {
+    const designacao = novaFuncaoDesignacao.trim();
+    if (!designacao) {
+      setErroNovaFuncao('Indica o nome da função.');
+      return;
+    }
+
+    setErroNovaFuncao(null);
+    setAGuardarFuncao(true);
+    try {
+      const criada = await createFuncaoProfissional(designacao);
+      setFuncoes((atuais) =>
+        [...atuais, criada].sort((a, b) => a.designacao.localeCompare(b.designacao, 'pt')),
+      );
+      if (modoNovaFuncao === 'criar') {
+        setDadosNovoProfissional((atual) => ({ ...atual, funcaoId: String(criada.id) }));
+      } else if (modoNovaFuncao === 'editar') {
+        setDadosEditarProfissional((atual) => ({ ...atual, funcaoId: String(criada.id) }));
+      }
+      fecharNovaFuncao();
+    } catch (erro) {
+      console.error('Falha ao criar função clínica:', erro);
+      setErroNovaFuncao(erro instanceof Error ? erro.message : 'Não foi possível criar a função.');
+    } finally {
+      setAGuardarFuncao(false);
+    }
   };
 
   // Cria um profissional de raiz (não existia nenhuma via de o fazer na app —
@@ -241,6 +289,7 @@ const EquipasPage: React.FC = () => {
     setProfissionalEditandoId(null);
     setDadosEditarProfissional({ nome: '', funcaoId: '', contactoTelefonico: '' });
     setErroEdicaoProfissional(null);
+    fecharNovaFuncao();
   };
 
   // Grava as alterações ao profissional em edição e atualiza a lista local
@@ -559,6 +608,46 @@ const EquipasPage: React.FC = () => {
                                   <option key={funcao.id} value={funcao.id}>{funcao.designacao}</option>
                                 ))}
                               </select>
+                              {modoNovaFuncao === 'criar' ? (
+                                <div className="d-flex gap-1 mt-1">
+                                  <input
+                                    className="form-control form-control-sm"
+                                    value={novaFuncaoDesignacao}
+                                    onChange={(evento) => setNovaFuncaoDesignacao(evento.target.value)}
+                                    placeholder="Ex.: Psicólogo"
+                                    aria-label="Designação da nova função"
+                                    autoFocus
+                                  />
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-success"
+                                    onClick={criarFuncaoInline}
+                                    disabled={aGuardarFuncao}
+                                  >
+                                    {aGuardarFuncao ? '...' : 'OK'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-outline-secondary"
+                                    onClick={fecharNovaFuncao}
+                                    disabled={aGuardarFuncao}
+                                    aria-label="Cancelar nova função"
+                                  >
+                                    <i className="bi bi-x"></i>
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="btn btn-link btn-sm p-0 mt-1"
+                                  onClick={() => setModoNovaFuncao('criar')}
+                                >
+                                  + Nova função
+                                </button>
+                              )}
+                              {modoNovaFuncao === 'criar' && erroNovaFuncao && (
+                                <div className="small text-danger mt-1">{erroNovaFuncao}</div>
+                              )}
                             </div>
                             <div className="col-12 col-md-4">
                               <label htmlFor="novo-profissional-contacto" className="form-label small text-muted mb-1">
@@ -638,6 +727,46 @@ const EquipasPage: React.FC = () => {
                                         <option key={funcao.id} value={funcao.id}>{funcao.designacao}</option>
                                       ))}
                                     </select>
+                                    {modoNovaFuncao === 'editar' ? (
+                                      <div className="d-flex gap-1 mt-1">
+                                        <input
+                                          className="form-control form-control-sm"
+                                          value={novaFuncaoDesignacao}
+                                          onChange={(evento) => setNovaFuncaoDesignacao(evento.target.value)}
+                                          placeholder="Ex.: Psicólogo"
+                                          aria-label="Designação da nova função"
+                                          autoFocus
+                                        />
+                                        <button
+                                          type="button"
+                                          className="btn btn-sm btn-success"
+                                          onClick={criarFuncaoInline}
+                                          disabled={aGuardarFuncao}
+                                        >
+                                          {aGuardarFuncao ? '...' : 'OK'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="btn btn-sm btn-outline-secondary"
+                                          onClick={fecharNovaFuncao}
+                                          disabled={aGuardarFuncao}
+                                          aria-label="Cancelar nova função"
+                                        >
+                                          <i className="bi bi-x"></i>
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        className="btn btn-link btn-sm p-0 mt-1"
+                                        onClick={() => setModoNovaFuncao('editar')}
+                                      >
+                                        + Nova função
+                                      </button>
+                                    )}
+                                    {modoNovaFuncao === 'editar' && erroNovaFuncao && (
+                                      <div className="small text-danger mt-1">{erroNovaFuncao}</div>
+                                    )}
                                   </div>
                                   <div className="col-12 col-md-4 d-flex gap-2">
                                     <input

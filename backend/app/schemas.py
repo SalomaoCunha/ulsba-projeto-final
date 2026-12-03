@@ -184,6 +184,13 @@ class FuncaoProfissionalResumo(BaseModel):
     designacao: str
 
 
+# Corpo para criar uma nova função clínica — a equipa não se limita a
+# médicos/enfermeiros (psicólogos, fisioterapeutas, …), por isso a lista de
+# funções tem de poder crescer a partir da aplicação.
+class FuncaoProfissionalCriar(BaseModel):
+    designacao: str = Field(min_length=1, max_length=80)
+
+
 # Corpo para criar ou editar um profissional (mesma forma nos dois casos,
 # tal como EquipaCriarEditar).
 class ProfissionalCriarEditar(BaseModel):

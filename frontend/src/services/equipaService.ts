@@ -44,6 +44,15 @@ export async function getFuncoesProfissional(): Promise<FuncaoProfissional[]> {
   return apiFetch<FuncaoProfissional[]>('/equipas/funcoes');
 }
 
+// Cria uma nova função clínica (ex.: psicólogo, fisioterapeuta) — a equipa
+// não se limita a médicos/enfermeiros.
+export async function createFuncaoProfissional(designacao: string): Promise<FuncaoProfissional> {
+  return apiFetch<FuncaoProfissional>('/equipas/funcoes', {
+    method: 'POST',
+    body: JSON.stringify({ designacao }),
+  });
+}
+
 // Cria um novo profissional de raiz — até agora só existiam via seed da BD.
 export async function createProfissional(dados: DadosProfissional): Promise<ProfissionalEquipa> {
   const bruto = await apiFetch<ProfissionalEquipaBruto>('/equipas/profissionais', {

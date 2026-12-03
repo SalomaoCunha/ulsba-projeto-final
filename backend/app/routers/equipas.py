@@ -1,3 +1,6 @@
+import re
+import unicodedata
+
 from fastapi import APIRouter, Depends, HTTPException
 from psycopg.errors import ForeignKeyViolation, UniqueViolation
 
@@ -6,6 +9,7 @@ from app.routers.auth import get_current_user
 from app.schemas import (
     EquipaCriarEditar,
     EquipaResumo,
+    FuncaoProfissionalCriar,
     FuncaoProfissionalResumo,
     ProfissionalCriarEditar,
     ProfissionalEquipaResumo,
@@ -137,6 +141,18 @@ def _sincronizar_membros(equipa_id: int, profissional_ids: list[int], conn):
         )
 
 
+def _gerar_codigo_funcao(designacao: str) -> str:
+    # funcao_profissional.codigo é um identificador estável (ex.: MEDICO,
+    # ENFERMEIRO) derivado automaticamente da designação introduzida pelo
+    # utilizador — remove acentuação e pontuação, para não depender de o
+    # utilizador escolher ele próprio um código técnico.
+    sem_acentos = unicodedata.normalize("NFKD", designacao).encode("ascii", "ignore").decode("ascii")
+    codigo = re.sub(r"[^A-Za-z0-9]+", "_", sem_acentos).strip("_").upper()
+    if not codigo:
+        raise HTTPException(status_code=400, detail="Designação da função inválida.")
+    return codigo[:30]
+
+
 def _normalizar_codigo(codigo: str) -> str:
     # Códigos de equipa são sempre guardados em maiúsculas e sem espaços
     # extra, para que o índice único (codigo) não trate "e1" e "E1" como
@@ -199,6 +215,37 @@ def listar_funcoes(conn=Depends(get_conn), utilizador: dict = Depends(get_curren
     return conn.execute(
         "SELECT id, designacao FROM funcao_profissional WHERE ativo ORDER BY designacao"
     ).fetchall()
+
+
+@router.post("/funcoes", response_model=FuncaoProfissionalResumo, status_code=201)
+def criar_funcao(
+    dados: FuncaoProfissionalCriar,
+    conn=Depends(get_conn),
+    utilizador: dict = Depends(get_current_user),
+):
+    # A equipa não é só médicos/enfermeiros (psicólogos, fisioterapeutas,
+    # etc.) — até agora a lista de funções só existia via seed, sem forma de
+    # a estender a partir da aplicação.
+    designacao = dados.designacao.strip()
+    if not designacao:
+        raise HTTPException(status_code=400, detail="A designação da função é obrigatória.")
+    codigo = _gerar_codigo_funcao(designacao)
+
+    try:
+        novo_id = conn.execute(
+            """
+            INSERT INTO funcao_profissional (codigo, designacao)
+            VALUES (%s, %s)
+            RETURNING id
+            """,
+            (codigo, designacao),
+        ).fetchone()["id"]
+    except UniqueViolation as erro:
+        raise HTTPException(status_code=409, detail="Já existe uma função com esse nome.") from erro
+
+    return conn.execute(
+        "SELECT id, designacao FROM funcao_profissional WHERE id = %s", (novo_id,)
+    ).fetchone()
 
 
 @router.post("/profissionais", response_model=ProfissionalEquipaResumo, status_code=201)
