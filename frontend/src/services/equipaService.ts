@@ -82,6 +82,14 @@ export async function updateProfissional(
   return mapearProfissional(bruto);
 }
 
+// Desativa um profissional (remoção lógica: preserva o histórico de visitas
+// e equipas anteriores) e termina a sua pertença a qualquer equipa atual.
+export async function deleteProfissional(profissionalId: number): Promise<{ desativado: boolean }> {
+  return apiFetch<{ desativado: boolean }>(`/equipas/profissionais/${profissionalId}`, {
+    method: 'DELETE',
+  });
+}
+
 export async function createEquipa(dados: DadosEquipa): Promise<Equipa> {
   return apiFetch<Equipa>('/equipas', {
     method: 'POST',

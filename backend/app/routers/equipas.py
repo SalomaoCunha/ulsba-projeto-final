@@ -314,6 +314,36 @@ def editar_profissional(
     ).fetchone()
 
 
+@router.delete("/profissionais/{profissional_id}", status_code=200)
+def eliminar_profissional(
+    profissional_id: int,
+    conn=Depends(get_conn),
+    utilizador: dict = Depends(get_current_user),
+):
+    # Remoção lógica: desativa o profissional e termina a sua pertença a
+    # qualquer equipa em que esteja atualmente, em vez de apagar o registo —
+    # um DELETE físico perderia o histórico de visitas/voltas já realizadas
+    # por este profissional.
+    profissional = conn.execute(
+        "SELECT id FROM profissional WHERE id = %s", (profissional_id,)
+    ).fetchone()
+    if profissional is None:
+        raise HTTPException(status_code=404, detail="Profissional não encontrado.")
+
+    with conn.transaction():
+        conn.execute("UPDATE profissional SET ativo = false WHERE id = %s", (profissional_id,))
+        conn.execute(
+            """
+            UPDATE equipa_membro
+            SET valido_ate = now()
+            WHERE profissional_id = %s AND valido_ate IS NULL
+            """,
+            (profissional_id,),
+        )
+
+    return {"id": profissional_id, "desativado": True}
+
+
 @router.post("", response_model=EquipaResumo, status_code=201)
 def criar(
     dados: EquipaCriarEditar,
