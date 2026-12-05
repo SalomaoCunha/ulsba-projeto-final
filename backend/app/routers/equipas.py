@@ -73,6 +73,71 @@ def _obter_equipa(equipa_id: int, conn):
     return equipas[0] if equipas else None
 
 
+def _voltas_confirmadas_bloqueantes(profissional_ids: set[int], conn, equipa_id: int | None = None):
+    # Voltas já confirmadas/em curso onde algum destes profissionais está
+    # escalado. Fechar agora a sua pertença à equipa (equipa_membro.valido_ate)
+    # deixaria essas voltas fora do intervalo coberto, e o trigger de
+    # integridade operacional (fn_validar_volta_atual, deferido até ao
+    # commit) rejeitaria a transação com uma exceção de base de dados pouco
+    # clara. Quando equipa_id é indicado, a verificação fica restrita às
+    # voltas dessa equipa (usado ao editar a composição); quando é None,
+    # aplica-se a qualquer equipa (usado ao desativar o profissional).
+    if not profissional_ids:
+        return []
+    filtro_equipa = "AND v.equipa_id = %(equipa_id)s" if equipa_id is not None else ""
+    return conn.execute(
+        f"""
+        SELECT DISTINCT v.id, v.data
+        FROM volta v
+        JOIN volta_profissional vp ON vp.volta_id = v.id
+        WHERE vp.profissional_id = ANY(%(ids)s) AND v.estado IN ('CONFIRMADA', 'EM_CURSO')
+          {filtro_equipa}
+        ORDER BY v.data
+        """,
+        {"ids": list(profissional_ids), "equipa_id": equipa_id},
+    ).fetchall()
+
+
+def _limpar_rascunhos_de_profissionais_removidos(
+    profissional_ids: set[int], conn, equipa_id: int | None = None
+):
+    # Remove profissionais já removidos (da equipa ou do sistema) de voltas
+    # ainda em RASCUNHO — rascunhos não são cobertos pelo trigger de
+    # integridade (só valida CONFIRMADA/EM_CURSO/CONCLUIDA), por isso
+    # ficavam com uma referência obsoleta à tripulação antiga. Quando
+    # equipa_id é indicado, a limpeza fica restrita aos rascunhos dessa
+    # equipa (o profissional pode continuar noutra); quando é None, aplica-se
+    # a qualquer rascunho.
+    if not profissional_ids:
+        return
+    filtro_equipa = "AND v.equipa_id = %(equipa_id)s" if equipa_id is not None else ""
+    params = {"ids": list(profissional_ids), "equipa_id": equipa_id}
+    conn.execute(
+        f"""
+        DELETE FROM visita_participante vpa
+        USING visita vi, paragem pa, volta v
+        WHERE vpa.visita_id = vi.id
+          AND vi.paragem_id = pa.id
+          AND pa.volta_id = v.id
+          AND vpa.profissional_id = ANY(%(ids)s)
+          AND v.estado = 'RASCUNHO'
+          {filtro_equipa}
+        """,
+        params,
+    )
+    conn.execute(
+        f"""
+        DELETE FROM volta_profissional vp
+        USING volta v
+        WHERE vp.volta_id = v.id
+          AND vp.profissional_id = ANY(%(ids)s)
+          AND v.estado = 'RASCUNHO'
+          {filtro_equipa}
+        """,
+        params,
+    )
+
+
 def _sincronizar_membros(equipa_id: int, profissional_ids: list[int], conn):
     # Ajusta a composição da equipa para corresponder exatamente à lista
     # `profissional_ids` pedida (usado tanto na criação como na edição):
@@ -119,6 +184,18 @@ def _sincronizar_membros(equipa_id: int, profissional_ids: list[int], conn):
             )
 
     if remover:
+        voltas_confirmadas = _voltas_confirmadas_bloqueantes(remover, conn, equipa_id=equipa_id)
+        if voltas_confirmadas:
+            datas = ", ".join(v["data"].isoformat() for v in voltas_confirmadas)
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Não é possível remover: há profissional(is) escalado(s) em volta(s) já "
+                    f"confirmada(s) ou em curso desta equipa ({datas}). Reatribui essas voltas "
+                    "antes de alterar a composição."
+                ),
+            )
+
         # Remoção lógica: fecha o período de pertença (valido_ate = now())
         # em vez de apagar a linha, para o histórico de "quem esteve nesta
         # equipa e durante quanto tempo" se manter consultável.
@@ -130,6 +207,7 @@ def _sincronizar_membros(equipa_id: int, profissional_ids: list[int], conn):
             """,
             (equipa_id, list(remover)),
         )
+        _limpar_rascunhos_de_profissionais_removidos(remover, conn, equipa_id=equipa_id)
 
     for profissional_id in adicionar:
         conn.execute(
@@ -330,6 +408,17 @@ def eliminar_profissional(
     if profissional is None:
         raise HTTPException(status_code=404, detail="Profissional não encontrado.")
 
+    voltas_confirmadas = _voltas_confirmadas_bloqueantes({profissional_id}, conn)
+    if voltas_confirmadas:
+        datas = ", ".join(v["data"].isoformat() for v in voltas_confirmadas)
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Não é possível eliminar: o profissional está escalado em volta(s) já "
+                f"confirmada(s) ou em curso ({datas}). Reatribui essas voltas antes de eliminar."
+            ),
+        )
+
     with conn.transaction():
         conn.execute("UPDATE profissional SET ativo = false WHERE id = %s", (profissional_id,))
         conn.execute(
@@ -340,6 +429,7 @@ def eliminar_profissional(
             """,
             (profissional_id,),
         )
+        _limpar_rascunhos_de_profissionais_removidos({profissional_id}, conn)
 
     return {"id": profissional_id, "desativado": True}
 

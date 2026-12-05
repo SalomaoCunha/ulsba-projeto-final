@@ -73,6 +73,7 @@ const VoltaDetalhePage = () => {
   const [ocorrenciasGerais, setOcorrenciasGerais] = useState<Ocorrencia[]>([]);
   const [ocorrenciasPorVisita, setOcorrenciasPorVisita] = useState<Record<number, Ocorrencia[]>>({});
   const [carregando, setCarregando] = useState(true);
+  const [erroCarregarVolta, setErroCarregarVolta] = useState<string | null>(null);
   const [visitaSelecionadaId, setVisitaSelecionadaId] = useState<number | null>(null);
 
   // Inputs de horários reais da volta
@@ -100,13 +101,23 @@ const VoltaDetalhePage = () => {
   useEffect(() => {
     getVoltaDetalhe(Number(id))
       .then((dados) => {
+        setErroCarregarVolta(null);
         setVolta(dados);
         setPartidaRealHora(extrairHoraInput(dados.partidaReal));
         setRegressoRealHora(extrairHoraInput(dados.regressoReal));
         const primeira = dados.paragens[0]?.visitas[0];
         setVisitaSelecionadaId(primeira ? primeira.visitaId : null);
       })
-      .catch((erro) => console.error('Falha ao carregar volta', erro))
+      .catch((erro) => {
+        console.error('Falha ao carregar volta', erro);
+        // Distingue uma falha de rede/servidor (onde a volta pode muito bem
+        // existir) de um id realmente inexistente — sem isto, as duas
+        // mostravam a mesma mensagem "Volta não encontrada", escondendo um
+        // problema de ligação como se fosse um erro do utilizador.
+        setErroCarregarVolta(
+          erro instanceof Error ? erro.message : 'Não foi possível carregar a volta.',
+        );
+      })
       .finally(() => setCarregando(false));
   }, [id]);
 
@@ -125,15 +136,25 @@ const VoltaDetalhePage = () => {
       .then(setOcorrenciasGerais)
       .catch((erro) => console.error('Falha ao carregar ocorrências da volta:', erro));
 
-    Promise.all(idsDasVisitas.map((visitaId) => getOcorrencias({ visitaId })))
-      .then((resultados) => {
+    // allSettled em vez de all: uma falha isolada (ex. timeout numa só
+    // visita) não pode esconder as ocorrências das restantes visitas, que já
+    // tinham chegado com sucesso — a visita "Sem ocorrências registadas" não
+    // distingue "não há nenhuma" de "falhou a carregar", por isso é
+    // importante não apagar o que já se sabia.
+    Promise.allSettled(idsDasVisitas.map((visitaId) => getOcorrencias({ visitaId }))).then(
+      (resultados) => {
         const mapa: Record<number, Ocorrencia[]> = {};
         idsDasVisitas.forEach((visitaId, indice) => {
-          mapa[visitaId] = resultados[indice];
+          const resultado = resultados[indice];
+          if (resultado.status === 'fulfilled') {
+            mapa[visitaId] = resultado.value;
+          } else {
+            console.error(`Falha ao carregar ocorrências da visita ${visitaId}:`, resultado.reason);
+          }
         });
         setOcorrenciasPorVisita(mapa);
-      })
-      .catch((erro) => console.error('Falha ao carregar ocorrências das visitas:', erro));
+      },
+    );
   }, [volta]);
 
   // "Achata" a estrutura paragens → visitas numa lista única de visitas, cada
@@ -311,6 +332,14 @@ const VoltaDetalhePage = () => {
     return <EcraCarregamento mensagem="A carregar volta..." />;
   }
 
+  if (erroCarregarVolta) {
+    return (
+      <div className="alert alert-danger m-3">
+        Não foi possível carregar a volta: {erroCarregarVolta}
+      </div>
+    );
+  }
+
   if (!volta) {
     return <div>Volta não encontrada.</div>;
   }
@@ -476,7 +505,14 @@ const VoltaDetalhePage = () => {
               <DetalheItem
                 icon="bi-geo-alt"
                 label="Deslocação estimada"
-                valor={formatarDuracao(resumo?.tempoDeslocacaoPrevistoMin)}
+                // Por implementar: ainda não há cálculo real de rota/
+                // distância, por isso o backend nunca devolve este valor —
+                // mostra "Por calcular", tal como o campo Distância.
+                valor={
+                  resumo?.tempoDeslocacaoPrevistoMin != null
+                    ? formatarDuracao(resumo.tempoDeslocacaoPrevistoMin)
+                    : 'Por calcular'
+                }
               />
             </div>
             <div className="col-6 col-md-3">
@@ -523,7 +559,17 @@ const VoltaDetalhePage = () => {
                   />
                 </div>
                 <div className="col-12 col-md-2">
-                  <button type="submit" className="btn btn-success btn-sm w-100" disabled={aGuardarVolta}>
+                  <button
+                    type="submit"
+                    className="btn btn-success btn-sm w-100"
+                    // Também desativado enquanto a gravação da visita está em
+                    // curso: as duas chamadas substituem a volta inteira no
+                    // estado a partir da sua própria resposta — submeter as
+                    // duas ao mesmo tempo deixava o resultado dependente de
+                    // qual resposta chegasse por último, podendo perder a
+                    // outra alteração.
+                    disabled={aGuardarVolta || aGuardarVisita}
+                  >
                     {aGuardarVolta ? 'A guardar...' : 'Atualizar'}
                   </button>
                 </div>
@@ -655,7 +701,11 @@ const VoltaDetalhePage = () => {
                             />
                           </div>
                           <div className="col-12">
-                            <button type="submit" className="btn btn-outline-success btn-sm w-100" disabled={aGuardarVisita}>
+                            <button
+                              type="submit"
+                              className="btn btn-outline-success btn-sm w-100"
+                              disabled={aGuardarVisita || aGuardarVolta}
+                            >
                               <i className="bi bi-check2-circle me-1"></i>
                               {aGuardarVisita ? 'A atualizar...' : 'Guardar horários reais da visita'}
                             </button>

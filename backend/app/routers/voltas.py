@@ -318,12 +318,26 @@ def criar(dados: VoltaCriar, conn=Depends(get_conn), utilizador: dict = Depends(
 
         agrupado[local_id].append(utente_id)
 
-    # 9:30/16:00 são horas locais de Portugal: têm de ficar associadas ao
-    # fuso (Europe/Lisbon), senão o psycopg envia-as "nuas" e o Postgres
-    # (sessão em UTC) grava-as como se já fossem UTC — desvio de 1h no
-    # horário de verão (DST).
+    # 9:30 é a hora local de Portugal em que a equipa parte de Beja: tem de
+    # ficar associada ao fuso (Europe/Lisbon), senão o psycopg envia-a "nua" e
+    # o Postgres (sessão em UTC) grava-a como se já fosse UTC — desvio de 1h
+    # no horário de verão (DST).
     partida = datetime.combine(dados.data, time(9, 30), tzinfo=LISBOA)
-    regresso = datetime.combine(dados.data, time(16, 0), tzinfo=LISBOA)
+
+    total_visitas = sum(len(utente_ids) for utente_ids in agrupado.values())
+    if total_visitas == 0:
+        raise HTTPException(status_code=400, detail="Seleciona pelo menos um utente para criar a volta.")
+
+    # Regresso previsto = logo após a última visita (ainda sem cálculo de
+    # rota/distância implementado, não há tempo de deslocação a somar entre
+    # paragens — ver "Em aberto" em docs/endpoints.md). Antes, isto ficava
+    # fixo às 16:00 independentemente do nº de visitas, o que tanto podia
+    # deixar uma folga de horas sem explicação depois da última visita
+    # (poucas visitas/paragens próximas) como esconder que o regresso real
+    # seria bem mais tarde do que as visitas sozinhas sugeriam.
+    hora_limite = _obter_hora_limite_beja(conn)
+    limite = datetime.combine(dados.data, hora_limite, tzinfo=LISBOA)
+    fim_previsto_total = partida + timedelta(minutes=total_visitas * DURACAO_VISITA_PADRAO_MIN)
 
     # Janela horária (RF19/RF39): rejeita criar uma volta cujas visitas, a
     # DURACAO_VISITA_PADRAO_MIN cada a partir da partida, já ultrapassariam a
@@ -331,10 +345,6 @@ def criar(dados: VoltaCriar, conn=Depends(get_conn), utilizador: dict = Depends(
     # volta já em curso (esse só avisa, nunca bloqueia — já aconteceu e tem de
     # poder ser registado na mesma), aqui ainda há tempo de ajustar o plano
     # antes de o confirmar, por isso faz sentido recusar já.
-    total_visitas = sum(len(utente_ids) for utente_ids in agrupado.values())
-    hora_limite = _obter_hora_limite_beja(conn)
-    limite = datetime.combine(dados.data, hora_limite, tzinfo=LISBOA)
-    fim_previsto_total = partida + timedelta(minutes=total_visitas * DURACAO_VISITA_PADRAO_MIN)
     if fim_previsto_total > limite:
         raise HTTPException(
             status_code=400,
@@ -352,7 +362,7 @@ def criar(dados: VoltaCriar, conn=Depends(get_conn), utilizador: dict = Depends(
         VALUES (%s, %s, %s, %s, %s, %s)
         RETURNING id
         """,
-        (dados.data, dados.equipa_id, dados.viatura_id, partida, regresso, utilizador["id"]),
+        (dados.data, dados.equipa_id, dados.viatura_id, partida, fim_previsto_total, utilizador["id"]),
     ).fetchone()["id"]
 
     # Escala por omissão: a composição atual da equipa (ajustável depois).
