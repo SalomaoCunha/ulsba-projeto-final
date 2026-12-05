@@ -60,6 +60,11 @@ todas as equipas em vez de só às suas.
 | POST | /equipas | Criar equipa com código, designação opcional e membros | coordenador, admin |
 | PUT | /equipas/{id} | Atualizar código, designação e composição da equipa | coordenador, admin |
 | DELETE | /equipas/{id} | Apagar a equipa; se tiver histórico associado (membros, utentes ou voltas), desativa (`ativa=false`) em vez de apagar | coordenador, admin |
+| GET | /equipas/funcoes | Lista funções clínicas ativas (médico, enfermeiro, ...) para o seletor de profissional | todos |
+| POST | /equipas/funcoes | Criar uma nova função clínica (ex.: psicólogo, fisioterapeuta) | coordenador, admin |
+| POST | /equipas/profissionais | Criar um novo profissional de raiz (nome, função clínica, contacto) | coordenador, admin |
+| PUT | /equipas/profissionais/{id} | Atualizar nome, função clínica e/ou contacto de um profissional existente | coordenador, admin |
+| DELETE | /equipas/profissionais/{id} | Desativar um profissional (remoção lógica) e terminar a sua pertença a qualquer equipa atual, preservando o histórico de visitas/voltas | coordenador, admin |
 
 ## Níveis (referência)
 
