@@ -330,6 +330,32 @@ def eliminar_profissional(
     if profissional is None:
         raise HTTPException(status_code=404, detail="Profissional não encontrado.")
 
+    # Voltas já confirmadas/em curso onde o profissional está escalado: fechar
+    # agora a pertença à equipa (valido_ate) deixaria essas voltas fora do
+    # intervalo coberto por equipa_membro, e o trigger de integridade
+    # operacional (fn_validar_volta_atual) rejeitaria a transação no commit
+    # com uma exceção de base de dados pouco clara. Bloqueia aqui com um erro
+    # explícito em vez disso.
+    voltas_confirmadas = conn.execute(
+        """
+        SELECT DISTINCT v.id, v.data
+        FROM volta v
+        JOIN volta_profissional vp ON vp.volta_id = v.id
+        WHERE vp.profissional_id = %s AND v.estado IN ('CONFIRMADA', 'EM_CURSO')
+        ORDER BY v.data
+        """,
+        (profissional_id,),
+    ).fetchall()
+    if voltas_confirmadas:
+        datas = ", ".join(v["data"].isoformat() for v in voltas_confirmadas)
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Não é possível eliminar: o profissional está escalado em volta(s) já "
+                f"confirmada(s) ou em curso ({datas}). Reatribui essas voltas antes de eliminar."
+            ),
+        )
+
     with conn.transaction():
         conn.execute("UPDATE profissional SET ativo = false WHERE id = %s", (profissional_id,))
         conn.execute(
@@ -337,6 +363,36 @@ def eliminar_profissional(
             UPDATE equipa_membro
             SET valido_ate = now()
             WHERE profissional_id = %s AND valido_ate IS NULL
+            """,
+            (profissional_id,),
+        )
+
+        # Voltas ainda em RASCUNHO não são verificadas pelo trigger de
+        # integridade (só valida CONFIRMADA/EM_CURSO/CONCLUIDA), por isso a
+        # UPDATE acima não as teria limpado: o profissional ficava inativo
+        # mas continuava escalado num rascunho. Remove-o explicitamente
+        # desses rascunhos (confirmar essa volta mais tarde já exige
+        # reatribuir pelo menos um profissional, como qualquer outro rascunho
+        # incompleto).
+        conn.execute(
+            """
+            DELETE FROM visita_participante vpa
+            USING visita vi, paragem pa, volta v
+            WHERE vpa.visita_id = vi.id
+              AND vi.paragem_id = pa.id
+              AND pa.volta_id = v.id
+              AND vpa.profissional_id = %s
+              AND v.estado = 'RASCUNHO'
+            """,
+            (profissional_id,),
+        )
+        conn.execute(
+            """
+            DELETE FROM volta_profissional vp
+            USING volta v
+            WHERE vp.volta_id = v.id
+              AND vp.profissional_id = %s
+              AND v.estado = 'RASCUNHO'
             """,
             (profissional_id,),
         )
