@@ -99,9 +99,9 @@ const VoltaDetalhePage = () => {
   // os inputs de horário real da volta a partir dos valores já guardados e
   // seleciona por omissão a primeira visita da primeira paragem.
   useEffect(() => {
-    setErroCarregarVolta(null);
     getVoltaDetalhe(Number(id))
       .then((dados) => {
+        setErroCarregarVolta(null);
         setVolta(dados);
         setPartidaRealHora(extrairHoraInput(dados.partidaReal));
         setRegressoRealHora(extrairHoraInput(dados.regressoReal));
