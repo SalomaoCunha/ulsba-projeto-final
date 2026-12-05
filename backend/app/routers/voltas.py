@@ -252,8 +252,39 @@ def listar_visitas(
     return conn.execute(query, parametros).fetchall()
 
 
+def _validar_viatura_para_data(viatura_id: int, data: date, conn) -> None:
+    """Valida a viatura da frota para a volta, sem consultar a equipa.
+
+    A viatura é um recurso da volta; as visitas dessa volta partilham-na
+    através de paragem.volta_id. A validação não depende de equipa_id.
+    """
+    viatura = conn.execute(
+        "SELECT estado FROM viatura WHERE id = %s",
+        (viatura_id,),
+    ).fetchone()
+    if viatura is None:
+        raise HTTPException(status_code=404, detail="Viatura não encontrada.")
+    if viatura["estado"] != "OPERACIONAL":
+        raise HTTPException(status_code=409, detail="A viatura não está operacional.")
+
+    bloqueio = conn.execute(
+        """
+        SELECT 1 FROM viatura_bloqueio
+        WHERE viatura_id = %s AND data_inicio <= %s AND data_fim >= %s
+        LIMIT 1
+        """,
+        (viatura_id, data, data),
+    ).fetchone()
+    if bloqueio:
+        raise HTTPException(status_code=409, detail="A viatura está bloqueada na data selecionada.")
+
+
 @router.post("", status_code=201)
 def criar(dados: VoltaCriar, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+    # A viatura é escolhida autonomamente para esta volta, sem associação
+    # permanente à equipa. Validar também no backend (não só no React).
+    _validar_viatura_para_data(dados.viatura_id, dados.data, conn)
+
     # Cria uma volta já em RASCUNHO (fica pendente de confirmação — ver
     # confirmar() abaixo) a partir de uma lista de utentes a visitar: agrupa
     # os utentes por local (várias visitas no mesmo local tornam-se uma
@@ -448,6 +479,12 @@ def confirmar(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(
     if volta["estado"] != "RASCUNHO":
         raise HTTPException(status_code=400, detail="Só é possível confirmar uma volta em rascunho")
 
+    detalhes = conn.execute(
+        "SELECT viatura_id, data FROM volta WHERE id = %s", (volta_id,)
+    ).fetchone()
+    if detalhes and detalhes["viatura_id"] is not None:
+        _validar_viatura_para_data(detalhes["viatura_id"], detalhes["data"], conn)
+
     try:
         conn.execute(
             """
@@ -517,6 +554,11 @@ def concluir(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(g
         raise HTTPException(status_code=400, detail="Esta volta já está concluída ou cancelada.")
 
     if volta["estado"] == "RASCUNHO":
+        detalhes = conn.execute(
+            "SELECT viatura_id, data FROM volta WHERE id = %s", (volta_id,)
+        ).fetchone()
+        if detalhes and detalhes["viatura_id"] is not None:
+            _validar_viatura_para_data(detalhes["viatura_id"], detalhes["data"], conn)
         try:
             conn.execute(
                 """

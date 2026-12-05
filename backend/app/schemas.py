@@ -5,7 +5,7 @@ from datetime import date, datetime
 from typing import Literal, Optional
 
 from fastapi import HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 # Limites aproximados de Portugal continental (WGS84 / SRID 4326)
 PT_CONT_LAT_MIN = 36.95
@@ -201,11 +201,13 @@ class ViaturaResumo(BaseModel):
     estado: str
     data_ultima_revisao: Optional[date]
     periodicidade_revisao_meses: Optional[int]
-    equipa_codigo: Optional[str]
 
 
 # Corpo para criar/editar uma viatura.
 class ViaturaCriarEditar(BaseModel):
+    # Evita aceitar silenciosamente a antiga equipa_codigo nos pedidos.
+    model_config = ConfigDict(extra="forbid")
+
     matricula: str
     designacao: Optional[str] = None
     tipo_motorizacao: str
@@ -215,7 +217,6 @@ class ViaturaCriarEditar(BaseModel):
     estado: str = "OPERACIONAL"
     data_ultima_revisao: Optional[date] = None
     periodicidade_revisao_meses: Optional[int] = None
-    equipa_codigo: Optional[str] = None
 
 
 # Resposta de um período em que uma viatura fica indisponível (manutenção
