@@ -505,7 +505,14 @@ const VoltaDetalhePage = () => {
               <DetalheItem
                 icon="bi-geo-alt"
                 label="Deslocação estimada"
-                valor={formatarDuracao(resumo?.tempoDeslocacaoPrevistoMin)}
+                // Por implementar: ainda não há cálculo real de rota/
+                // distância, por isso o backend nunca devolve este valor —
+                // mostra "Por calcular", tal como o campo Distância.
+                valor={
+                  resumo?.tempoDeslocacaoPrevistoMin != null
+                    ? formatarDuracao(resumo.tempoDeslocacaoPrevistoMin)
+                    : 'Por calcular'
+                }
               />
             </div>
             <div className="col-6 col-md-3">
