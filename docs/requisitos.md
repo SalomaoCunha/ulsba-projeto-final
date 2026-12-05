@@ -1,5 +1,12 @@
 # Especificação de Requisitos
 
+> **Adenda de 02/12/2026 — feedback da Prof. Teresa Godinho:** remove-se a
+> associação habitual entre equipa e viatura. O ecrã Equipas mostra os
+> profissionais; a viatura é um recurso selecionado por volta, de modo
+> independente da equipa. A alteração técnica é concretizada na migração
+> `0010_remover_viatura_habitual_equipa.sql`, sem alterar a `0001` histórica.
+
+
 **Plataforma de Apoio à Equipa de Serviços Integrados de Cuidados Paliativos da ULSBA**
 
 | Unidade curricular | Projecto Integrado 2026-2027, Licenciatura em Engenharia Informática (UPBeja, ESTIG) |
@@ -211,7 +218,7 @@ Estes requisitos complementam os RF01–RF42, sem os renumerar. A existência de
 | RF49 (novo) | Aplicar o âmbito funcional de cada utilizador: profissionais consultam por omissão as suas equipas, voltas e utentes associados, e só editam o permitido; coordenadores autorizados têm vista geral. A ausência do filtro «Equipas» na agenda por utente é opção de interface, **não substitui** esta verificação de autorização. | Especifica a regra funcional que RNF02/RNF22 obrigam a proteger na API. | D, E | Must |
 | RF50 (novo) | Ao selecionar um dia no calendário, apresentar um painel de construção da volta com a pesquisa e seleção manual de utentes ativos (prioridade, complexidade, equipa responsável, última visita, localização), as equipas e viaturas disponíveis **no intervalo previsto da volta**, considerando reservas e indisponibilidades, e um mapa. O utilizador escolhe equipa, viatura e utentes, ordena as paragens, define as horas previstas de partida e de chegada e guarda como **rascunho** ou **confirma**. A confirmação exige equipa, viatura, horas previstas e pelo menos uma visita, sem conflitos (RF20, RF21) e com lugares suficientes para os profissionais escalados. Autonomia insuficiente gera aviso. O painel não depende do RF22 nem do RF23. | Pedido da docente (28/10/2026): ao clicar num dia vazio, ver tudo o que é preciso para construir a rota. A ordem das paragens é manual (sugestão automática: RF27/RF28). Lugares e autonomia dependem dos dados das viaturas (RF20, RF48). | D | Must |
 | RF51 (novo) | No detalhe da volta, disponibilizar a ação «Imprimir relatório», que gera uma vista de impressão (ou PDF) com cabeçalho, visitas e horários previstos/reais, ocorrências e distância, sem os controlos da interface. Respeita as permissões do utilizador (RF37, RF49), incluindo o acesso a ocorrências clínicas, e indica os dados ainda não disponíveis. Distingue-se da exportação da ficha individual do utente (RF35). | A docente pediu que os relatórios se imprimissem a partir do ecrã de detalhe da volta. Pode ser feito com a impressão do navegador, sem pesar no prazo. A exportação em PDF da ficha continua no RF35. | D | Should |
-| RF52 (novo) | Disponibilizar um ecrã **Equipas** com a listagem das equipas (códigos A, B, C…), os profissionais que as compõem, a viatura habitualmente associada (que pode diferir da usada efetivamente numa volta) e as voltas de cada equipa. Um profissional vê as voltas da sua equipa; a vista geral depende de autorização (RF49). A composição segue o RF24. | A docente pediu um separador específico para as equipas. O RF24 e o RF49 definem as regras; este requisito acrescenta o ecrã. | D | Should |
+| RF52 (novo) | Disponibilizar um ecrã **Equipas** com a listagem das equipas (códigos A, B, C…), os profissionais que as compõem, as voltas de cada equipa (a viatura é selecionada por volta, sem associação habitual à equipa). Um profissional vê as voltas da sua equipa; a vista geral depende de autorização (RF49). A composição segue o RF24. | A docente pediu um separador específico para as equipas. O RF24 e o RF49 definem as regras; este requisito acrescenta o ecrã. | D | Should |
 
 ### 5.11 Critérios de aceitação dos requisitos funcionais prioritários
 
@@ -444,7 +451,7 @@ Este anexo separa as **sugestões da docente**, os requisitos documentados e a s
 | Dashboard | Manter pesquisa/ficha/mapa e **manter «Cuidador Principal»** para a pessoa da família ou do domicílio que presta cuidados; **substituir «Médico Assistente» por «Equipa Responsável»** para identificar os profissionais de saúde responsáveis pelo utente. | RF02, RF33 | Preservar o cuidador como dado distinto da equipa responsável e distinguir esta da equipa executante da visita. |
 | Utentes | Edição autorizada, prioridade separada da complexidade, colunas de complexidade e equipa responsável, filtros (prioridade, estado, complexidade, equipa responsável, última visita entre datas), alterar a prioridade na lista; melhor experiência móvel. | RF03, RF08, RF10–RF12, RF37, RNF06 | Confirmar matriz de campos editáveis e critérios clínicos. |
 | Utentes | Exportar ficha em PDF ou Excel. | RF35 | Opcional (*Could*), condicionado a permissões. |
-| Equipas | Separador específico; profissionais, viatura, códigos A/B/C e acesso às próprias voltas. | RF20, RF24, RF49, RF52 | Confirmar estabilidade das equipas e exceções de acesso. |
+| Equipas | Separador específico; profissionais, códigos A/B/C e acesso às próprias voltas. A viatura é escolhida no planeamento da volta, não neste ecrã. | RF20, RF24, RF49, RF52 | Ajustado segundo feedback da Prof. Teresa Godinho (02/12/2026). |
 | Viaturas | Listagem, características, combustível/autonomia, depósito, lugares, estado, disponibilidade, revisões e reparações; ação «Agendar» para registar indisponibilidades no calendário (não visitas). | RF20, RF48 | Confirmar campos e calendário de indisponibilidade. |
 | Agenda | Planeamento manual; algoritmo como proposta, aceite/ajustado por utilizador quando disponível. | RF19, RF26, RF27 | Integração do algoritmo continua pendente de definição de âmbito. |
 | Agenda | Calendário mensal com perspetivas Unidade, Utente e Profissional; início/fim dos eventos; selecionar volta para detalhe. | RF19, RF43, RF44 | Confirmar significado dos horários e exceções à equipa responsável fixa. |

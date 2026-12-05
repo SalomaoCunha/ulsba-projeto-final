@@ -81,17 +81,26 @@ Servem para o frontend converter o texto mostrado ao utilizador (ex.: "Urgente
 
 | Método | Rota | Descrição | Perfis |
 |---|---|---|---|
-| GET | /viaturas | Listar viaturas (matrícula, autonomia, estado, equipa associada) | todos |
+| GET | /viaturas | Listar viaturas (matrícula, autonomia e estado; não inclui equipa associada) | todos |
 | POST | /viaturas | Criar viatura | coordenador, admin |
-| PUT | /viaturas/{id} | Editar viatura (matrícula, modelo, combustível, autonomia, lugares, estado, equipa associada) | coordenador, admin |
+| PUT | /viaturas/{id} | Editar viatura (matrícula, modelo, combustível, autonomia, lugares e estado; sem equipa) | coordenador, admin |
 | DELETE | /viaturas/{id} | Apagar a viatura; se tiver voltas associadas, marca `estado=INATIVA` em vez de apagar | coordenador, admin |
 | GET | /viaturas/bloqueios | Listar bloqueios/impedimentos, filtros opcionais `viatura_id`, `data_inicio`, `data_fim` | todos |
 | POST | /viaturas/{id}/bloqueios | Registar um bloqueio por intervalo de dias (manutenção ou indisponibilidade pontual) | coordenador, admin |
 | DELETE | /viaturas/bloqueios/{id} | Remover um bloqueio | coordenador, admin |
 
-Criar/editar uma viatura não verifica conflitos de datas com bloqueios já
-existentes — essa verificação acontece do lado do cliente, ao construir uma
-volta (`PainelConstrucaoRota`), que exclui viaturas bloqueadas no dia.
+Uma viatura não tem equipa fixa: `equipa.viatura_habitual_id` foi removido
+pela migração `0010`. Os payloads de `POST/PUT /viaturas` não incluem
+`equipa_codigo` (o campo antigo é rejeitado com HTTP 422).
+A viatura é escolhida de forma independente ao criar a volta (`POST /voltas`,
+`viatura_id`). As visitas pertencem às paragens da volta e usam a viatura dessa
+volta; não existe `visita.viatura_id` independente nesta versão.
+
+O backend verifica também a operacionalidade e os bloqueios por data
+em `POST /voltas`, `PUT /voltas/{id}/confirmar` e na conclusão direta de um
+rascunho. A interface (`PainelConstrucaoRota`) apresenta igualmente a
+disponibilidade, independentemente da equipa selecionada. As restrições de
+sobreposição entre voltas continuam a ser impostas pela BD na confirmação.
 
 ## Voltas e visitas (agenda)
 

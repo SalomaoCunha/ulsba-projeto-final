@@ -28,7 +28,6 @@ const VIATURAS_FICTICIAS: Viatura[] = [
     estado: 'OPERACIONAL',
     data_ultima_revisao: '2026-06-15',
     periodicidade_revisao_meses: 6,
-    equipa_codigo: 'A',
   },
   {
     id: 2,
@@ -42,7 +41,6 @@ const VIATURAS_FICTICIAS: Viatura[] = [
     estado: 'OPERACIONAL',
     data_ultima_revisao: '2026-08-10',
     periodicidade_revisao_meses: 6,
-    equipa_codigo: 'B',
   },
   {
     id: 3,
@@ -56,7 +54,6 @@ const VIATURAS_FICTICIAS: Viatura[] = [
     estado: 'EM_MANUTENCAO',
     data_ultima_revisao: '2026-05-02',
     periodicidade_revisao_meses: 6,
-    equipa_codigo: null,
   },
 ];
 
@@ -89,7 +86,14 @@ function lerViaturasLocais(): Viatura[] {
     const raw = localStorage.getItem(STORAGE_VIATURAS);
     if (raw) {
       const parsed = JSON.parse(raw) as Viatura[];
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.map((viatura) => {
+          // Remover dados herdados das versões anteriores da aplicação.
+          const limpa = { ...viatura };
+          delete (limpa as Viatura & { equipa_codigo?: string | null }).equipa_codigo;
+          return limpa;
+        });
+      }
     }
   } catch {
     // Ignora erros de parsing e repõe as viaturas fictícias
@@ -175,7 +179,6 @@ export async function createViatura(novaViatura: Omit<Viatura, 'id'>): Promise<V
         estado: novaViatura.estado,
         data_ultima_revisao: novaViatura.data_ultima_revisao,
         periodicidade_revisao_meses: novaViatura.periodicidade_revisao_meses,
-        equipa_codigo: novaViatura.equipa_codigo,
       }),
     });
     guardarDepositoLocal(criada.id, novaViatura.capacidade_deposito);
@@ -205,7 +208,6 @@ export async function updateViatura(viaturaAtualizada: Viatura): Promise<Viatura
         estado: viaturaAtualizada.estado,
         data_ultima_revisao: viaturaAtualizada.data_ultima_revisao,
         periodicidade_revisao_meses: viaturaAtualizada.periodicidade_revisao_meses,
-        equipa_codigo: viaturaAtualizada.equipa_codigo,
       }),
     });
     guardarDepositoLocal(atualizada.id, viaturaAtualizada.capacidade_deposito);
