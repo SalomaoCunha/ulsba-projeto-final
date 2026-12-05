@@ -1,3 +1,6 @@
+import re
+import unicodedata
+
 from fastapi import APIRouter, Depends, HTTPException
 from psycopg.errors import ForeignKeyViolation, UniqueViolation
 
@@ -6,8 +9,9 @@ from app.routers.auth import get_current_user
 from app.schemas import (
     EquipaCriarEditar,
     EquipaResumo,
+    FuncaoProfissionalCriar,
     FuncaoProfissionalResumo,
-    ProfissionalCriar,
+    ProfissionalCriarEditar,
     ProfissionalEquipaResumo,
 )
 
@@ -137,6 +141,18 @@ def _sincronizar_membros(equipa_id: int, profissional_ids: list[int], conn):
         )
 
 
+def _gerar_codigo_funcao(designacao: str) -> str:
+    # funcao_profissional.codigo é um identificador estável (ex.: MEDICO,
+    # ENFERMEIRO) derivado automaticamente da designação introduzida pelo
+    # utilizador — remove acentuação e pontuação, para não depender de o
+    # utilizador escolher ele próprio um código técnico.
+    sem_acentos = unicodedata.normalize("NFKD", designacao).encode("ascii", "ignore").decode("ascii")
+    codigo = re.sub(r"[^A-Za-z0-9]+", "_", sem_acentos).strip("_").upper()
+    if not codigo:
+        raise HTTPException(status_code=400, detail="Designação da função inválida.")
+    return codigo[:30]
+
+
 def _normalizar_codigo(codigo: str) -> str:
     # Códigos de equipa são sempre guardados em maiúsculas e sem espaços
     # extra, para que o índice único (codigo) não trate "e1" e "E1" como
@@ -184,7 +200,7 @@ def listar_profissionais(conn=Depends(get_conn), utilizador: dict = Depends(get_
     # por equipa, é a lista "candidata" completa.
     return conn.execute(
         """
-        SELECT p.id, p.nome, f.designacao AS funcao, p.ativo
+        SELECT p.id, p.nome, f.designacao AS funcao, p.ativo, p.contacto_telefonico
         FROM profissional p
         JOIN funcao_profissional f ON f.id = p.funcao_id
         ORDER BY p.ativo DESC, p.nome
@@ -201,9 +217,40 @@ def listar_funcoes(conn=Depends(get_conn), utilizador: dict = Depends(get_curren
     ).fetchall()
 
 
+@router.post("/funcoes", response_model=FuncaoProfissionalResumo, status_code=201)
+def criar_funcao(
+    dados: FuncaoProfissionalCriar,
+    conn=Depends(get_conn),
+    utilizador: dict = Depends(get_current_user),
+):
+    # A equipa não é só médicos/enfermeiros (psicólogos, fisioterapeutas,
+    # etc.) — até agora a lista de funções só existia via seed, sem forma de
+    # a estender a partir da aplicação.
+    designacao = dados.designacao.strip()
+    if not designacao:
+        raise HTTPException(status_code=400, detail="A designação da função é obrigatória.")
+    codigo = _gerar_codigo_funcao(designacao)
+
+    try:
+        novo_id = conn.execute(
+            """
+            INSERT INTO funcao_profissional (codigo, designacao)
+            VALUES (%s, %s)
+            RETURNING id
+            """,
+            (codigo, designacao),
+        ).fetchone()["id"]
+    except UniqueViolation as erro:
+        raise HTTPException(status_code=409, detail="Já existe uma função com esse nome.") from erro
+
+    return conn.execute(
+        "SELECT id, designacao FROM funcao_profissional WHERE id = %s", (novo_id,)
+    ).fetchone()
+
+
 @router.post("/profissionais", response_model=ProfissionalEquipaResumo, status_code=201)
 def criar_profissional(
-    dados: ProfissionalCriar,
+    dados: ProfissionalCriarEditar,
     conn=Depends(get_conn),
     utilizador: dict = Depends(get_current_user),
 ):
@@ -223,13 +270,78 @@ def criar_profissional(
 
     return conn.execute(
         """
-        SELECT p.id, p.nome, f.designacao AS funcao, p.ativo
+        SELECT p.id, p.nome, f.designacao AS funcao, p.ativo, p.contacto_telefonico
         FROM profissional p
         JOIN funcao_profissional f ON f.id = p.funcao_id
         WHERE p.id = %s
         """,
         (novo_id,),
     ).fetchone()
+
+
+@router.put("/profissionais/{profissional_id}", response_model=ProfissionalEquipaResumo)
+def editar_profissional(
+    profissional_id: int,
+    dados: ProfissionalCriarEditar,
+    conn=Depends(get_conn),
+    utilizador: dict = Depends(get_current_user),
+):
+    # Até agora só era possível criar um profissional, nunca corrigir o nome,
+    # a função clínica ou o contacto depois de criado.
+    try:
+        cursor = conn.execute(
+            """
+            UPDATE profissional
+            SET nome = %s, funcao_id = %s, contacto_telefonico = %s
+            WHERE id = %s
+            """,
+            (dados.nome.strip(), dados.funcao_id, dados.contacto_telefonico, profissional_id),
+        )
+    except ForeignKeyViolation as erro:
+        raise HTTPException(status_code=400, detail="Função clínica inválida.") from erro
+
+    if cursor.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Profissional não encontrado.")
+
+    return conn.execute(
+        """
+        SELECT p.id, p.nome, f.designacao AS funcao, p.ativo, p.contacto_telefonico
+        FROM profissional p
+        JOIN funcao_profissional f ON f.id = p.funcao_id
+        WHERE p.id = %s
+        """,
+        (profissional_id,),
+    ).fetchone()
+
+
+@router.delete("/profissionais/{profissional_id}", status_code=200)
+def eliminar_profissional(
+    profissional_id: int,
+    conn=Depends(get_conn),
+    utilizador: dict = Depends(get_current_user),
+):
+    # Remoção lógica: desativa o profissional e termina a sua pertença a
+    # qualquer equipa em que esteja atualmente, em vez de apagar o registo —
+    # um DELETE físico perderia o histórico de visitas/voltas já realizadas
+    # por este profissional.
+    profissional = conn.execute(
+        "SELECT id FROM profissional WHERE id = %s", (profissional_id,)
+    ).fetchone()
+    if profissional is None:
+        raise HTTPException(status_code=404, detail="Profissional não encontrado.")
+
+    with conn.transaction():
+        conn.execute("UPDATE profissional SET ativo = false WHERE id = %s", (profissional_id,))
+        conn.execute(
+            """
+            UPDATE equipa_membro
+            SET valido_ate = now()
+            WHERE profissional_id = %s AND valido_ate IS NULL
+            """,
+            (profissional_id,),
+        )
+
+    return {"id": profissional_id, "desativado": True}
 
 
 @router.post("", response_model=EquipaResumo, status_code=201)

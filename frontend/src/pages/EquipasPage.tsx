@@ -1,12 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import {
   createEquipa,
+  createFuncaoProfissional,
   createProfissional,
   deleteEquipa,
+  deleteProfissional,
   getEquipas,
   getFuncoesProfissional,
   getProfissionaisEquipa,
   updateEquipa,
+  updateProfissional,
 } from '../services/equipaService';
 import type {
   DadosEquipa,
@@ -57,8 +60,36 @@ const EquipasPage: React.FC = () => {
   const [aGuardarProfissional, setAGuardarProfissional] = useState(false);
   const [erroNovoProfissional, setErroNovoProfissional] = useState<string | null>(null);
 
-  // Carrega equipas, profissionais disponíveis e funções clínicas.
-  // A frota é independente das equipas e não é carregada neste ecrã.
+  // Edição inline de um profissional já existente (nome/função/contacto),
+  // mostrada no lugar da sua linha na lista de membros.
+  const [profissionalEditandoId, setProfissionalEditandoId] = useState<number | null>(null);
+  const [dadosEditarProfissional, setDadosEditarProfissional] = useState({
+    nome: '',
+    funcaoId: '',
+    contactoTelefonico: '',
+  });
+  const [aGuardarEdicaoProfissional, setAGuardarEdicaoProfissional] = useState(false);
+  const [erroEdicaoProfissional, setErroEdicaoProfissional] = useState<string | null>(null);
+
+  // Criação inline de uma nova função clínica, a partir do seletor de função
+  // do formulário "Novo profissional" ou do de edição — a equipa não se
+  // limita a médicos/enfermeiros (psicólogos, fisioterapeutas, etc.).
+  const [modoNovaFuncao, setModoNovaFuncao] = useState<'criar' | 'editar' | null>(null);
+  const [novaFuncaoDesignacao, setNovaFuncaoDesignacao] = useState('');
+  const [aGuardarFuncao, setAGuardarFuncao] = useState(false);
+  const [erroNovaFuncao, setErroNovaFuncao] = useState<string | null>(null);
+
+  // Eliminação (desativação lógica) de um profissional — fica fora de
+  // qualquer equipa e inativo no sistema, mas o histórico de visitas/voltas
+  // já realizadas por ele mantém-se intacto.
+  const [profissionalParaEliminar, setProfissionalParaEliminar] = useState<ProfissionalEquipa | null>(null);
+  const [aEliminarProfissionalId, setAEliminarProfissionalId] = useState<number | null>(null);
+  const [erroEliminarProfissional, setErroEliminarProfissional] = useState<string | null>(null);
+
+  // Carrega em paralelo as equipas, os profissionais disponíveis e as
+  // funções clínicas. A frota é independente das equipas e não é carregada
+  // neste ecrã. Usa allSettled para que a falha de uma chamada não impeça as
+  // outras de carregar; a falha em profissionais fica também visível no form.
   useEffect(() => {
     comAtrasoMinimo(
       Promise.allSettled([
@@ -82,6 +113,7 @@ const EquipasPage: React.FC = () => {
     setDadosFormulario({ codigo: '', designacao: '', membros: [] });
     setErroEquipa(null);
     fecharFormularioNovoProfissional();
+    fecharEdicaoProfissional();
     setModalAberto(true);
   };
 
@@ -96,6 +128,7 @@ const EquipasPage: React.FC = () => {
     });
     setErroEquipa(null);
     fecharFormularioNovoProfissional();
+    fecharEdicaoProfissional();
     setModalAberto(true);
   };
 
@@ -127,6 +160,36 @@ const EquipasPage: React.FC = () => {
     }
   };
 
+  // Elimina (desativa) um profissional: deixa de poder ser selecionado como
+  // membro em qualquer equipa, mas o seu histórico mantém-se. Atualiza a
+  // lista local marcando-o inativo e, se estava selecionado no formulário em
+  // curso, remove-o dos membros escolhidos.
+  const eliminarProfissional = async (profissional: ProfissionalEquipa) => {
+    setAEliminarProfissionalId(profissional.id);
+    setErroEliminarProfissional(null);
+    try {
+      await deleteProfissional(profissional.id);
+      setProfissionais((atuais) =>
+        atuais.map((p) => (p.id === profissional.id ? { ...p, ativo: false } : p)),
+      );
+      setDadosFormulario((atual) => ({
+        ...atual,
+        membros: atual.membros.filter((id) => id !== profissional.id),
+      }));
+      if (profissionalEditandoId === profissional.id) {
+        fecharEdicaoProfissional();
+      }
+      setProfissionalParaEliminar(null);
+    } catch (erro) {
+      console.error('Falha ao eliminar profissional:', erro);
+      setErroEliminarProfissional(
+        erro instanceof Error ? erro.message : 'Não foi possível eliminar o profissional.',
+      );
+    } finally {
+      setAEliminarProfissionalId(null);
+    }
+  };
+
   // Fecha o modal, exceto enquanto um guardar estiver em curso (evita fechar
   // a meio de um pedido à API).
   const fecharModal = () => {
@@ -134,6 +197,7 @@ const EquipasPage: React.FC = () => {
     setModalAberto(false);
     setErroEquipa(null);
     fecharFormularioNovoProfissional();
+    fecharEdicaoProfissional();
   };
 
   // Adiciona ou remove um profissional da lista de membros selecionados no
@@ -152,6 +216,45 @@ const EquipasPage: React.FC = () => {
     setModoCriarProfissional(false);
     setDadosNovoProfissional({ nome: '', funcaoId: '', contactoTelefonico: '' });
     setErroNovoProfissional(null);
+    fecharNovaFuncao();
+  };
+
+  // Repõe a criação inline de função clínica ao estado inicial e esconde-a.
+  const fecharNovaFuncao = () => {
+    setModoNovaFuncao(null);
+    setNovaFuncaoDesignacao('');
+    setErroNovaFuncao(null);
+  };
+
+  // Cria uma função clínica a partir do seletor de função de qualquer um dos
+  // dois formulários (novo profissional ou edição) e já a seleciona nesse
+  // formulário, poupando o passo de voltar a abrir o seletor.
+  const criarFuncaoInline = async () => {
+    const designacao = novaFuncaoDesignacao.trim();
+    if (!designacao) {
+      setErroNovaFuncao('Indica o nome da função.');
+      return;
+    }
+
+    setErroNovaFuncao(null);
+    setAGuardarFuncao(true);
+    try {
+      const criada = await createFuncaoProfissional(designacao);
+      setFuncoes((atuais) =>
+        [...atuais, criada].sort((a, b) => a.designacao.localeCompare(b.designacao, 'pt')),
+      );
+      if (modoNovaFuncao === 'criar') {
+        setDadosNovoProfissional((atual) => ({ ...atual, funcaoId: String(criada.id) }));
+      } else if (modoNovaFuncao === 'editar') {
+        setDadosEditarProfissional((atual) => ({ ...atual, funcaoId: String(criada.id) }));
+      }
+      fecharNovaFuncao();
+    } catch (erro) {
+      console.error('Falha ao criar função clínica:', erro);
+      setErroNovaFuncao(erro instanceof Error ? erro.message : 'Não foi possível criar a função.');
+    } finally {
+      setAGuardarFuncao(false);
+    }
   };
 
   // Cria um profissional de raiz (não existia nenhuma via de o fazer na app —
@@ -187,6 +290,67 @@ const EquipasPage: React.FC = () => {
       );
     } finally {
       setAGuardarProfissional(false);
+    }
+  };
+
+  // Abre a edição inline de um profissional já existente, substituindo a sua
+  // linha na lista de membros por um formulário pré-preenchido.
+  const abrirEdicaoProfissional = (profissional: ProfissionalEquipa) => {
+    fecharFormularioNovoProfissional();
+    setProfissionalEditandoId(profissional.id);
+    const funcao = funcoes.find((f) => f.designacao === profissional.funcao);
+    setDadosEditarProfissional({
+      nome: profissional.nome,
+      funcaoId: funcao ? String(funcao.id) : '',
+      contactoTelefonico: profissional.contactoTelefonico ?? '',
+    });
+    setErroEdicaoProfissional(null);
+  };
+
+  // Repõe o estado de edição de profissional, sem alterar nada.
+  const fecharEdicaoProfissional = () => {
+    setProfissionalEditandoId(null);
+    setDadosEditarProfissional({ nome: '', funcaoId: '', contactoTelefonico: '' });
+    setErroEdicaoProfissional(null);
+    fecharNovaFuncao();
+  };
+
+  // Grava as alterações ao profissional em edição e atualiza a lista local
+  // (equipas já carregadas mantêm o nome/função antigos até serem
+  // recarregadas, mas o seletor de membros deste modal reflete já o valor novo).
+  const guardarEdicaoProfissional = async () => {
+    if (profissionalEditandoId === null) return;
+    const nome = dadosEditarProfissional.nome.trim();
+    if (!nome) {
+      setErroEdicaoProfissional('Indica o nome do profissional.');
+      return;
+    }
+    if (!dadosEditarProfissional.funcaoId) {
+      setErroEdicaoProfissional('Seleciona a função clínica do profissional.');
+      return;
+    }
+
+    setErroEdicaoProfissional(null);
+    setAGuardarEdicaoProfissional(true);
+    try {
+      const atualizado = await updateProfissional(profissionalEditandoId, {
+        nome,
+        funcaoId: Number(dadosEditarProfissional.funcaoId),
+        contactoTelefonico: dadosEditarProfissional.contactoTelefonico.trim() || null,
+      });
+      setProfissionais((atuais) =>
+        atuais
+          .map((profissional) => (profissional.id === atualizado.id ? atualizado : profissional))
+          .sort((a, b) => a.nome.localeCompare(b.nome, 'pt')),
+      );
+      fecharEdicaoProfissional();
+    } catch (erro) {
+      console.error('Falha ao editar profissional:', erro);
+      setErroEdicaoProfissional(
+        erro instanceof Error ? erro.message : 'Não foi possível guardar as alterações.',
+      );
+    } finally {
+      setAGuardarEdicaoProfissional(false);
     }
   };
 
@@ -431,19 +595,30 @@ const EquipasPage: React.FC = () => {
                               <label htmlFor="novo-profissional-funcao" className="form-label small text-muted mb-1">
                                 Função *
                               </label>
-                              <select
-                                id="novo-profissional-funcao"
-                                className="form-select form-select-sm"
-                                value={dadosNovoProfissional.funcaoId}
-                                onChange={(evento) =>
-                                  setDadosNovoProfissional((atual) => ({ ...atual, funcaoId: evento.target.value }))
-                                }
-                              >
-                                <option value="">Selecionar...</option>
-                                {funcoes.map((funcao) => (
-                                  <option key={funcao.id} value={funcao.id}>{funcao.designacao}</option>
-                                ))}
-                              </select>
+                              <div className="d-flex gap-1">
+                                <select
+                                  id="novo-profissional-funcao"
+                                  className="form-select form-select-sm"
+                                  value={dadosNovoProfissional.funcaoId}
+                                  onChange={(evento) =>
+                                    setDadosNovoProfissional((atual) => ({ ...atual, funcaoId: evento.target.value }))
+                                  }
+                                >
+                                  <option value="">Selecionar...</option>
+                                  {funcoes.map((funcao) => (
+                                    <option key={funcao.id} value={funcao.id}>{funcao.designacao}</option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-outline-secondary flex-shrink-0"
+                                  onClick={() => setModoNovaFuncao('criar')}
+                                  aria-label="Criar nova função clínica"
+                                  title="Criar nova função clínica"
+                                >
+                                  <i className="bi bi-plus-lg"></i>
+                                </button>
+                              </div>
                             </div>
                             <div className="col-12 col-md-4">
                               <label htmlFor="novo-profissional-contacto" className="form-label small text-muted mb-1">
@@ -462,6 +637,42 @@ const EquipasPage: React.FC = () => {
                               />
                             </div>
                           </div>
+                          {modoNovaFuncao === 'criar' && (
+                            <div className="border rounded p-2 mt-2 bg-white">
+                              <label className="form-label small text-muted mb-1">
+                                Nova função clínica (ex.: Psicólogo, Fisioterapeuta)
+                              </label>
+                              <div className="d-flex gap-2">
+                                <input
+                                  className="form-control form-control-sm"
+                                  value={novaFuncaoDesignacao}
+                                  onChange={(evento) => setNovaFuncaoDesignacao(evento.target.value)}
+                                  placeholder="Designação da função"
+                                  aria-label="Designação da nova função"
+                                  autoFocus
+                                />
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-success flex-shrink-0"
+                                  onClick={criarFuncaoInline}
+                                  disabled={aGuardarFuncao}
+                                >
+                                  {aGuardarFuncao ? 'A adicionar...' : 'Adicionar'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-outline-secondary flex-shrink-0"
+                                  onClick={fecharNovaFuncao}
+                                  disabled={aGuardarFuncao}
+                                >
+                                  Cancelar
+                                </button>
+                              </div>
+                              {erroNovaFuncao && (
+                                <div className="small text-danger mt-1 mb-0">{erroNovaFuncao}</div>
+                              )}
+                            </div>
+                          )}
                           {erroNovoProfissional && (
                             <div className="alert alert-danger small mt-2 mb-0 py-1">{erroNovoProfissional}</div>
                           )}
@@ -489,28 +700,178 @@ const EquipasPage: React.FC = () => {
                         <div className="border rounded p-3 d-flex flex-column gap-2">
                           {profissionais.map((profissional) => {
                             const selecionado = dadosFormulario.membros.includes(profissional.id);
+
+                            if (profissionalEditandoId === profissional.id) {
+                              return (
+                                <div key={profissional.id} className="row g-2 align-items-end">
+                                  <div className="col-12 col-md-5">
+                                    <input
+                                      className="form-control form-control-sm"
+                                      value={dadosEditarProfissional.nome}
+                                      onChange={(evento) =>
+                                        setDadosEditarProfissional((atual) => ({
+                                          ...atual,
+                                          nome: evento.target.value,
+                                        }))
+                                      }
+                                      aria-label="Nome do profissional"
+                                    />
+                                  </div>
+                                  <div className="col-12 col-md-3">
+                                    <div className="d-flex gap-1">
+                                      <select
+                                        className="form-select form-select-sm"
+                                        value={dadosEditarProfissional.funcaoId}
+                                        onChange={(evento) =>
+                                          setDadosEditarProfissional((atual) => ({
+                                            ...atual,
+                                            funcaoId: evento.target.value,
+                                          }))
+                                        }
+                                        aria-label="Função clínica do profissional"
+                                      >
+                                        <option value="">Selecionar...</option>
+                                        {funcoes.map((funcao) => (
+                                          <option key={funcao.id} value={funcao.id}>{funcao.designacao}</option>
+                                        ))}
+                                      </select>
+                                      <button
+                                        type="button"
+                                        className="btn btn-sm btn-outline-secondary flex-shrink-0"
+                                        onClick={() => setModoNovaFuncao('editar')}
+                                        aria-label="Criar nova função clínica"
+                                        title="Criar nova função clínica"
+                                      >
+                                        <i className="bi bi-plus-lg"></i>
+                                      </button>
+                                    </div>
+                                  </div>
+                                  <div className="col-12 col-md-4 d-flex gap-2">
+                                    <input
+                                      className="form-control form-control-sm"
+                                      value={dadosEditarProfissional.contactoTelefonico}
+                                      onChange={(evento) =>
+                                        setDadosEditarProfissional((atual) => ({
+                                          ...atual,
+                                          contactoTelefonico: evento.target.value,
+                                        }))
+                                      }
+                                      placeholder="Telefone"
+                                      aria-label="Telefone do profissional"
+                                    />
+                                  </div>
+                                  {modoNovaFuncao === 'editar' && (
+                                    <div className="col-12">
+                                      <div className="border rounded p-2 bg-white">
+                                        <label className="form-label small text-muted mb-1">
+                                          Nova função clínica (ex.: Psicólogo, Fisioterapeuta)
+                                        </label>
+                                        <div className="d-flex gap-2">
+                                          <input
+                                            className="form-control form-control-sm"
+                                            value={novaFuncaoDesignacao}
+                                            onChange={(evento) => setNovaFuncaoDesignacao(evento.target.value)}
+                                            placeholder="Designação da função"
+                                            aria-label="Designação da nova função"
+                                            autoFocus
+                                          />
+                                          <button
+                                            type="button"
+                                            className="btn btn-sm btn-success flex-shrink-0"
+                                            onClick={criarFuncaoInline}
+                                            disabled={aGuardarFuncao}
+                                          >
+                                            {aGuardarFuncao ? 'A adicionar...' : 'Adicionar'}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className="btn btn-sm btn-outline-secondary flex-shrink-0"
+                                            onClick={fecharNovaFuncao}
+                                            disabled={aGuardarFuncao}
+                                          >
+                                            Cancelar
+                                          </button>
+                                        </div>
+                                        {erroNovaFuncao && (
+                                          <div className="small text-danger mt-1 mb-0">{erroNovaFuncao}</div>
+                                        )}
+                                      </div>
+                                    </div>
+                                  )}
+                                  {erroEdicaoProfissional && (
+                                    <div className="col-12">
+                                      <div className="alert alert-danger small mb-0 py-1">{erroEdicaoProfissional}</div>
+                                    </div>
+                                  )}
+                                  <div className="col-12 d-flex justify-content-end gap-2">
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm btn-outline-secondary"
+                                      onClick={fecharEdicaoProfissional}
+                                      disabled={aGuardarEdicaoProfissional}
+                                    >
+                                      Cancelar
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm btn-success"
+                                      onClick={guardarEdicaoProfissional}
+                                      disabled={aGuardarEdicaoProfissional}
+                                    >
+                                      {aGuardarEdicaoProfissional ? 'A guardar...' : 'Guardar'}
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            }
+
                             return (
-                              <label
+                              <div
                                 key={profissional.id}
-                                className="form-check d-flex align-items-center gap-2 mb-0"
+                                className="d-flex align-items-center justify-content-between gap-2"
                               >
-                                <input
-                                  className="form-check-input mt-0"
-                                  type="checkbox"
-                                  checked={selecionado}
-                                  // Um profissional inativo só fica desativado (não selecionável)
-                                  // se ainda não for membro; se já estiver selecionado, mantém-se
-                                  // editável para que seja possível remover a associação.
-                                  disabled={!profissional.ativo && !selecionado}
-                                  onChange={(evento) =>
-                                    alternarMembro(profissional.id, evento.target.checked)
-                                  }
-                                />
-                                <span className="form-check-label">
-                                  {profissional.nome} — {profissional.funcao}
-                                  {!profissional.ativo && ' (inativo)'}
-                                </span>
-                              </label>
+                                <label className="form-check d-flex align-items-center gap-2 mb-0 flex-grow-1">
+                                  <input
+                                    className="form-check-input mt-0"
+                                    type="checkbox"
+                                    checked={selecionado}
+                                    // Um profissional inativo só fica desativado (não selecionável)
+                                    // se ainda não for membro; se já estiver selecionado, mantém-se
+                                    // editável para que seja possível remover a associação.
+                                    disabled={!profissional.ativo && !selecionado}
+                                    onChange={(evento) =>
+                                      alternarMembro(profissional.id, evento.target.checked)
+                                    }
+                                  />
+                                  <span className="form-check-label">
+                                    {profissional.nome} — {profissional.funcao}
+                                    {!profissional.ativo && ' (inativo)'}
+                                  </span>
+                                </label>
+                                <div className="d-flex gap-1">
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-outline-secondary"
+                                    onClick={() => abrirEdicaoProfissional(profissional)}
+                                    aria-label={`Editar ${profissional.nome}`}
+                                    title={`Editar ${profissional.nome}`}
+                                  >
+                                    <i className="bi bi-pencil"></i>
+                                  </button>
+                                  {profissional.ativo && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm btn-outline-danger"
+                                      onClick={() => setProfissionalParaEliminar(profissional)}
+                                      disabled={aEliminarProfissionalId === profissional.id}
+                                      aria-label={`Eliminar ${profissional.nome}`}
+                                      title={`Eliminar ${profissional.nome}`}
+                                    >
+                                      <i className="bi bi-trash"></i>
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
                             );
                           })}
                         </div>
@@ -557,6 +918,33 @@ const EquipasPage: React.FC = () => {
         aProcessar={equipaParaApagar !== null && aApagarId === equipaParaApagar.id}
         onConfirmar={() => equipaParaApagar && apagarEquipa(equipaParaApagar)}
         onCancelar={() => setEquipaParaApagar(null)}
+      />
+
+      <ModalConfirmacao
+        aberto={profissionalParaEliminar !== null}
+        titulo="Eliminar profissional"
+        textoConfirmar="Eliminar"
+        textoAProcessar="A eliminar..."
+        mensagem={
+          profissionalParaEliminar && (
+            <>
+              Eliminar <strong>{profissionalParaEliminar.nome}</strong>? Deixa de poder ser
+              selecionado em qualquer equipa, mas o histórico de visitas e voltas já realizadas
+              mantém-se.
+              {erroEliminarProfissional && (
+                <div className="alert alert-danger small mt-2 mb-0 py-1">{erroEliminarProfissional}</div>
+              )}
+            </>
+          )
+        }
+        aProcessar={
+          profissionalParaEliminar !== null && aEliminarProfissionalId === profissionalParaEliminar.id
+        }
+        onConfirmar={() => profissionalParaEliminar && eliminarProfissional(profissionalParaEliminar)}
+        onCancelar={() => {
+          setProfissionalParaEliminar(null);
+          setErroEliminarProfissional(null);
+        }}
       />
     </div>
   );

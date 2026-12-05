@@ -170,8 +170,11 @@ class EquipaCriarEditar(BaseModel):
 
 
 # Profissional listado no contexto de uma equipa, incluindo se está ativo.
+# `contacto_telefonico` vem incluído para poder pré-preencher o formulário de
+# edição sem perder o valor já guardado.
 class ProfissionalEquipaResumo(MembroEquipa):
     ativo: bool
+    contacto_telefonico: Optional[str] = None
 
 
 # Função clínica de referência (médico, enfermeiro, …), para preencher o
@@ -181,8 +184,16 @@ class FuncaoProfissionalResumo(BaseModel):
     designacao: str
 
 
-# Corpo para criar um novo profissional de raiz.
-class ProfissionalCriar(BaseModel):
+# Corpo para criar uma nova função clínica — a equipa não se limita a
+# médicos/enfermeiros (psicólogos, fisioterapeutas, …), por isso a lista de
+# funções tem de poder crescer a partir da aplicação.
+class FuncaoProfissionalCriar(BaseModel):
+    designacao: str = Field(min_length=1, max_length=80)
+
+
+# Corpo para criar ou editar um profissional (mesma forma nos dois casos,
+# tal como EquipaCriarEditar).
+class ProfissionalCriarEditar(BaseModel):
     nome: str = Field(min_length=1, max_length=120)
     funcao_id: int
     contacto_telefonico: Optional[str] = Field(default=None, max_length=20)

@@ -20,6 +20,7 @@ export interface Equipa {
 // profissionais), com indicação de se está ativo no sistema.
 export interface ProfissionalEquipa extends MembroEquipa {
   ativo: boolean;
+  contactoTelefonico: string | null;
 }
 
 // Dados enviados ao criar/atualizar uma equipa: apenas os ids dos membros
