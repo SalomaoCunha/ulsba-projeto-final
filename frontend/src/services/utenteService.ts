@@ -117,6 +117,16 @@ export async function updateUtente(utenteAtualizado: Utente): Promise<Utente> {
   return mapearUtente(dto);
 }
 
+// Muda o utente para outro local (mudou de casa, entrou num lar...). O local
+// tem de existir — escolhido da lista ou criado antes com createLocal.
+export async function mudarLocalUtente(utenteId: Utente['id'], localId: number): Promise<Utente> {
+  const dto = await apiFetch<UtenteDTO>(`/utentes/${utenteId}/local`, {
+    method: 'PUT',
+    body: JSON.stringify({ local_id: localId }),
+  });
+  return mapearUtente(dto);
+}
+
 // Atualiza as coordenadas (lat/lng) do local associado a este utente — usado,
 // por exemplo, quando o utilizador ajusta manualmente a posição no mapa.
 export async function atualizarCoordenadasUtente(

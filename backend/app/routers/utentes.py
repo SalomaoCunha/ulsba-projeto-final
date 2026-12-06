@@ -22,6 +22,7 @@ from app.schemas import (
     UtenteCriar,
     UtenteEditar,
     UtenteInativar,
+    UtenteMudarLocal,
     UtenteResumo,
     validar_coordenadas_portugal,
 )
@@ -164,6 +165,61 @@ def editar(utente_id: int, dados: UtenteEditar, conn=Depends(get_conn, scope="fu
     if cursor.rowcount == 0:
         raise HTTPException(status_code=404, detail="Utente não encontrado")
 
+    return obter(utente_id, conn, utilizador)
+
+
+# PUT /utentes/{utente_id}/local — muda o utente para outro local (mudou de
+# casa, entrou num lar, ...). Não altera o local antigo: pode ser partilhado
+# por outros utentes (ex.: um lar). Corrigir a morada de um local é outro fluxo.
+@router.put("/{utente_id}/local", response_model=UtenteResumo)
+def mudar_local(
+    utente_id: int,
+    dados: UtenteMudarLocal,
+    conn=Depends(get_conn, scope="function"),
+    utilizador: dict = Depends(get_current_user),
+):
+    # FOR UPDATE: impede que outra mudança simultânea do mesmo utente se cruze.
+    utente = conn.execute(
+        "SELECT local_id FROM utente WHERE id = %s FOR UPDATE",
+        (utente_id,),
+    ).fetchone()
+    if utente is None:
+        raise HTTPException(status_code=404, detail="Utente não encontrado")
+
+    if utente["local_id"] == dados.local_id:
+        return obter(utente_id, conn, utilizador)
+
+    local = conn.execute("SELECT tipo FROM local WHERE id = %s", (dados.local_id,)).fetchone()
+    if local is None:
+        raise HTTPException(status_code=400, detail="Local inválido.")
+    if local["tipo"] == "BASE":
+        raise HTTPException(status_code=400, detail="Um utente não pode ficar associado à base das equipas.")
+
+    # Visitas planeadas/em curso estão numa paragem com o local ANTIGO. A BD
+    # (trg_utente_revalidar_visitas) recusa a mudança no commit nesse caso;
+    # verificamos antes para dizer ao utilizador exatamente o que resolver.
+    pendentes = conn.execute(
+        """
+        SELECT DISTINCT vo.id AS volta_id, vo.data
+        FROM visita v
+        JOIN paragem pa ON pa.id = v.paragem_id
+        JOIN volta vo ON vo.id = pa.volta_id
+        WHERE v.utente_id = %s AND v.estado IN ('PLANEADA', 'EM_CURSO')
+        ORDER BY vo.data, vo.id
+        """,
+        (utente_id,),
+    ).fetchall()
+    if pendentes:
+        lista = ", ".join(f"volta #{p['volta_id']} de {p['data']:%d/%m/%Y}" for p in pendentes)
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"O utente tem visitas planeadas na morada atual ({lista}). "
+                "Cancela essas visitas antes de mudar a morada."
+            ),
+        )
+
+    conn.execute("UPDATE utente SET local_id = %s WHERE id = %s", (dados.local_id, utente_id))
     return obter(utente_id, conn, utilizador)
 
 

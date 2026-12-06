@@ -313,6 +313,10 @@ const UtentesPage: React.FC = () => {
         show={modalEditarAberto}
         onHide={() => setModalEditarAberto(false)}
         onGuardar={guardarEdicao}
+        onMoradaAlterada={(atualizado) => {
+          setUtentes((lista) => lista.map((u) => (u.id === atualizado.id ? atualizado : u)));
+          setUtenteEmFoco(atualizado);
+        }}
       />
     </div>
   );

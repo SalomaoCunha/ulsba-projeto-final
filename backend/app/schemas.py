@@ -113,6 +113,13 @@ class UtenteEditar(BaseModel):
     notas: Optional[str] = None
 
 
+# Corpo para mudar o utente de local (mudou de casa, entrou num lar...) —
+# PUT /utentes/{id}/local. O local tem de existir (escolhido ou criado antes
+# com POST /locais).
+class UtenteMudarLocal(BaseModel):
+    local_id: int
+
+
 # Historico prioridades
 # Corpo para registar uma nova avaliação de nível de urgência/prioridade de
 # um utente — fica guardado em histórico, nunca substitui o anterior.

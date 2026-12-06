@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Modal, Button, Form } from 'react-bootstrap';
 import type { Utente } from '../types/utente';
 import { NIVEIS_PRIORIDADE, NIVEIS_COMPLEXIDADE } from '@/config/niveis';
 import type { PrioridadeValor, ComplexidadeValor } from '@/config/niveis';
-import { alterarPrioridade, alterarComplexidade, alterarEquipaResponsavel, updateUtente, getUtenteById, ativarUtente, inativarUtente } from '../services/utenteService';
+import { alterarPrioridade, alterarComplexidade, alterarEquipaResponsavel, updateUtente, getUtenteById, ativarUtente, inativarUtente, mudarLocalUtente } from '../services/utenteService';
+import SeletorLocal, { type SeletorLocalHandle } from './SeletorLocal';
 import { getNiveisUrgencia, getNiveisComplexidade } from '../services/nivelService';
 import { getEquipas } from '../services/equipaService';
 import { getUtilizadorAtual } from '../services/authService';
@@ -20,6 +21,9 @@ interface Props {
   // Chamado com o utente já atualizado depois de gravar com sucesso (dados
   // base + eventuais alterações de prioridade/complexidade/equipa/estado).
   onGuardar: (utenteAtualizado: Utente) => void;
+  // Chamado logo que a morada é mudada (já gravada na BD), para a página
+  // atualizar a lista sem esperar pelo "Guardar" — o modal continua aberto.
+  onMoradaAlterada?: (utenteAtualizado: Utente) => void;
 }
 
 // Modal de edição da ficha de um utente. Permite alterar dados base (nome,
@@ -28,7 +32,7 @@ interface Props {
 // histórico auditável dedicados) por serem alterações clinicamente
 // relevantes, não apenas dados de contacto. Inclui ainda a transição de
 // estado (ativar/inativar o utente), com motivo obrigatório.
-const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar }) => {
+const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar, onMoradaAlterada }) => {
   // Inicializa já com a prop `utente` — o componente é remontado (via `key`
   // no DashboardPage/UtentesPage) sempre que o utente a editar muda, por
   // isso não precisamos de useEffect para "sincronizar" isto.
@@ -54,6 +58,14 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
   const [motivoTransicao, setMotivoTransicao] = useState('');
   const [aTransitar, setATransitar] = useState(false);
   const [erroTransicao, setErroTransicao] = useState<string | null>(null);
+
+  // Fluxo "Mudar morada": mostra o SeletorLocal (escolher/criar local) dentro
+  // do modal e grava logo com PUT /utentes/{id}/local, à parte do "Guardar".
+  const seletorLocalRef = useRef<SeletorLocalHandle>(null);
+  const [aMudarMorada, setAMudarMorada] = useState(false);
+  const [aGuardarMorada, setAGuardarMorada] = useState(false);
+  const [erroMorada, setErroMorada] = useState<string | null>(null);
+  const [moradaAtualizada, setMoradaAtualizada] = useState(false);
 
   // Carrega os dados de referência (equipas, níveis, perfil do utilizador)
   // uma única vez quando o modal monta — não depende de `utente`, por isso
@@ -111,6 +123,38 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
       setErroTransicao(erro instanceof Error ? erro.message : 'Não foi possível alterar o estado.');
     } finally {
       setATransitar(false);
+    }
+  };
+
+  // Grava a nova morada: obtém o local (escolhido, ou criado agora pelo
+  // seletor) e associa-o ao utente. Só os campos de morada passam para o
+  // rascunho — o resto do que o utilizador está a editar não se perde.
+  const guardarMorada = async () => {
+    setErroMorada(null);
+    setAGuardarMorada(true);
+    try {
+      const localId = await seletorLocalRef.current?.resolverLocalId();
+      if (localId == null) return; // a mensagem já aparece no seletor
+      const atualizado = await mudarLocalUtente(utente.id, localId);
+      setRascunho((atual) => atual && {
+        ...atual,
+        tipoLocal: atualizado.tipoLocal,
+        nomeInstituicao: atualizado.nomeInstituicao,
+        ruaNumero: atualizado.ruaNumero,
+        codigoPostal: atualizado.codigoPostal,
+        localidade: atualizado.localidade,
+        concelho: atualizado.concelho,
+        lat: atualizado.lat,
+        lng: atualizado.lng,
+      });
+      setAMudarMorada(false);
+      setMoradaAtualizada(true);
+      onMoradaAlterada?.(atualizado);
+    } catch (erro) {
+      // Ex.: 409 do backend quando o utente tem visitas planeadas na morada antiga.
+      setErroMorada(erro instanceof Error ? erro.message : 'Não foi possível mudar a morada.');
+    } finally {
+      setAGuardarMorada(false);
     }
   };
 
@@ -173,7 +217,7 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
   };
 
   return (
-    <Modal show={show} onHide={onHide}>
+    <Modal show={show} onHide={onHide} size={aMudarMorada ? 'lg' : undefined}>
       <Modal.Header closeButton>
         <Modal.Title>Editar Utente</Modal.Title>
       </Modal.Header>
@@ -258,13 +302,24 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
 
           <hr />
 
-          {/* Morada e cuidador só em leitura: o PUT /utentes/{id} só grava
-              nome, contacto, situação clínica e notas. Antes estes campos eram
-              editáveis mas as alterações perdiam-se sem aviso. A morada
-              pertence ao `local` (que pode ser partilhado por vários utentes,
-              ex.: um lar), por isso editá-la daqui exige um fluxo próprio. */}
+          {/* A morada pertence ao `local` (que pode ser partilhado por vários
+              utentes, ex.: um lar), por isso não se edita aqui campo a campo:
+              "Mudar morada" associa o utente a outro local (existente ou novo).
+              O cuidador ainda não tem endpoint para ser alterado. */}
           <div className="border rounded p-2 mb-3 bg-light">
-            <div className="small text-muted mb-1">Morada e cuidador (só leitura)</div>
+            <div className="d-flex justify-content-between align-items-center mb-1">
+              <span className="small text-muted">Morada e cuidador</span>
+              {!aMudarMorada && (
+                <Button
+                  size="sm"
+                  variant="outline-primary"
+                  onClick={() => { setAMudarMorada(true); setErroMorada(null); setMoradaAtualizada(false); }}
+                  disabled={aGuardar}
+                >
+                  <i className="bi bi-geo-alt me-1"></i>Mudar morada
+                </Button>
+              )}
+            </div>
             <div className="small">
               <div>
                 <span className="text-muted">Morada: </span>
@@ -281,10 +336,37 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
                 {rascunho.cuidadorPrincipal || '—'}
               </div>
             </div>
-            <div className="text-muted mt-1" style={{ fontSize: '0.75rem' }}>
-              Ainda não é possível alterar a morada ou o cuidador a partir desta ficha.
-            </div>
+            {moradaAtualizada && (
+              <div className="text-success small mt-1">
+                <i className="bi bi-check-circle me-1"></i>Morada atualizada.
+              </div>
+            )}
           </div>
+
+          {aMudarMorada && (
+            <div className="border rounded p-3 mb-3">
+              <h6 className="fw-bold mb-2">Nova morada</h6>
+              <p className="small text-muted">
+                Escolhe o local para onde o utente mudou, ou cria um novo. A morada
+                antiga não é apagada (pode ser de outros utentes, ex.: um lar).
+              </p>
+              <SeletorLocal ref={seletorLocalRef} desativado={aGuardarMorada} />
+              {erroMorada && <div className="alert alert-danger small mt-2 mb-0" role="alert">{erroMorada}</div>}
+              <div className="d-flex justify-content-end gap-2 mt-3">
+                <Button
+                  size="sm"
+                  variant="light"
+                  onClick={() => { setAMudarMorada(false); setErroMorada(null); }}
+                  disabled={aGuardarMorada}
+                >
+                  Cancelar
+                </Button>
+                <Button size="sm" variant="primary" onClick={guardarMorada} disabled={aGuardarMorada}>
+                  {aGuardarMorada ? 'A guardar...' : 'Guardar nova morada'}
+                </Button>
+              </div>
+            </div>
+          )}
 
           <Form.Group className="mb-3">
             <Form.Label>Situação Clínica</Form.Label>
@@ -366,7 +448,7 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
 
       <Modal.Footer>
         <Button variant="light" onClick={onHide} disabled={aGuardar}>Cancelar</Button>
-        <Button variant="success" onClick={handleGuardar} disabled={aGuardar}>
+        <Button variant="success" onClick={handleGuardar} disabled={aGuardar || aGuardarMorada}>
           {aGuardar ? 'A guardar...' : 'Guardar'}
         </Button>
       </Modal.Footer>

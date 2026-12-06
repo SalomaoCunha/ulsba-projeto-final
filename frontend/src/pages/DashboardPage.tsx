@@ -114,6 +114,10 @@ const DashboardPage: React.FC = () => {
         show={modalAberto}
         onHide={() => setModalAberto(false)}
         onGuardar={guardarEdicao}
+        onMoradaAlterada={(atualizado) => {
+          setUtentes((lista) => lista.map((u) => (u.id === atualizado.id ? atualizado : u)));
+          setUtenteSelecionado(atualizado);
+        }}
       />
     </div>
   );
