@@ -128,9 +128,11 @@ const FiltrosUtentesPainel: React.FC<Props> = ({ utentes, filtros, onChange }) =
             onChange={(e) => atualizar('equipa', e.target.value || null)}
           >
             <option value="">Todas</option>
-            {[...new Set(utentes.map((u) => u.equipaResponsavel))].map((eq) => (
-              <option key={eq} value={eq}>{eq}</option>
-            ))}
+            {[...new Set(utentes.map((u) => u.equipaResponsavel).filter(Boolean))]
+              .sort((a, b) => a.localeCompare(b, 'pt'))
+              .map((eq) => (
+                <option key={eq} value={eq}>{eq}</option>
+              ))}
           </select>
         </div>
 
