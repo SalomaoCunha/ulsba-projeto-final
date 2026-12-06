@@ -159,7 +159,10 @@ const UtentesPage: React.FC = () => {
               className="form-control bg-light border-start-0"
               placeholder="Pesquisar por nome ou número..."
               value={termoPesquisa}
-              onChange={(e) => setTermoPesquisa(e.target.value)}
+              onChange={(e) => {
+                setTermoPesquisa(e.target.value);
+                setPaginaAtual(1);
+              }}
             />
           </div>
 
@@ -171,7 +174,14 @@ const UtentesPage: React.FC = () => {
         </div>
 
         {filtrosAbertos && (
-          <FiltrosUtentesPainel utentes={utentes} filtros={filtros} onChange={setFiltros} />
+          <FiltrosUtentesPainel
+            utentes={utentes}
+            filtros={filtros}
+            onChange={(novosFiltros) => {
+              setFiltros(novosFiltros);
+              setPaginaAtual(1);
+            }}
+          />
         )}
 
         {/* Lista em cartões — só em mobile (<md), cabe sempre sem scroll horizontal */}
@@ -242,7 +252,7 @@ const UtentesPage: React.FC = () => {
                       {utente.nome}
                     </div>
                   </td>
-                  <td className="py-3 text-muted">{utente.equipaResponsavel}</td>
+                  <td className="py-3 text-muted">{utente.equipaResponsavel || '—'}</td>
                   <td className="py-3 text-muted">{utente.telefone}</td>
                   <td className="py-3 text-muted">{formatarData(utente.ultimaVisita)}</td>
                   <td className="py-3">{getBadgePrioridade(utente.prioridade)}</td>
