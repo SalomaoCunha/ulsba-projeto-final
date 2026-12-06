@@ -8,6 +8,7 @@ import {
   getEquipas,
   getFuncoesProfissional,
   getProfissionaisEquipa,
+  reativarProfissional,
   updateEquipa,
   updateProfissional,
 } from '../services/equipaService';
@@ -52,6 +53,7 @@ const EquipasPage: React.FC = () => {
   // Formulário inline de "Novo profissional", dentro do modal de equipa —
   // até agora os profissionais só existiam via seed da base de dados.
   const [modoCriarProfissional, setModoCriarProfissional] = useState(false);
+  const [novoProfissionalStandalone, setNovoProfissionalStandalone] = useState(false);
   const [dadosNovoProfissional, setDadosNovoProfissional] = useState({
     nome: '',
     funcaoId: '',
@@ -85,6 +87,8 @@ const EquipasPage: React.FC = () => {
   const [profissionalParaEliminar, setProfissionalParaEliminar] = useState<ProfissionalEquipa | null>(null);
   const [aEliminarProfissionalId, setAEliminarProfissionalId] = useState<number | null>(null);
   const [erroEliminarProfissional, setErroEliminarProfissional] = useState<string | null>(null);
+  const [erroAcaoProfissional, setErroAcaoProfissional] = useState<string | null>(null);
+  const [aReativarProfissionalId, setAReativarProfissionalId] = useState<number | null>(null);
 
   // Carrega em paralelo as equipas, os profissionais disponíveis e as
   // funções clínicas. A frota é independente das equipas e não é carregada
@@ -198,6 +202,19 @@ const EquipasPage: React.FC = () => {
     }
   };
 
+  const reativar = async (profissional: ProfissionalEquipa) => {
+    setAReativarProfissionalId(profissional.id);
+    setErroEliminarProfissional(null);
+    try {
+      await reativarProfissional(profissional.id);
+      setProfissionais((atuais) => atuais.map((p) => p.id === profissional.id ? { ...p, ativo: true } : p));
+    } catch (erro) {
+      setErroAcaoProfissional(erro instanceof Error ? erro.message : 'Não foi possível reativar o profissional.');
+    } finally {
+      setAReativarProfissionalId(null);
+    }
+  };
+
   // Fecha o modal, exceto enquanto um guardar estiver em curso (evita fechar
   // a meio de um pedido à API).
   const fecharModal = () => {
@@ -289,8 +306,11 @@ const EquipasPage: React.FC = () => {
         contactoTelefonico: dadosNovoProfissional.contactoTelefonico.trim() || null,
       });
       setProfissionais((atuais) => [...atuais, criado].sort((a, b) => a.nome.localeCompare(b.nome, 'pt')));
-      setDadosFormulario((atual) => ({ ...atual, membros: [...atual.membros, criado.id] }));
+      if (modalAberto) {
+        setDadosFormulario((atual) => ({ ...atual, membros: [...atual.membros, criado.id] }));
+      }
       fecharFormularioNovoProfissional();
+      setNovoProfissionalStandalone(false);
     } catch (erro) {
       console.error('Falha ao criar profissional:', erro);
       setErroNovoProfissional(
@@ -428,14 +448,29 @@ const EquipasPage: React.FC = () => {
           <h1 className="h4 fw-bold text-dark mb-1">Equipas</h1>
           <p className="text-muted mb-0 small">Gestão de equipas e respetivos profissionais</p>
         </div>
-        <button
-          type="button"
-          className="btn btn-success d-flex align-items-center gap-2 shadow-sm"
-          onClick={abrirNovaEquipa}
-        >
-          <i className="bi bi-plus-lg"></i>
-          Nova Equipa
-        </button>
+        <div className="ms-auto d-flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="btn btn-success d-flex align-items-center justify-content-center gap-2 px-3 py-2 flex-grow-1 flex-sm-grow-0"
+            onClick={abrirNovaEquipa}
+          >
+            <i className="bi bi-plus-lg"></i>
+            Nova Equipa
+          </button>
+          <button
+            type="button"
+            className="btn btn-outline-success d-flex align-items-center justify-content-center gap-2 px-3 py-2 flex-grow-1 flex-sm-grow-0"
+            onClick={() => {
+              setDadosNovoProfissional({ nome: '', funcaoId: '', contactoTelefonico: '' });
+              setErroNovoProfissional(null);
+              setModoCriarProfissional(true);
+              setNovoProfissionalStandalone(true);
+            }}
+          >
+            <i className="bi bi-person-plus"></i>
+            Novo Profissional
+          </button>
+        </div>
       </div>
 
       {avisoApagar && (
@@ -444,6 +479,7 @@ const EquipasPage: React.FC = () => {
           <button type="button" className="btn-close" onClick={() => setAvisoApagar(null)} aria-label="Fechar"></button>
         </div>
       )}
+      {erroAcaoProfissional && <div className="alert alert-danger alert-dismissible" role="alert">{erroAcaoProfissional}<button type="button" className="btn-close" onClick={() => setErroAcaoProfissional(null)} aria-label="Fechar" /></div>}
 
       {/* Grelha de Cartões por Equipa */}
       {equipas.length === 0 && (
@@ -508,6 +544,22 @@ const EquipasPage: React.FC = () => {
           </div>
         ))}
       </div>
+
+      {profissionais.some((profissional) => !profissional.ativo) && (
+        <section className="mt-4" aria-labelledby="profissionais-inativos-titulo">
+          <h2 id="profissionais-inativos-titulo" className="h6 fw-semibold mb-2">Profissionais inativos</h2>
+          <div className="list-group">
+            {profissionais.filter((profissional) => !profissional.ativo).map((profissional) => (
+              <div key={profissional.id} className="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <span>{profissional.nome} <span className="text-muted">— {profissional.funcao}</span></span>
+                <button type="button" className="btn btn-sm btn-outline-success" onClick={() => reativar(profissional)} disabled={aReativarProfissionalId === profissional.id}>
+                  <i className="bi bi-arrow-counterclockwise me-1" />Reativar
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Modal de criação/edição de equipa, construído manualmente com classes
           Bootstrap (em vez do componente <Modal> do react-bootstrap) para
@@ -888,6 +940,18 @@ const EquipasPage: React.FC = () => {
                                       <i className="bi bi-trash"></i>
                                     </button>
                                   )}
+                                  {!profissional.ativo && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm btn-outline-success"
+                                      onClick={() => reativar(profissional)}
+                                      disabled={aReativarProfissionalId === profissional.id}
+                                      aria-label={`Reativar ${profissional.nome}`}
+                                      title={`Reativar ${profissional.nome}`}
+                                    >
+                                      <i className="bi bi-arrow-counterclockwise me-1"></i>Reativar
+                                    </button>
+                                  )}
                                 </div>
                               </div>
                             );
@@ -937,6 +1001,46 @@ const EquipasPage: React.FC = () => {
         onConfirmar={() => equipaParaApagar && apagarEquipa(equipaParaApagar)}
         onCancelar={() => setEquipaParaApagar(null)}
       />
+
+      {novoProfissionalStandalone && (
+        <div className="modal d-block" role="dialog" aria-modal="true" aria-labelledby="novo-profissional-titulo" style={{ backgroundColor: 'rgba(0,0,0,.5)', zIndex: 1060 }}>
+          <div className="modal-dialog modal-dialog-centered">
+            <div className="modal-content">
+              <div className="modal-header">
+                <h2 id="novo-profissional-titulo" className="modal-title fs-5">Novo profissional</h2>
+                <button type="button" className="btn-close" onClick={() => setNovoProfissionalStandalone(false)} aria-label="Fechar" />
+              </div>
+              <div className="modal-body">
+                <label className="form-label" htmlFor="profissional-standalone-nome">Nome *</label>
+                <input id="profissional-standalone-nome" className="form-control mb-3" value={dadosNovoProfissional.nome} onChange={(e) => setDadosNovoProfissional((atual) => ({ ...atual, nome: e.target.value }))} autoFocus />
+                <label className="form-label" htmlFor="profissional-standalone-funcao">Função clínica *</label>
+                <div className="input-group mb-3">
+                  <select id="profissional-standalone-funcao" className="form-select" value={dadosNovoProfissional.funcaoId} onChange={(e) => setDadosNovoProfissional((atual) => ({ ...atual, funcaoId: e.target.value }))}>
+                    <option value="">Selecionar...</option>
+                    {funcoes.map((funcao) => <option key={funcao.id} value={funcao.id}>{funcao.designacao}</option>)}
+                  </select>
+                  <button type="button" className="btn btn-outline-secondary" onClick={() => setModoNovaFuncao('criar')} aria-label="Criar nova função clínica" title="Criar nova função clínica"><i className="bi bi-plus-lg" /></button>
+                </div>
+                {modoNovaFuncao === 'criar' && (
+                  <div className="input-group mb-3">
+                    <input className="form-control" value={novaFuncaoDesignacao} onChange={(e) => setNovaFuncaoDesignacao(e.target.value)} placeholder="Nova função clínica" aria-label="Designação da nova função" />
+                    <button type="button" className="btn btn-success" onClick={criarFuncaoInline} disabled={aGuardarFuncao}>Adicionar</button>
+                    <button type="button" className="btn btn-outline-secondary" onClick={fecharNovaFuncao} disabled={aGuardarFuncao}>Cancelar</button>
+                  </div>
+                )}
+                {erroNovaFuncao && <div className="text-danger small mb-2">{erroNovaFuncao}</div>}
+                <label className="form-label" htmlFor="profissional-standalone-contacto">Telefone</label>
+                <input id="profissional-standalone-contacto" className="form-control" value={dadosNovoProfissional.contactoTelefonico} onChange={(e) => setDadosNovoProfissional((atual) => ({ ...atual, contactoTelefonico: e.target.value }))} />
+                {erroNovoProfissional && <div className="alert alert-danger small mt-3 mb-0">{erroNovoProfissional}</div>}
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-outline-secondary" onClick={() => setNovoProfissionalStandalone(false)} disabled={aGuardarProfissional}>Cancelar</button>
+                <button type="button" className="btn btn-success" onClick={criarProfissionalInline} disabled={aGuardarProfissional}>{aGuardarProfissional ? 'A criar...' : 'Criar profissional'}</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <ModalConfirmacao
         aberto={profissionalParaEliminar !== null}

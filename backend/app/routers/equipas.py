@@ -438,6 +438,22 @@ def eliminar_profissional(
     return {"id": profissional_id, "desativado": True}
 
 
+@router.post("/profissionais/{profissional_id}/reativar", status_code=200)
+def reativar_profissional(
+    profissional_id: int,
+    conn=Depends(get_conn),
+    utilizador: dict = Depends(get_current_user),
+):
+    """Reativa um profissional sem restaurar pertenças antigas a equipas."""
+    cursor = conn.execute(
+        "UPDATE profissional SET ativo = true WHERE id = %s",
+        (profissional_id,),
+    )
+    if cursor.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Profissional não encontrado.")
+    return {"id": profissional_id, "reativado": True}
+
+
 @router.post("", response_model=EquipaResumo, status_code=201)
 def criar(
     dados: EquipaCriarEditar,
