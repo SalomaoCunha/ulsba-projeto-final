@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { createUtente } from '../services/utenteService';
 import { createLocal, getConcelhos, getLocais } from '../services/localService';
@@ -165,7 +165,9 @@ const NovoUtentePage: React.FC = () => {
   // — muitas ruas rurais do Baixo Alentejo não estão mapeadas no OpenStreetMap,
   // mas a localidade/concelho normalmente está, dando pelo menos um ponto de
   // partida próximo em vez de ficar preso no centro inicial (Beja).
-  const construirConsultasGeocoding = (): { completa: string; aproximada: string | null } | null => {
+  // useCallback: a função só muda quando um destes campos muda — o efeito de
+  // geocoding automático (abaixo) depende dela e dispara exatamente nesses casos.
+  const construirConsultasGeocoding = useCallback((): { completa: string; aproximada: string | null } | null => {
     const morada = dadosLocal.morada.trim();
     const localidade = dadosLocal.localidade.trim();
     if (!morada || !localidade) return null;
@@ -175,7 +177,7 @@ const NovoUtentePage: React.FC = () => {
       .join(', ');
     const aproximada = [localidade, concelhoNome, 'Portugal'].filter(Boolean).join(', ');
     return { completa, aproximada: aproximada !== completa ? aproximada : null };
-  };
+  }, [dadosLocal.morada, dadosLocal.codigoPostal, dadosLocal.localidade, dadosLocal.concelhoId, concelhos]);
 
   // Pede ao Nominatim uma sugestão de coordenadas para a morada completa e,
   // se não encontrar nada, tenta o fallback aproximado (localidade/concelho) —
@@ -246,7 +248,7 @@ const NovoUtentePage: React.FC = () => {
     const temporizador = setTimeout(() => executarGeocoding(consultas), ATRASO_GEOCODING_MS);
 
     return () => clearTimeout(temporizador);
-  }, [modoCriarLocal, dadosLocal.morada, dadosLocal.codigoPostal, dadosLocal.localidade, dadosLocal.concelhoId, concelhos]);
+  }, [modoCriarLocal, construirConsultasGeocoding]);
 
   // Validação do formulário de novo local antes de submeter — cobre os
   // campos obrigatórios e garante que a localização no mapa foi confirmada

@@ -22,6 +22,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run build
+      - run: npm test
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
 
@@ -37,3 +38,6 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements.txt
       - run: python -m py_compile app/main.py
+      # Os testes não precisam de Postgres: os que chamam a API substituem a
+      # ligação à BD e a autenticação (dependency_overrides).
+      - run: python -m pytest -q
