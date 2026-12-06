@@ -316,6 +316,9 @@ const VoltaDetalhePage = () => {
   }
 
   const resumo = volta.resumo;
+  // Os horários reais só se registam numa volta confirmada e ainda aberta
+  // (o backend recusa os outros estados).
+  const voltaEmExecucao = volta.estado === 'CONFIRMADA' || volta.estado === 'EM_CURSO';
   // Mostra a distância mais fiável disponível, por ordem de preferência:
   // real (registada) > estimada (planeamento) > soma das distâncias entre
   // paragens (cálculo de recurso), ou null se nenhuma estiver disponível.
@@ -489,10 +492,17 @@ const VoltaDetalhePage = () => {
           </div>
 
           {/* Registo de Saída Real e Regresso Real da Volta — só faz sentido
-              enquanto a volta ainda não está fechada; depois de concluída ou
-              cancelada, os horários reais ficam decididos e mostram-se só como
-              leitura mais acima. */}
-          {volta.estado !== 'CONCLUIDA' && volta.estado !== 'CANCELADA' && (
+              numa volta já confirmada e ainda não fechada (a mesma regra que o
+              backend aplica): em RASCUNHO ainda não foi validada; depois de
+              concluída ou cancelada, os horários reais ficam decididos e
+              mostram-se só como leitura mais acima. */}
+          {volta.estado === 'RASCUNHO' && (
+            <div className="text-muted small mt-3 d-print-none">
+              <i className="bi bi-info-circle me-1"></i>
+              Confirma a volta para poderes registar os horários reais.
+            </div>
+          )}
+          {voltaEmExecucao && (
             <form onSubmit={handleGuardarHorariosVolta} className="bg-light rounded-3 p-2 px-3 mt-3 d-print-none">
               <div className="row g-2 align-items-end">
                 <div className="col-12 col-md-4">
@@ -630,8 +640,7 @@ const VoltaDetalhePage = () => {
                       horário real diferente. Some assim que a volta ou a própria visita já
                       estiverem fechadas — nessa altura os horários reais já estão decididos e
                       só fazem sentido como leitura (tabela Previsto/Real acima). */}
-                  {volta.estado !== 'CONCLUIDA' &&
-                    volta.estado !== 'CANCELADA' &&
+                  {voltaEmExecucao &&
                     visitaSelecionada.visitaEstado !== 'CONCLUIDA' &&
                     visitaSelecionada.visitaEstado !== 'CANCELADA' && (
                       <form onSubmit={handleGuardarHorariosVisita} className="bg-light rounded-3 p-2 mb-3 d-print-none">

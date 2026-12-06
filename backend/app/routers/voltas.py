@@ -571,6 +571,9 @@ def _concluir_visitas_pendentes(volta_id: int, conn) -> None:
         JOIN paragem p ON p.id = vis.paragem_id
         JOIN volta_profissional vp ON vp.volta_id = p.volta_id
         WHERE p.volta_id = %s
+          -- Uma visita cancelada não teve participantes; registá-los aqui
+          -- deixava histórico falso de quem "esteve" nessa visita.
+          AND vis.estado <> 'CANCELADA'
           AND NOT EXISTS (SELECT 1 FROM visita_participante x WHERE x.visita_id = vis.id)
         ON CONFLICT DO NOTHING
         """,
@@ -732,6 +735,24 @@ def obter(volta_id: int, conn=Depends(get_conn, scope="function"), utilizador: d
     return volta
 
 
+def _exigir_volta_em_execucao(estado: str) -> None:
+    # Horários reais só fazem sentido numa volta que já foi confirmada e ainda
+    # não foi fechada. Em RASCUNHO, registá-los punha visitas EM_CURSO/
+    # CONCLUIDA sem a volta ter passado pelas validações de confirmar()
+    # (viatura, sobreposição de equipa/viatura); numa volta CONCLUIDA ou
+    # CANCELADA, voltava a mexer em horários e estados já fechados.
+    if estado == "RASCUNHO":
+        raise HTTPException(
+            status_code=400,
+            detail="Confirma a volta antes de registar horários reais.",
+        )
+    if estado not in ("CONFIRMADA", "EM_CURSO"):
+        raise HTTPException(
+            status_code=400,
+            detail="Esta volta já está concluída ou cancelada — os horários reais já não podem ser alterados.",
+        )
+
+
 @router.put("/{volta_id}/horarios-reais")
 def registar_horarios_reais_volta(
     volta_id: int,
@@ -762,6 +783,8 @@ def registar_horarios_reais_volta(
 
     if volta is None:
         raise HTTPException(status_code=404, detail="Volta não encontrada")
+
+    _exigir_volta_em_execucao(volta["estado"])
 
     # Campos não enviados no pedido mantêm o valor já gravado (permite
     # atualizar só a saída, só o regresso, ou os dois).
@@ -870,10 +893,22 @@ def registar_horarios_reais_visita(
     if volta is None:
         raise HTTPException(status_code=404, detail="Volta não encontrada")
 
+    _exigir_volta_em_execucao(volta["estado"])
+
     visitas = _carregar_visitas_para_ajuste(volta_id, conn)
     alvo = next((v for v in visitas if v.visita_id == visita_id), None)
     if alvo is None:
         raise HTTPException(status_code=404, detail="Visita não encontrada nesta volta")
+
+    # Uma visita já fechada não volta a abrir: sem isto, registar um fim real
+    # numa visita CANCELADA passava-a a CONCLUIDA (com o motivo de
+    # cancelamento ainda gravado) e o seu "atraso" empurrava as visitas
+    # seguintes. Mesma regra que o frontend já aplica ao esconder o formulário.
+    if alvo.estado in ("CONCLUIDA", "CANCELADA"):
+        raise HTTPException(
+            status_code=400,
+            detail="Só é possível registar horários reais numa visita planeada ou em curso.",
+        )
 
     hora_limite_beja = _obter_hora_limite_beja(conn)
 
