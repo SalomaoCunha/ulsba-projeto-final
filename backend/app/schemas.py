@@ -5,7 +5,7 @@ from datetime import date, datetime
 from typing import Literal, Optional
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # Limites aproximados de Portugal continental (WGS84 / SRID 4326)
 PT_CONT_LAT_MIN = 36.95
@@ -213,6 +213,16 @@ class FuncaoProfissionalResumo(BaseModel):
 class FuncaoProfissionalCriar(BaseModel):
     designacao: str = Field(min_length=1, max_length=80)
 
+    # min_length=1 por si só aceita uma string só de espaços; sem isto, uma
+    # função ficava gravada com designação em branco.
+    @field_validator("designacao")
+    @classmethod
+    def _designacao_nao_pode_ser_em_branco(cls, valor: str) -> str:
+        valor = valor.strip()
+        if not valor:
+            raise ValueError("A designação da função não pode estar em branco.")
+        return valor
+
 
 # Corpo para criar ou editar um profissional (mesma forma nos dois casos,
 # tal como EquipaCriarEditar).
@@ -220,6 +230,16 @@ class ProfissionalCriarEditar(BaseModel):
     nome: str = Field(min_length=1, max_length=120)
     funcao_id: int
     contacto_telefonico: Optional[str] = Field(default=None, max_length=20)
+
+    # min_length=1 por si só aceita um nome só de espaços; sem isto, um
+    # profissional ficava gravado com o nome em branco.
+    @field_validator("nome")
+    @classmethod
+    def _nome_nao_pode_ser_em_branco(cls, valor: str) -> str:
+        valor = valor.strip()
+        if not valor:
+            raise ValueError("O nome do profissional não pode estar em branco.")
+        return valor
 
 
 # Viaturas

@@ -23,6 +23,9 @@ venv/
 *.db
 pgdata/
 
+# Cache local de ferramentas de análise (gerado, não é código-fonte)
+graphify-out/
+
 # Editores e sistema
 .vscode/*
 !.vscode/extensions.json

@@ -262,6 +262,16 @@ const PainelConstrucaoRota = ({
   // uma volta sem meios para a executar.
   const passoDesbloqueado = equipaDisponivel && viaturaSelecionadaDisponivel;
 
+  // Aviso (não bloqueante) de tripulação a exceder a lotação da viatura
+  // escolhida — o backend só recusa isto ao confirmar a volta (RASCUNHO
+  // aceita qualquer combinação), o que deixava o utilizador só descobrir o
+  // problema depois de já ter montado a volta toda.
+  const viaturaSelecionadaObj = viaturasDisponiveis.find((v) => v.id === viaturaId) ?? null;
+  const tripulacaoExcedeLotacao =
+    equipaSelecionada !== null &&
+    viaturaSelecionadaObj !== null &&
+    equipaSelecionada.membros.length > viaturaSelecionadaObj.lugares;
+
   // Localidades únicas entre os utentes Ativos, para o filtro de localidade
   // do passo 3 (reconstruído sempre que a lista de utentes muda).
   const localidadesDisponiveis = useMemo(() => {
@@ -530,6 +540,14 @@ const PainelConstrucaoRota = ({
             {viaturasIndisponiveisDia
               .map(({ viatura, motivo }) => `${viatura.matricula} [${motivo}]`)
               .join(' · ')}
+          </div>
+        )}
+
+        {tripulacaoExcedeLotacao && (
+          <div className="alert alert-warning py-1 px-2 mt-2 mb-0 small">
+            A equipa {equipaSelecionada?.codigo} tem {equipaSelecionada?.membros.length} membros,
+            mais do que os {viaturaSelecionadaObj?.lugares} lugares desta viatura — a volta pode
+            ser criada como rascunho, mas não vai ser possível confirmá-la assim.
           </div>
         )}
       </div>

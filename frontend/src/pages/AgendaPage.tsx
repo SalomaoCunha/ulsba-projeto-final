@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Modal } from 'react-bootstrap';
 import { Calendar, dateFnsLocalizer, type EventProps, type ToolbarProps, type SlotInfo } from 'react-big-calendar';
 import {
@@ -227,6 +227,7 @@ const AgendaPage = () => {
   const [carregando, setCarregando] = useState(true);
   // M7: mensagem quando o carregamento falha (antes a lista ficava vazia sem aviso).
   const [erroCarregamento, setErroCarregamento] = useState<string | null>(null);
+  const [erroReferencias, setErroReferencias] = useState<string | null>(null);
 
   const [equipaId, setEquipaId] = useState<number | undefined>();
   const [viaturaId, setViaturaId] = useState<number | undefined>(
@@ -270,8 +271,17 @@ const AgendaPage = () => {
       getUtentes().then(setUtentes),
     ]))
       .then((resultados) => {
-        if (resultados.some((r) => r.status === 'rejected')) {
-          setErroCarregamento('Não foi possível carregar as equipas, viaturas ou utentes. Verifica a ligação e tenta novamente.');
+        const falhas = resultados.filter((resultado) => resultado.status === 'rejected');
+
+        if (falhas.length > 0) {
+          console.error(
+            'Falha ao carregar dados de referência da Agenda:',
+            falhas
+          );
+
+          setErroReferencias(
+            'Não foi possível carregar todos os dados de referência (equipas, viaturas ou utentes) — alguns filtros podem aparecer incompletos.'
+          );
         }
       })
       .finally(() => setCarregando(false));
@@ -340,17 +350,36 @@ const AgendaPage = () => {
   // e o de profissional só na vista Profissional (os dois nunca se aplicam
   // ao mesmo tempo). É um useCallback porque é chamado tanto pelo useEffect
   // de sincronização como manualmente depois de criar uma nova volta.
+  // Guarda de obsolescência: cada chamada a recarregarDadosVista() recebe um
+  // id próprio; só a resposta da chamada mais recente pode atualizar o
+  // estado. Sem isto, trocar rapidamente de mês/vista/filtro podia deixar o
+  // calendário a mostrar dados de um pedido anterior que respondesse depois
+  // do pedido mais recente (ex.: voltar ao mês anterior enquanto o pedido do
+  // mês seguinte ainda está em curso).
+  const pedidoDadosVistaIdRef = useRef(0);
+
   const recarregarDadosVista = useCallback(() => {
+    const idDoPedido = ++pedidoDadosVistaIdRef.current;
+
     if (vista === 'utente') {
       return getVisitasAgenda({
         ...intervalo,
         utenteId,
         estado: estadoVisita,
       })
-        .then(setVisitas)
+        .then((dados) => {
+          if (idDoPedido === pedidoDadosVistaIdRef.current) {
+            setVisitas(dados);
+            setErroCarregamento(null);
+          }
+        })
         .catch((erro) => {
-          console.error('Falha ao carregar visitas do utente:', erro);
-          setErroCarregamento('Não foi possível carregar as visitas. Verifica a ligação e tenta novamente.');
+          if (idDoPedido === pedidoDadosVistaIdRef.current) {
+            console.error('Falha ao carregar visitas do utente:', erro);
+            setErroCarregamento(
+              'Não foi possível carregar as visitas. Verifica a ligação e tenta novamente.'
+            );
+          }
         });
     }
 
@@ -361,10 +390,19 @@ const AgendaPage = () => {
       viaturaId,
       estado: estadoVolta,
     })
-      .then(setVoltas)
+      .then((dados) => {
+        if (idDoPedido === pedidoDadosVistaIdRef.current) {
+          setVoltas(dados);
+          setErroCarregamento(null);
+        }
+      })
       .catch((erro) => {
-        console.error('Falha ao carregar voltas:', erro);
-        setErroCarregamento('Não foi possível carregar as voltas. Verifica a ligação e tenta novamente.');
+        if (idDoPedido === pedidoDadosVistaIdRef.current) {
+          console.error('Falha ao carregar voltas:', erro);
+          setErroCarregamento(
+            'Não foi possível carregar as voltas. Verifica a ligação e tenta novamente.'
+          );
+        }
       });
   }, [vista, intervalo, equipaId, profissionalId, viaturaId, estadoVolta, utenteId, estadoVisita]);
 
@@ -373,21 +411,41 @@ const AgendaPage = () => {
   // PainelConstrucaoRota (agendar nova volta) precisa de conhecer todas as
   // voltas/bloqueios do mês para detetar conflitos de agenda, mesmo que a
   // vista atual esteja filtrada a uma equipa ou profissional específico.
+  // Mesma guarda de obsolescência que recarregarDadosVista, para o mesmo
+  // problema ao trocar de mês rapidamente.
+  const pedidoMesIdRef = useRef(0);
+
   const recarregarVoltasEBloqueiosDoMes = useCallback(() => {
-    return Promise.all([
-      getVoltas(intervalo)
-        .then(setVoltasDoMes)
-        .catch((erro) => {
-          console.error('Falha ao carregar voltas do mês:', erro);
-          setErroCarregamento('Não foi possível carregar as voltas do mês. Verifica a ligação e tenta novamente.');
-        }),
-      getBloqueiosViaturas(intervalo)
-        .then(setBloqueiosViaturas)
-        .catch((erro) => {
-          console.error('Falha ao carregar bloqueios de viaturas:', erro);
-          setErroCarregamento('Não foi possível carregar os bloqueios de viaturas. Verifica a ligação e tenta novamente.');
-        }),
-    ]);
+    const idDoPedido = ++pedidoMesIdRef.current;
+
+    return Promise.allSettled([
+      getVoltas(intervalo),
+      getBloqueiosViaturas(intervalo),
+    ]).then(([resultadoVoltas, resultadoBloqueios]) => {
+      if (idDoPedido !== pedidoMesIdRef.current) return;
+
+      let ocorreuFalha = false;
+
+      if (resultadoVoltas.status === 'fulfilled') {
+        setVoltasDoMes(resultadoVoltas.value);
+      } else {
+        ocorreuFalha = true;
+        console.error('Falha ao carregar voltas do mês:', resultadoVoltas.reason);
+      }
+
+      if (resultadoBloqueios.status === 'fulfilled') {
+        setBloqueiosViaturas(resultadoBloqueios.value);
+      } else {
+        ocorreuFalha = true;
+        console.error('Falha ao carregar bloqueios de viaturas:', resultadoBloqueios.reason);
+      }
+
+      if (ocorreuFalha) {
+        setErroCarregamento(
+          'Não foi possível carregar todas as voltas e bloqueios de viaturas do mês. Verifica a ligação e tenta novamente.'
+        );
+      }
+    });
   }, [intervalo]);
 
   // Dispara recarregarDadosVista sempre que a vista, o mês ou algum dos
@@ -588,6 +646,18 @@ const AgendaPage = () => {
           </div>
         )}
       </div>
+
+      {erroReferencias && (
+        <div className="alert alert-warning alert-dismissible" role="alert">
+          {erroReferencias}
+          <button
+            type="button"
+            className="btn-close"
+            onClick={() => setErroReferencias(null)}
+            aria-label="Fechar"
+          ></button>
+        </div>
+      )}
 
       {/* Separadores de perspetiva: Unidade / Profissional / Utente (RF19) */}
       <ul className="nav nav-pills flex-wrap gap-2 mb-3" aria-label="Perspetiva da agenda">

@@ -244,6 +244,29 @@ def criar_bloqueio(
             detail="A data de fim não pode ser anterior à data de início.",
         )
 
+    # viatura_bloqueio não está ligada ao trigger de integridade operacional
+    # (esse só cobre viatura_indisponibilidade, a tabela mais antiga e
+    # diferente desta) — sem esta verificação, um bloqueio podia ser
+    # registado sobre uma volta já confirmada/em curso sem que nada a
+    # revalidasse, deixando-a confirmada com a viatura indisponível.
+    conflito = conn.execute(
+        """
+        SELECT 1 FROM volta
+        WHERE viatura_id = %s AND estado IN ('CONFIRMADA', 'EM_CURSO')
+          AND data >= %s AND data <= %s
+        LIMIT 1
+        """,
+        (viatura_id, dados.data_inicio, data_fim),
+    ).fetchone()
+    if conflito:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Já existe uma volta confirmada ou em curso para esta viatura nesse período. "
+                "Reatribui essa volta a outra viatura antes de a bloquear."
+            ),
+        )
+
     return conn.execute(
         """
         INSERT INTO viatura_bloqueio (viatura_id, data_inicio, data_fim, tipo, motivo, criado_por)

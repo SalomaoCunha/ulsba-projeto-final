@@ -495,14 +495,18 @@ def calcular_resumo_volta(
                 f"Horário sobreposto ou invertido entre {anterior['nome']} e {seguinte['nome']}."
             )
 
-    # Tempo de deslocação previsto = duração total da volta menos o tempo
-    # ocupado em visitas — o que sobra é assumido como estrada/deslocações
-    # entre paragens. Se sair negativo, as visitas (previstas) não cabem
-    # dentro da janela da volta, o que é um erro de preenchimento.
-    tempo_deslocacao_previsto_min: Optional[int] = None
+    # Verifica só a coerência (as visitas previstas cabem na janela da
+    # volta?) — este resto não é uma estimativa de deslocação real: não há
+    # cálculo de rota/distância implementado (ver "Em aberto" em
+    # docs/endpoints.md), por isso qualquer atraso registado na saída infla
+    # este resto artificialmente (o regresso previsto desloca-se com o
+    # atraso, a partida prevista original fica congelada, e a diferença cai
+    # toda aqui, sem que o trajeto real tenha mudado). Por não ser fiável,
+    # não é devolvido como "deslocação estimada" — ver tempo_deslocacao_previsto_min
+    # no dicionário de resposta, sempre None até existir cálculo real.
     if duracao_prevista_volta_min is not None:
-        tempo_deslocacao_previsto_min = duracao_prevista_volta_min - duracao_prevista_visitas_min
-        if tempo_deslocacao_previsto_min < 0:
+        resto_nao_ocupado_min = duracao_prevista_volta_min - duracao_prevista_visitas_min
+        if resto_nao_ocupado_min < 0:
             alertas.append(
                 "A soma das durações previstas das visitas excede a duração total prevista da volta."
             )
@@ -547,7 +551,11 @@ def calcular_resumo_volta(
         "duracao_real_volta_min": duracao_real_volta_min,
         "duracao_prevista_visitas_min": duracao_prevista_visitas_min,
         "duracao_real_visitas_min": duracao_real_visitas_acum if tem_visita_real else None,
-        "tempo_deslocacao_previsto_min": tempo_deslocacao_previsto_min,
+        # Por implementar: ainda não há cálculo real de rota/distância.
+        # Devolver um valor aqui induzia em erro (ver comentário acima) —
+        # None faz o frontend mostrar "Por calcular", tal como já acontece
+        # com distanciaEstimadaKm/distanciaRealKm.
+        "tempo_deslocacao_previsto_min": None,
         "atraso_saida_min": atraso_saida_min,
         "distancia_paragens_soma_km": distancia_paragens_soma_km,
         "hora_limite_regresso_beja": hora_limite_beja.strftime("%H:%M"),

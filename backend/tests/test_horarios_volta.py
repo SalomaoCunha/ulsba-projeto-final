@@ -290,7 +290,10 @@ def test_totais_volta_coerentes_duracao_e_distancia():
     assert resumo["duracao_prevista_volta_min"] == 330  # 5h30
     assert resumo["duracao_prevista_visitas_min"] == 80  # 45 + 35
     assert resumo["duracao_real_visitas_min"] == 45
-    assert resumo["tempo_deslocacao_previsto_min"] == 250  # 330 - 80
+    # Sem cálculo real de rota/distância implementado, este campo nunca é
+    # inferido por subtração (ver comentário em calcular_resumo_volta) —
+    # fica sempre None, para o frontend mostrar "Por calcular".
+    assert resumo["tempo_deslocacao_previsto_min"] is None
     assert resumo["atraso_saida_min"] == 10
     assert resumo["distancia_paragens_soma_km"] == 30.5
     assert resumo["compromete_regresso_beja"] is False
@@ -392,8 +395,48 @@ def test_totais_volta_nao_gera_alertas_falsos_quando_visitas_partilham_o_horario
 
     assert resumo["duracao_prevista_volta_min"] == 390  # 6h30
     assert resumo["duracao_prevista_visitas_min"] == 390  # janela única, contada uma vez
-    assert resumo["tempo_deslocacao_previsto_min"] == 0
+    assert resumo["tempo_deslocacao_previsto_min"] is None
     assert resumo["alertas_coerencia"] == []
+
+
+def test_visitas_previstas_excedem_janela_da_volta_gera_alerta():
+    # O resto não ocupado por visitas continua a ser calculado internamente
+    # (não exposto como "deslocação estimada"), só para detetar quando as
+    # visitas previstas, somadas, não cabem na duração prevista da volta.
+    paragens = [
+        {
+            "ordem": 1,
+            "distancia_desde_anterior_km": 5.0,
+            "visitas": [
+                {
+                    "visita_id": 1,
+                    "utente_nome": "Utente A",
+                    "visita_estado": "PLANEADA",
+                    "inicio_previsto": _dt(9, 30),
+                    "fim_previsto": _dt(16, 30),  # 7h, maior do que a janela da volta toda
+                    "inicio_real": None,
+                    "fim_real": None,
+                }
+            ],
+        },
+    ]
+
+    resumo = calcular_resumo_volta(
+        data_volta=DIA,
+        partida_prevista=_dt(9, 30),
+        regresso_previsto=_dt(16, 0),  # 6h30, menor do que a visita sozinha
+        partida_real=None,
+        regresso_real=None,
+        distancia_estimada_km=None,
+        distancia_real_km=None,
+        paragens=paragens,
+        hora_limite_beja=time(16, 0),
+    )
+
+    assert resumo["tempo_deslocacao_previsto_min"] is None
+    assert any(
+        "soma das durações previstas das visitas excede" in a.lower() for a in resumo["alertas_coerencia"]
+    )
 
 
 # ---------------------------------------------------------------------

@@ -332,7 +332,7 @@ const ViaturasPage: React.FC = () => {
         <div>
           <h1 className="h4 fw-bold text-dark mb-1">Viaturas</h1>
           <p className="text-muted mb-0 small">
-            Gestão de frota, combustível, autonomia, revisões, equipas e bloqueios por dia
+            Gestão de frota, combustível, autonomia, revisões e bloqueios por dia
           </p>
         </div>
         <button
