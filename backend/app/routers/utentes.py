@@ -8,6 +8,7 @@ from psycopg.errors import (
     CheckViolation,
     ForeignKeyViolation,
     InvalidTextRepresentation,
+    StringDataRightTruncation,
     UniqueViolation,
 )
 
@@ -16,6 +17,7 @@ from app.routers.auth import get_current_user
 from app.schemas import (
     ComplexidadeAlterar,
     CoordenadasAtualizar,
+    CuidadorDefinir,
     EquipaResponsavelAlterar,
     PrioridadeAlterar,
     UtenteAtivar,
@@ -29,6 +31,25 @@ from app.schemas import (
 
 router = APIRouter(prefix="/utentes", tags=["utentes"])
 
+# Colunas da ficha devolvidas pela listagem e pelo detalhe (iguais nos dois,
+# para o frontend usar o mesmo mapeamento). ST_Y/ST_X extraem lat/lng do
+# ponto PostGIS (geography) para devolver coordenadas simples ao frontend.
+COLUNAS_FICHA = """
+    utente_id, numero_utente, nome, idade, estado, genero,
+    data_nascimento, contacto_telefonico,
+    urgencia_designacao, urgencia_cor,
+    complexidade_designacao, equipa_responsavel_codigo,
+    ultima_visita,
+    local_id, local_tipo, local_nome,
+    morada, codigo_postal, localidade, concelho,
+    cuidador_principal_nome, cuidador_principal_parentesco, cuidador_principal_contacto,
+    situacao_clinica, notas,
+    ST_Y(geom::geometry) AS lat,
+    ST_X(geom::geometry) AS lng
+"""
+
+ESTADOS_UTENTE = ("REFERENCIADO", "ATIVO", "INATIVO")
+
 
 # LISTAR PACIENTES
 # GET /utentes — lista utentes ativos, com filtros opcionais por nome e/ou
@@ -37,10 +58,27 @@ router = APIRouter(prefix="/utentes", tags=["utentes"])
 # complexidade atual + equipa responsável atual, para evitar repetir esses
 # JOINs em cada query.
 @router.get("", response_model=list[UtenteResumo])
-def listar(nome: str | None = None, numero: str | None = None, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
-    # RF03/RF07: um utente inativado sai do planeamento por omissão.
-    condicoes = ["estado != 'INATIVO'"]
+def listar(
+    nome: str | None = None,
+    numero: str | None = None,
+    estado: str | None = None,
+    incluir_inativos: bool = False,
+    conn=Depends(get_conn, scope="function"),
+    utilizador: dict = Depends(get_current_user),
+):
+    # RF03/RF07: um utente inativado sai do planeamento por omissão — só
+    # aparece pedindo-o explicitamente (estado=INATIVO ou incluir_inativos),
+    # p.ex. na lista de utentes, para o consultar ou reativar (RF08).
+    condicoes = []
     parametros = []
+
+    if estado:
+        if estado not in ESTADOS_UTENTE:
+            raise HTTPException(status_code=400, detail="Estado inválido.")
+        condicoes.append("estado = %s")
+        parametros.append(estado)
+    elif not incluir_inativos:
+        condicoes.append("estado != 'INATIVO'")
 
     if nome:
         condicoes.append("nome ILIKE %s")
@@ -58,19 +96,8 @@ def listar(nome: str | None = None, numero: str | None = None, conn=Depends(get_
     # Nota: as condições/parâmetros são construídos dinamicamente mas sempre
     # com placeholders (%s) passados separadamente ao execute(), nunca
     # interpolados no texto da query — não há risco de SQL injection aqui.
-    # ST_Y/ST_X extraem lat/lng do ponto PostGIS (geography) para devolver
-    # coordenadas simples ao frontend.
     query = f"""
-        SELECT utente_id, numero_utente, nome, idade, estado, genero,
-            data_nascimento, contacto_telefonico,
-            urgencia_designacao, urgencia_cor,
-            complexidade_designacao, equipa_responsavel_codigo,
-            ultima_visita,
-            morada, codigo_postal, localidade, concelho,
-            cuidador_principal_nome,
-            situacao_clinica, notas,
-            ST_Y(geom::geometry) AS lat,
-            ST_X(geom::geometry) AS lng
+        SELECT {COLUNAS_FICHA}
         FROM vw_utente_ficha
         {where}
         ORDER BY nome
@@ -85,20 +112,10 @@ def listar(nome: str | None = None, numero: str | None = None, conn=Depends(get_
 # inativos, para se poder consultar o histórico/ficha de quem já teve alta).
 @router.get("/{utente_id}", response_model=UtenteResumo)
 def obter(utente_id: int, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
-    query = """
-        SELECT utente_id, numero_utente, nome, idade, estado, genero,
-            data_nascimento, contacto_telefonico,
-            urgencia_designacao, urgencia_cor,
-            complexidade_designacao, equipa_responsavel_codigo,
-            ultima_visita,
-            morada, codigo_postal, localidade, concelho,
-            cuidador_principal_nome,
-            situacao_clinica, notas,
-            ST_Y(geom::geometry) AS lat,
-            ST_X(geom::geometry) AS lng
+    query = f"""
+        SELECT {COLUNAS_FICHA}
         FROM vw_utente_ficha
         WHERE utente_id = %s
-        ORDER BY nome
     """
 
     result = conn.execute(query, (utente_id,)).fetchone()
@@ -220,6 +237,50 @@ def mudar_local(
         )
 
     conn.execute("UPDATE utente SET local_id = %s WHERE id = %s", (dados.local_id, utente_id))
+    return obter(utente_id, conn, utilizador)
+
+
+# PUT /utentes/{utente_id}/cuidador — define, altera ou remove (nome vazio)
+# o cuidador principal do utente (RF02/RF03). No máximo um por utente
+# (uq_cuidador_principal_utente_id), por isso é um "upsert".
+@router.put("/{utente_id}/cuidador", response_model=UtenteResumo)
+def definir_cuidador(
+    utente_id: int,
+    dados: CuidadorDefinir,
+    conn=Depends(get_conn, scope="function"),
+    utilizador: dict = Depends(get_current_user),
+):
+    if conn.execute("SELECT 1 FROM utente WHERE id = %s", (utente_id,)).fetchone() is None:
+        raise HTTPException(status_code=404, detail="Utente não encontrado")
+
+    nome = (dados.nome or "").strip()
+    parentesco = (dados.parentesco or "").strip() or None
+    contacto = (dados.contacto_telefonico or "").strip() or None
+
+    if not nome:
+        if parentesco or contacto:
+            raise HTTPException(status_code=400, detail="Indica o nome do cuidador principal.")
+        conn.execute("DELETE FROM cuidador_principal WHERE utente_id = %s", (utente_id,))
+        return obter(utente_id, conn, utilizador)
+
+    try:
+        conn.execute(
+            """
+            INSERT INTO cuidador_principal (utente_id, nome, parentesco, contacto_telefonico)
+            VALUES (%s, %s, %s, %s)
+            ON CONFLICT (utente_id) DO UPDATE
+            SET nome = EXCLUDED.nome,
+                parentesco = EXCLUDED.parentesco,
+                contacto_telefonico = EXCLUDED.contacto_telefonico
+            """,
+            (utente_id, nome, parentesco, contacto),
+        )
+    except StringDataRightTruncation as erro:
+        raise HTTPException(
+            status_code=400,
+            detail="Dados do cuidador demasiado longos (nome até 150, parentesco até 60, contacto até 20 caracteres).",
+        ) from erro
+
     return obter(utente_id, conn, utilizador)
 
 
@@ -449,6 +510,8 @@ def ativar(utente_id: int, dados: UtenteAtivar, conn=Depends(get_conn, scope="fu
 
     if utente["estado"] == "ATIVO":
         raise HTTPException(status_code=400, detail="Utente já está ativo")
+    if not dados.motivo.strip():
+        raise HTTPException(status_code=400, detail="Indica o motivo.")
 
     data_transicao = dados.data_transicao or date.today()
 
@@ -478,6 +541,62 @@ def inativar(utente_id: int, dados: UtenteInativar, conn=Depends(get_conn, scope
 
     if utente["estado"] == "INATIVO":
         raise HTTPException(status_code=400, detail="Utente já está inativo")
+    if not dados.motivo.strip():
+        raise HTTPException(status_code=400, detail="Indica o motivo.")
+
+    # RF03: inativar "retira o utente do planeamento". Uma visita já em curso
+    # não se cancela às escondidas — tem de ser concluída primeiro.
+    em_curso = conn.execute(
+        """
+        SELECT vo.id AS volta_id, vo.data
+        FROM visita v
+        JOIN paragem pa ON pa.id = v.paragem_id
+        JOIN volta vo ON vo.id = pa.volta_id
+        WHERE v.utente_id = %s AND v.estado = 'EM_CURSO'
+        LIMIT 1
+        """,
+        (utente_id,),
+    ).fetchone()
+    if em_curso:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"O utente tem uma visita em curso (volta #{em_curso['volta_id']} de "
+                f"{em_curso['data']:%d/%m/%Y}). Conclui-a antes de o inativar."
+            ),
+        )
+
+    # Cancela as visitas pendentes/planeadas, com o motivo da inativação.
+    motivo_visitas = f"Utente inativado: {dados.motivo.strip()}"[:300]
+    conn.execute(
+        """
+        UPDATE visita SET estado = 'CANCELADA', motivo_cancelamento = %s
+        WHERE utente_id = %s AND estado IN ('PENDENTE', 'PLANEADA')
+        """,
+        (motivo_visitas, utente_id),
+    )
+    # Uma volta confirmada tem de ter pelo menos uma visita não cancelada
+    # (fn_validar_volta_atual). Se este utente era o único dessa volta, a
+    # volta fica sem objeto e é cancelada também — senão a BD recusava a
+    # inativação no commit e não haveria forma de a desbloquear.
+    conn.execute(
+        """
+        UPDATE volta vo
+        SET estado = 'CANCELADA', motivo_cancelamento = %s
+        WHERE vo.estado IN ('CONFIRMADA', 'EM_CURSO')
+          AND vo.id IN (
+              SELECT pa.volta_id FROM paragem pa
+              JOIN visita v ON v.paragem_id = pa.id
+              WHERE v.utente_id = %s
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM paragem pa
+              JOIN visita v ON v.paragem_id = pa.id
+              WHERE pa.volta_id = vo.id AND v.estado <> 'CANCELADA'
+          )
+        """,
+        ("Volta sem visitas: único utente foi inativado", utente_id),
+    )
 
     data_transicao = dados.data_transicao or date.today()
 

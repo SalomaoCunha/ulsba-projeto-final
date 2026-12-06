@@ -1,10 +1,12 @@
 # Ponto de entrada da API: cria a app FastAPI, configura CORS e regista
 # todos os routers (cada um sob o prefixo comum /api/v1).
+import logging
 import os
 
 import psycopg
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.db import DATABASE_URL
 from app.routers import auth, equipas, locais, niveis, ocorrencias, utentes, viaturas, voltas
@@ -21,6 +23,26 @@ ORIGENS_LOCAIS = [
     "http://127.0.0.1:5174",
 ]
 ORIGENS_EXTRA = [o.strip().rstrip("/") for o in os.getenv("FRONTEND_ORIGINS", "").split(",") if o.strip()]
+
+logger = logging.getLogger("ulsba.api")
+
+
+# Um erro inesperado (500) era tratado pelo ServerErrorMiddleware do
+# Starlette, que fica POR FORA do CORS: a resposta saía sem os cabeçalhos
+# CORS, o browser bloqueava-a e o frontend mostrava "API em baixo" em vez do
+# erro. Este middleware é registado ANTES do CORS (fica por dentro dele),
+# apanha a exceção e devolve um 500 em JSON que já passa pelo CORS.
+@app.middleware("http")
+async def erros_inesperados_em_json(request: Request, call_next):
+    try:
+        return await call_next(request)
+    except Exception:
+        logger.exception("Erro inesperado em %s %s", request.method, request.url.path)
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "Erro inesperado no servidor. Tenta novamente; se persistir, avisa a equipa técnica."},
+        )
+
 
 app.add_middleware(
     CORSMiddleware,

@@ -11,7 +11,7 @@ from psycopg.errors import (
 
 from app.db import get_conn
 from app.routers.auth import get_current_user
-from app.schemas import CoordenadasAtualizar, LocalCriar, validar_coordenadas_portugal
+from app.schemas import CoordenadasAtualizar, LocalCriar, LocalEditar, validar_coordenadas_portugal
 
 router = APIRouter(prefix="/locais", tags=["locais"])
 
@@ -88,9 +88,15 @@ def criar(dados: LocalCriar, conn=Depends(get_conn, scope="function"), utilizado
         origem,
     ]
 
-    # Cada regra da BD violada passa a 400 com mensagem clara, em vez de 500.
+    local_id = _executar_com_erros_claros(conn, query, parametros)["id"]
+    return {"id": local_id}
+
+
+# Executa um INSERT/UPDATE de local e traduz cada regra da BD violada num 400
+# com mensagem clara, em vez de 500 (partilhado entre criar e editar).
+def _executar_com_erros_claros(conn, query: str, parametros):
     try:
-        local_id = conn.execute(query, parametros).fetchone()["id"]
+        return conn.execute(query, parametros).fetchone()
     except CheckViolation as erro:
         restricao = erro.diag.constraint_name
         if restricao == "ck_local_codigo_postal":
@@ -110,7 +116,93 @@ def criar(dados: LocalCriar, conn=Depends(get_conn, scope="function"), utilizado
             detail="Um dos campos do local é demasiado longo (morada, localidade, nome ou contacto).",
         ) from erro
 
-    return {"id": local_id}
+
+# GET /locais/{local_id} — dados completos de um local para o formulário de
+# correção (RF06), incluindo quantos utentes o partilham.
+@router.get("/{local_id}")
+def obter(local_id: int, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
+    local = conn.execute(
+        """
+        SELECT l.id, l.tipo, l.nome, l.morada, l.codigo_postal, l.localidade,
+               l.concelho_id, c.nome AS concelho, l.contacto_telefonico,
+               ST_Y(l.geom::geometry) AS lat,
+               ST_X(l.geom::geometry) AS lng,
+               (SELECT count(*) FROM utente u WHERE u.local_id = l.id) AS total_utentes
+        FROM local l
+        JOIN concelho c ON c.id = l.concelho_id
+        WHERE l.id = %s AND l.ativo = true
+        """,
+        (local_id,),
+    ).fetchone()
+    if local is None:
+        raise HTTPException(status_code=404, detail="Local não encontrado")
+    return local
+
+
+# PUT /locais/{local_id} — corrige a morada/dados de um local existente
+# (RF06: "alterar a morada ou as coordenadas do local reflete-se em todos os
+# utentes desse local"). Para um utente que MUDOU de casa usa-se antes
+# PUT /utentes/{id}/local, que não mexe no local antigo.
+@router.put("/{local_id}")
+def editar(
+    local_id: int,
+    dados: LocalEditar,
+    conn=Depends(get_conn, scope="function"),
+    utilizador: dict = Depends(get_current_user),
+):
+    atual = conn.execute(
+        "SELECT tipo FROM local WHERE id = %s AND ativo = true FOR UPDATE", (local_id,)
+    ).fetchone()
+    if atual is None:
+        raise HTTPException(status_code=404, detail="Local não encontrado")
+
+    # A base de partida das voltas e a morada de utentes são papéis
+    # diferentes: não se transforma uma na outra por edição.
+    if (atual["tipo"] == "BASE") != (dados.tipo == "BASE"):
+        raise HTTPException(
+            status_code=400,
+            detail="Não é possível transformar a base num local de utentes (nem o contrário).",
+        )
+
+    if not dados.morada.strip() or not dados.localidade.strip():
+        raise HTTPException(status_code=400, detail="Indica a morada e a localidade.")
+
+    if (dados.lat is None) != (dados.lng is None):
+        raise HTTPException(
+            status_code=400,
+            detail="Indica latitude e longitude em conjunto (não apenas uma delas).",
+        )
+
+    if dados.lat is not None:
+        validar_coordenadas_portugal(dados.lat, dados.lng)
+        geom_sql = """,
+            geom = ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography,
+            origem_coordenadas = 'MARCADA_NO_MAPA'"""
+        parametros_geom = [dados.lng, dados.lat]
+    else:
+        geom_sql = ""
+        parametros_geom = []
+
+    query = f"""
+        UPDATE local
+        SET tipo = %s, nome = %s, morada = %s, codigo_postal = %s, localidade = %s,
+            concelho_id = %s, contacto_telefonico = %s{geom_sql}
+        WHERE id = %s
+        RETURNING id
+    """
+    parametros = [
+        dados.tipo,
+        (dados.nome or "").strip() or None,
+        dados.morada.strip(),
+        (dados.codigo_postal or "").strip() or None,
+        dados.localidade.strip(),
+        dados.concelho_id,
+        (dados.contacto_telefonico or "").strip() or None,
+        *parametros_geom,
+        local_id,
+    ]
+    _executar_com_erros_claros(conn, query, parametros)
+    return obter(local_id, conn, utilizador)
 
 
 # PUT /locais/{local_id}/coordenadas — define/corrige a coordenada de um

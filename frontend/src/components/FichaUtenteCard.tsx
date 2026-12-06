@@ -11,8 +11,21 @@ interface Props {
 }
 
 // Junta os campos de endereço num único texto de morada para apresentação.
-const formatarMorada = (utente: Utente) =>
-  `${utente.ruaNumero}, ${utente.codigoPostal} ${utente.localidade} (${utente.concelho})`;
+// Junta só as partes que existem (sem vírgulas/parênteses soltos quando
+// falta, p.ex., o código postal).
+const formatarMorada = (utente: Utente) => {
+  const linha = [utente.ruaNumero, [utente.codigoPostal, utente.localidade].filter(Boolean).join(' ')]
+    .filter(Boolean)
+    .join(', ');
+  return utente.concelho ? `${linha} (${utente.concelho})` : linha;
+};
+
+// Cuidador com parentesco e contacto, quando existirem.
+const formatarCuidador = (utente: Utente) => {
+  if (!utente.cuidadorPrincipal) return '';
+  const extra = [utente.cuidadorParentesco, utente.cuidadorContacto].filter(Boolean).join(' · ');
+  return extra ? `${utente.cuidadorPrincipal} (${extra})` : utente.cuidadorPrincipal;
+};
 
 // Cartão com a ficha detalhada de um utente (dados pessoais, morada, situação
 // clínica, notas, etc.). É reutilizado tanto no Dashboard como dentro do
@@ -71,7 +84,7 @@ const FichaUtenteCard: React.FC<Props> = ({ utente, onEditar }) => {
           <div className="col-12 col-md-6 d-flex flex-column gap-1">
             <DetailItem icon="bi-calendar3" label="Data de Nascimento:" value={formatarData(utente.dataNascimento)} />
             <DetailItem icon="bi-telephone" label="Telefone:" value={utente.telefone} />
-            <DetailItem icon="bi-person-heart" label="Cuidador Principal:" value={utente.cuidadorPrincipal} />
+            <DetailItem icon="bi-person-heart" label="Cuidador Principal:" value={formatarCuidador(utente)} />
             <DetailItem icon="bi-signpost" label="Tipo de Local:" value={utente.tipoLocal} />
             {utente.nomeInstituicao && (
               <DetailItem icon="bi-building" label="Instituição:" value={utente.nomeInstituicao} />
@@ -112,12 +125,17 @@ const FichaUtenteCard: React.FC<Props> = ({ utente, onEditar }) => {
 // Sub-componente auxiliar para manter o código limpo (ESTA É A PARTE QUE FALTAVA)
 // Renderiza um par ícone + rótulo + valor, usado para cada linha de dados da
 // ficha (telefone, morada, última visita, etc.) sem repetir o markup.
+// RF02: um campo sem valor mostra «sem informação» (em vez de ficar em branco).
 const DetailItem = ({ icon, label, value }: { icon: string, label: string, value: string }) => (
   <div className="d-flex gap-2">
     <i className={`bi ${icon} text-success`}></i>
     <div>
       <p className="text-muted mb-0" style={{ fontSize: '0.75rem' }}>{label}</p>
-      <p className="fw-medium text-dark mb-0" style={{ fontSize: '0.8rem' }}>{value}</p>
+      {value ? (
+        <p className="fw-medium text-dark mb-0" style={{ fontSize: '0.8rem' }}>{value}</p>
+      ) : (
+        <p className="fst-italic text-muted mb-0" style={{ fontSize: '0.8rem' }}>Sem informação</p>
+      )}
     </div>
   </div>
 );

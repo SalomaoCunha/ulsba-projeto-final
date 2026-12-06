@@ -152,7 +152,7 @@ Após as migrações, executa:
 docker compose exec -T db sh -c 'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -f /db-tests/0001_verificacao_postgis.sql'
 ```
 
-O teste verifica, entre outros aspetos, as 32 tabelas de domínio da proposta inicial (lista fixa, anterior à migração 0006), os 252 atributos, os 18 ENUM, o SRID 4326 e algumas restrições geográficas e operacionais. Os dados criados durante a verificação são revertidos por `ROLLBACK`. **Em aberto:** o teste ainda não cobre a tabela `viatura_bloqueio` (migração 0006) nem as correções das migrações 0007-0009.
+O teste verifica, entre outros aspetos, as 32 tabelas de domínio da proposta inicial (lista fixa, anterior à migração 0006), os 251 atributos (252 do modelo original menos `equipa.viatura_habitual_id`, removido pela migração 0010), os 18 ENUM, o SRID 4326 e algumas restrições geográficas e operacionais. Os dados criados durante a verificação são revertidos por `ROLLBACK`. **Em aberto:** o teste ainda não cobre a tabela `viatura_bloqueio` (migração 0006) nem as correções das migrações 0007-0009.
 
 Este teste **não substitui** testes completos de regras de negócio, concorrência, autenticação ou auditoria da API.
 

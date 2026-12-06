@@ -3,7 +3,8 @@ import { Modal, Button, Form } from 'react-bootstrap';
 import type { Utente } from '../types/utente';
 import { NIVEIS_PRIORIDADE, NIVEIS_COMPLEXIDADE } from '@/config/niveis';
 import type { PrioridadeValor, ComplexidadeValor } from '@/config/niveis';
-import { alterarPrioridade, alterarComplexidade, alterarEquipaResponsavel, updateUtente, getUtenteById, ativarUtente, inativarUtente, mudarLocalUtente } from '../services/utenteService';
+import { alterarPrioridade, alterarComplexidade, alterarEquipaResponsavel, updateUtente, getUtenteById, ativarUtente, inativarUtente, mudarLocalUtente, definirCuidadorPrincipal } from '../services/utenteService';
+import CorrigirLocalForm from './CorrigirLocalForm';
 import SeletorLocal, { type SeletorLocalHandle } from './SeletorLocal';
 import { getNiveisUrgencia, getNiveisComplexidade } from '../services/nivelService';
 import { getEquipas } from '../services/equipaService';
@@ -66,14 +67,22 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar, o
   const [aGuardarMorada, setAGuardarMorada] = useState(false);
   const [erroMorada, setErroMorada] = useState<string | null>(null);
   const [moradaAtualizada, setMoradaAtualizada] = useState(false);
+  // RF06: corrigir a morada do próprio local (afeta todos os utentes dele).
+  const [aCorrigirLocal, setACorrigirLocal] = useState(false);
+  // M7: aviso se as listas de referência (equipas/níveis) não carregarem.
+  const [erroReferencias, setErroReferencias] = useState<string | null>(null);
 
   // Carrega os dados de referência (equipas, níveis, perfil do utilizador)
   // uma única vez quando o modal monta — não depende de `utente`, por isso
   // o array de dependências fica vazio.
   useEffect(() => {
-    getEquipas().then(setEquipas).catch((erro) => console.error('Falha ao carregar equipas:', erro));
-    getNiveisUrgencia().then(setNiveisUrgencia).catch((erro) => console.error('Falha ao carregar níveis de urgência:', erro));
-    getNiveisComplexidade().then(setNiveisComplexidade).catch((erro) => console.error('Falha ao carregar níveis de complexidade:', erro));
+    const falhou = (erro: unknown) => {
+      console.error('Falha ao carregar dados de referência:', erro);
+      setErroReferencias('Não foi possível carregar equipas/níveis: alterar prioridade, complexidade ou equipa pode não funcionar. Fecha e volta a abrir.');
+    };
+    getEquipas().then(setEquipas).catch(falhou);
+    getNiveisUrgencia().then(setNiveisUrgencia).catch(falhou);
+    getNiveisComplexidade().then(setNiveisComplexidade).catch(falhou);
     getUtilizadorAtual()
       .then((u) => setPodeEditarEquipa(u.perfil === 'COORDENADOR'))
       .catch((erro) => console.error('Falha ao carregar utilizador autenticado:', erro));
@@ -87,6 +96,10 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar, o
   const prioridadeMudou = rascunho.prioridade !== utente.prioridade;
   const complexidadeMudou = rascunho.complexidade !== utente.complexidade;
   const equipaMudou = rascunho.equipaResponsavel !== utente.equipaResponsavel;
+  const cuidadorMudou =
+    rascunho.cuidadorPrincipal !== utente.cuidadorPrincipal ||
+    rascunho.cuidadorParentesco !== utente.cuidadorParentesco ||
+    rascunho.cuidadorContacto !== utente.cuidadorContacto;
 
   // Validação de campos obrigatórios antes de guardar; devolve a lista de
   // mensagens de erro a mostrar (lista vazia = formulário válido).
@@ -96,6 +109,9 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar, o
     // e no backend). Antes também se exigiam telefone e morada, o que
     // impedia editar QUALQUER campo de utentes sem telefone/código postal.
     if (!rascunho.nome.trim()) lista.push('O nome é obrigatório.');
+    if (!rascunho.cuidadorPrincipal.trim() && (rascunho.cuidadorParentesco.trim() || rascunho.cuidadorContacto.trim())) {
+      lista.push('Indica o nome do cuidador principal (ou apaga também o parentesco e o contacto).');
+    }
     if (prioridadeMudou && !motivo.trim()) {
       lista.push('O motivo é obrigatório quando a prioridade muda (RF10).');
     }
@@ -139,6 +155,8 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar, o
       setRascunho((atual) => atual && {
         ...atual,
         tipoLocal: atualizado.tipoLocal,
+        tipoLocalCodigo: atualizado.tipoLocalCodigo,
+        localId: atualizado.localId,
         nomeInstituicao: atualizado.nomeInstituicao,
         ruaNumero: atualizado.ruaNumero,
         codigoPostal: atualizado.codigoPostal,
@@ -179,23 +197,28 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar, o
       // quando o valor realmente mudou.
       if (prioridadeMudou) {
         const nivel = niveisUrgencia.find((n) => n.designacao === rascunho.prioridade);
-        if (nivel) {
-          await alterarPrioridade(utente.id, nivel.id, motivo);
-        }
+        if (!nivel) throw new Error('Nível de prioridade não encontrado — fecha e volta a abrir a ficha.');
+        await alterarPrioridade(utente.id, nivel.id, motivo);
       }
 
       if (complexidadeMudou) {
         const nivel = niveisComplexidade.find((n) => n.designacao === rascunho.complexidade);
-        if (nivel) {
-          await alterarComplexidade(utente.id, nivel.id);
-        }
+        if (!nivel) throw new Error('Nível de complexidade não encontrado — fecha e volta a abrir a ficha.');
+        await alterarComplexidade(utente.id, nivel.id);
       }
 
       if (equipaMudou && podeEditarEquipa) {
         const equipa = equipas.find((e) => `Equipa ${e.codigo}` === rascunho.equipaResponsavel);
-        if (equipa) {
-          await alterarEquipaResponsavel(utente.id, equipa.id);
-        }
+        if (!equipa) throw new Error('Equipa não encontrada — fecha e volta a abrir a ficha.');
+        await alterarEquipaResponsavel(utente.id, equipa.id);
+      }
+
+      if (cuidadorMudou) {
+        utenteFinal = await definirCuidadorPrincipal(utente.id, {
+          nome: rascunho.cuidadorPrincipal,
+          parentesco: rascunho.cuidadorParentesco,
+          contacto: rascunho.cuidadorContacto,
+        });
       }
 
       // Depois de todas as alterações gravadas, relê o utente para o ecrã
@@ -217,12 +240,13 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar, o
   };
 
   return (
-    <Modal show={show} onHide={onHide} size={aMudarMorada ? 'lg' : undefined}>
+    <Modal show={show} onHide={onHide} size={aMudarMorada || aCorrigirLocal ? 'lg' : undefined}>
       <Modal.Header closeButton>
         <Modal.Title>Editar Utente</Modal.Title>
       </Modal.Header>
 
       <Modal.Body>
+        {erroReferencias && <div className="alert alert-warning small">{erroReferencias}</div>}
         {erros.length > 0 && (
           <div className="alert alert-danger">
             {erros.map((erro, idx) => <div key={idx}>{erro}</div>)}
@@ -266,6 +290,12 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar, o
               onChange={(e) => setMotivoTransicao(e.target.value)}
               placeholder="Obrigatório"
             />
+            {modoTransicaoEstado === 'inativar' && (
+              <div className="small text-muted mt-1">
+                As visitas pendentes e planeadas deste utente serão canceladas (e uma volta confirmada que fique sem
+                visitas também). Não é possível inativar com uma visita em curso.
+              </div>
+            )}
             {erroTransicao && <div className="text-danger small mt-1">{erroTransicao}</div>}
             <div className="d-flex justify-content-end gap-2 mt-2">
               <Button
@@ -300,6 +330,25 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar, o
             />
           </Form.Group>
 
+          <Form.Group className="mb-3">
+            <Form.Label>Cuidador principal</Form.Label>
+            <div className="row g-2">
+              <div className="col-12 col-md-5">
+                <Form.Control placeholder="Nome" aria-label="Nome do cuidador" value={rascunho.cuidadorPrincipal}
+                  onChange={(e) => setRascunho({ ...rascunho, cuidadorPrincipal: e.target.value })} />
+              </div>
+              <div className="col-6 col-md-3">
+                <Form.Control placeholder="Parentesco" aria-label="Parentesco do cuidador" value={rascunho.cuidadorParentesco}
+                  onChange={(e) => setRascunho({ ...rascunho, cuidadorParentesco: e.target.value })} />
+              </div>
+              <div className="col-6 col-md-4">
+                <Form.Control placeholder="Contacto" aria-label="Contacto do cuidador" value={rascunho.cuidadorContacto}
+                  onChange={(e) => setRascunho({ ...rascunho, cuidadorContacto: e.target.value })} />
+              </div>
+            </div>
+            <Form.Text className="text-muted">Apaga o nome para remover o cuidador.</Form.Text>
+          </Form.Group>
+
           <hr />
 
           {/* A morada pertence ao `local` (que pode ser partilhado por vários
@@ -308,8 +357,15 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar, o
               O cuidador ainda não tem endpoint para ser alterado. */}
           <div className="border rounded p-2 mb-3 bg-light">
             <div className="d-flex justify-content-between align-items-center mb-1">
-              <span className="small text-muted">Morada e cuidador</span>
-              {!aMudarMorada && (
+              <span className="small text-muted">Morada{rascunho.tipoLocal ? ` · ${rascunho.tipoLocal}` : ''}</span>
+              {!aMudarMorada && !aCorrigirLocal && (
+                <div className="d-flex gap-1">
+                {rascunho.localId !== null && (
+                  <Button size="sm" variant="outline-secondary" disabled={aGuardar}
+                    onClick={() => { setACorrigirLocal(true); setMoradaAtualizada(false); }}>
+                    <i className="bi bi-pencil me-1"></i>Corrigir morada
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="outline-primary"
@@ -318,6 +374,7 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar, o
                 >
                   <i className="bi bi-geo-alt me-1"></i>Mudar morada
                 </Button>
+                </div>
               )}
             </div>
             <div className="small">
@@ -331,10 +388,6 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar, o
                 <span className="text-muted">Concelho: </span>
                 {rascunho.concelho || '—'}
               </div>
-              <div>
-                <span className="text-muted">Cuidador principal: </span>
-                {rascunho.cuidadorPrincipal || '—'}
-              </div>
             </div>
             {moradaAtualizada && (
               <div className="text-success small mt-1">
@@ -342,6 +395,29 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar, o
               </div>
             )}
           </div>
+
+          {aCorrigirLocal && rascunho.localId !== null && (
+            <div className="border rounded p-3 mb-3">
+              <h6 className="fw-bold mb-2">Corrigir morada do local</h6>
+              <CorrigirLocalForm
+                localId={rascunho.localId}
+                onCancelar={() => setACorrigirLocal(false)}
+                onGuardado={async () => {
+                  const atualizado = await getUtenteById(String(utente.id));
+                  setRascunho((atual) => atual && {
+                    ...atual,
+                    tipoLocal: atualizado.tipoLocal, tipoLocalCodigo: atualizado.tipoLocalCodigo,
+                    nomeInstituicao: atualizado.nomeInstituicao, ruaNumero: atualizado.ruaNumero,
+                    codigoPostal: atualizado.codigoPostal, localidade: atualizado.localidade,
+                    concelho: atualizado.concelho, lat: atualizado.lat, lng: atualizado.lng,
+                  });
+                  setACorrigirLocal(false);
+                  setMoradaAtualizada(true);
+                  onMoradaAlterada?.(atualizado);
+                }}
+              />
+            </div>
+          )}
 
           {aMudarMorada && (
             <div className="border rounded p-3 mb-3">
@@ -395,6 +471,7 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar, o
                 value={rascunho.equipaResponsavel}
                 onChange={(e) => setRascunho({ ...rascunho, equipaResponsavel: e.target.value })}
               >
+                <option value="" disabled>Sem equipa atribuída</option>
                 {equipas.map((eq) => (
                   <option key={eq.id} value={`Equipa ${eq.codigo}`}>{`Equipa ${eq.codigo}`}</option>
                 ))}
@@ -413,6 +490,7 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar, o
               value={rascunho.complexidade}
               onChange={(e) => setRascunho({ ...rascunho, complexidade: e.target.value as ComplexidadeValor })}
             >
+              <option value="" disabled>Sem avaliação de complexidade</option>
               {NIVEIS_COMPLEXIDADE.map((n) => (
                 <option key={n.valor} value={n.valor}>{n.label}</option>
               ))}
@@ -425,6 +503,7 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar, o
               value={rascunho.prioridade}
               onChange={(e) => setRascunho({ ...rascunho, prioridade: e.target.value as PrioridadeValor })}
             >
+              <option value="" disabled>Sem triagem</option>
               {NIVEIS_PRIORIDADE.map((n) => (
                 <option key={n.valor} value={n.valor}>{n.label}</option>
               ))}

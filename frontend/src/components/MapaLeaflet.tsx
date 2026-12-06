@@ -58,14 +58,20 @@ const CapturarCliqueMapa: React.FC<{
 // absurdas.
 const CentrarEmPonto: React.FC<{ ponto?: { lat: number; lng: number } | null }> = ({ ponto }) => {
   const map = useMap();
+  // Depende dos NÚMEROS e não do objeto: as páginas criam um {lat, lng} novo
+  // em cada render, e com [ponto] o mapa voltava a saltar para o pino a cada
+  // redesenho (ex.: ao escrever num campo), desfazendo o pan/zoom do
+  // utilizador. Assim só centra quando o ponto muda mesmo.
+  const lat = ponto?.lat;
+  const lng = ponto?.lng;
 
   useEffect(() => {
-    if (ponto && (ponto.lat !== 0 || ponto.lng !== 0)) {
-      if (ponto.lat >= -90 && ponto.lat <= 90 && ponto.lng >= -180 && ponto.lng <= 180) {
-        map.panTo([ponto.lat, ponto.lng], { animate: true });
-      }
+    if (lat === undefined || lng === undefined) return;
+    if (lat === 0 && lng === 0) return;
+    if (lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+      map.panTo([lat, lng], { animate: true });
     }
-  }, [ponto, map]);
+  }, [lat, lng, map]);
 
   return null;
 };

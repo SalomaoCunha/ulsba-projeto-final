@@ -1,4 +1,6 @@
 import type { Utente } from '../types/utente';
+import type { TipoLocalCodigo } from '../types/local';
+import { LABEL_TIPO_LOCAL } from '../config/tiposLocal';
 import { apiFetch } from './apiClient';
 
 // Forma real da resposta da API (snake_case). Situação clínica e notas já
@@ -20,6 +22,11 @@ interface UtenteDTO {
   localidade: string | null;
   concelho: string | null;
   cuidador_principal_nome: string | null;
+  cuidador_principal_parentesco: string | null;
+  cuidador_principal_contacto: string | null;
+  local_id: number | null;
+  local_tipo: TipoLocalCodigo | null;
+  local_nome: string | null;
   situacao_clinica: string | null;
   notas: string | null;
   lat: number | null;
@@ -38,8 +45,15 @@ function mapearUtente(dto: UtenteDTO): Utente {
     telefone: dto.contacto_telefonico ?? '',
     equipaResponsavel: dto.equipa_responsavel_codigo ? `Equipa ${dto.equipa_responsavel_codigo}` : '',
     cuidadorPrincipal: dto.cuidador_principal_nome ?? '',
+    cuidadorParentesco: dto.cuidador_principal_parentesco ?? '',
+    cuidadorContacto: dto.cuidador_principal_contacto ?? '',
     situacaoClinica: dto.situacao_clinica ? dto.situacao_clinica.split('\n') : [],
-    tipoLocal: 'Domicílio',
+    localId: dto.local_id,
+    tipoLocalCodigo: dto.local_tipo,
+    // Antes estava fixo em 'Domicílio' para todos (um utente num lar aparecia
+    // como domicílio e o filtro por tipo de local não servia — RF02/RF16).
+    tipoLocal: dto.local_tipo ? LABEL_TIPO_LOCAL[dto.local_tipo] : '',
+    nomeInstituicao: dto.local_nome ?? undefined,
     ruaNumero: dto.morada ?? '',
     codigoPostal: dto.codigo_postal ?? '',
     localidade: dto.localidade ?? '',
@@ -56,8 +70,10 @@ function mapearUtente(dto: UtenteDTO): Utente {
 }
 
 // Lista todos os utentes, já convertidos para o formato usado no frontend.
-export async function getUtentes(): Promise<Utente[]> {
-  const dtos = await apiFetch<UtenteDTO[]>('/utentes');
+// Por omissão a API exclui os inativos (saem do planeamento — RF03); a lista
+// de utentes e o mapa pedem-nos para os poder filtrar/consultar/reativar.
+export async function getUtentes(opcoes: { incluirInativos?: boolean } = {}): Promise<Utente[]> {
+  const dtos = await apiFetch<UtenteDTO[]>(opcoes.incluirInativos ? '/utentes?incluir_inativos=true' : '/utentes');
   return dtos.map(mapearUtente);
 }
 
@@ -112,6 +128,22 @@ export async function updateUtente(utenteAtualizado: Utente): Promise<Utente> {
       contacto_telefonico: utenteAtualizado.telefone || null,
       situacao_clinica: utenteAtualizado.situacaoClinica.join('\n') || null,
       notas: utenteAtualizado.notas || null,
+    }),
+  });
+  return mapearUtente(dto);
+}
+
+// Define/altera o cuidador principal; nome vazio remove-o (RF02/RF03).
+export async function definirCuidadorPrincipal(
+  utenteId: Utente['id'],
+  cuidador: { nome: string; parentesco: string; contacto: string },
+): Promise<Utente> {
+  const dto = await apiFetch<UtenteDTO>(`/utentes/${utenteId}/cuidador`, {
+    method: 'PUT',
+    body: JSON.stringify({
+      nome: cuidador.nome.trim() || null,
+      parentesco: cuidador.parentesco.trim() || null,
+      contacto_telefonico: cuidador.contacto.trim() || null,
     }),
   });
   return mapearUtente(dto);

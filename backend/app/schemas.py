@@ -84,6 +84,14 @@ class UtenteResumo(BaseModel):
     localidade: Optional[str]
     concelho: Optional[str]
     cuidador_principal_nome: Optional[str]
+    cuidador_principal_parentesco: Optional[str] = None
+    cuidador_principal_contacto: Optional[str] = None
+    # Local associado (RF02/RF05): id, tipo (DOMICILIO, LAR, ...) e nome da
+    # instituição — antes não eram devolvidos e o frontend assumia sempre
+    # "Domicílio".
+    local_id: Optional[int] = None
+    local_tipo: Optional[str] = None
+    local_nome: Optional[str] = None
     situacao_clinica: Optional[str] = None
     notas: Optional[str] = None
     lat: Optional[float]
@@ -118,6 +126,14 @@ class UtenteEditar(BaseModel):
 # com POST /locais).
 class UtenteMudarLocal(BaseModel):
     local_id: int
+
+
+# Corpo para definir o cuidador principal (RF02/RF03) — PUT /utentes/{id}/cuidador.
+# Nome vazio/None remove o cuidador (o utente fica "sem cuidador").
+class CuidadorDefinir(BaseModel):
+    nome: Optional[str] = None
+    parentesco: Optional[str] = None
+    contacto_telefonico: Optional[str] = None
 
 
 # Historico prioridades
@@ -352,6 +368,21 @@ class EquipaResponsavelAlterar(BaseModel):
 # Corpo para criar um local (morada/ponto geográfico) — lat/lng são
 # opcionais mas têm de vir os dois ou nenhum (ver validação no router).
 class LocalCriar(BaseModel):
+    tipo: str
+    nome: Optional[str] = None
+    morada: str
+    codigo_postal: Optional[str] = None
+    localidade: str
+    concelho_id: int
+    contacto_telefonico: Optional[str] = None
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+
+
+# Corpo para corrigir os dados de um local existente (RF06) — PUT /locais/{id}.
+# Afeta todos os utentes desse local. lat/lng opcionais: só se enviam quando o
+# pino também foi corrigido.
+class LocalEditar(BaseModel):
     tipo: str
     nome: Optional[str] = None
     morada: str

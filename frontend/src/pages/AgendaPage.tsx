@@ -26,6 +26,7 @@ import type { Equipa } from '../types/equipa';
 import type { BloqueioViatura, Viatura } from '../types/viatura';
 import type { Utente } from '../types/utente';
 import EcraCarregamento from '../components/EcraCarregamento';
+import AvisoFalhaCarregamento from '../components/AvisoFalhaCarregamento';
 import { comAtrasoMinimo } from '../utils/comAtrasoMinimo';
 import { formatarHora } from '../utils/formatarHora';
 import PainelConstrucaoRota from '../components/PainelConstrucaoRota';
@@ -224,6 +225,8 @@ const AgendaPage = () => {
   const [viaturas, setViaturas] = useState<Viatura[]>([]);
   const [utentes, setUtentes] = useState<Utente[]>([]);
   const [carregando, setCarregando] = useState(true);
+  // M7: mensagem quando o carregamento falha (antes a lista ficava vazia sem aviso).
+  const [erroCarregamento, setErroCarregamento] = useState<string | null>(null);
 
   const [equipaId, setEquipaId] = useState<number | undefined>();
   const [viaturaId, setViaturaId] = useState<number | undefined>(
@@ -265,7 +268,13 @@ const AgendaPage = () => {
       getEquipas().then(setEquipas),
       getViaturas().then(setViaturas),
       getUtentes().then(setUtentes),
-    ])).finally(() => setCarregando(false));
+    ]))
+      .then((resultados) => {
+        if (resultados.some((r) => r.status === 'rejected')) {
+          setErroCarregamento('Não foi possível carregar as equipas, viaturas ou utentes. Verifica a ligação e tenta novamente.');
+        }
+      })
+      .finally(() => setCarregando(false));
   }, []);
 
   const equipaAtiva = useMemo(
@@ -339,7 +348,10 @@ const AgendaPage = () => {
         estado: estadoVisita,
       })
         .then(setVisitas)
-        .catch((erro) => console.error('Falha ao carregar visitas do utente:', erro));
+        .catch((erro) => {
+          console.error('Falha ao carregar visitas do utente:', erro);
+          setErroCarregamento('Não foi possível carregar as visitas. Verifica a ligação e tenta novamente.');
+        });
     }
 
     return getVoltas({
@@ -350,7 +362,10 @@ const AgendaPage = () => {
       estado: estadoVolta,
     })
       .then(setVoltas)
-      .catch((erro) => console.error('Falha ao carregar voltas:', erro));
+      .catch((erro) => {
+        console.error('Falha ao carregar voltas:', erro);
+        setErroCarregamento('Não foi possível carregar as voltas. Verifica a ligação e tenta novamente.');
+      });
   }, [vista, intervalo, equipaId, profissionalId, viaturaId, estadoVolta, utenteId, estadoVisita]);
 
   // Carrega, independentemente da vista e dos filtros, TODAS as voltas e
@@ -362,10 +377,16 @@ const AgendaPage = () => {
     return Promise.all([
       getVoltas(intervalo)
         .then(setVoltasDoMes)
-        .catch((erro) => console.error('Falha ao carregar voltas do mês:', erro)),
+        .catch((erro) => {
+          console.error('Falha ao carregar voltas do mês:', erro);
+          setErroCarregamento('Não foi possível carregar as voltas do mês. Verifica a ligação e tenta novamente.');
+        }),
       getBloqueiosViaturas(intervalo)
         .then(setBloqueiosViaturas)
-        .catch((erro) => console.error('Falha ao carregar bloqueios de viaturas:', erro)),
+        .catch((erro) => {
+          console.error('Falha ao carregar bloqueios de viaturas:', erro);
+          setErroCarregamento('Não foi possível carregar os bloqueios de viaturas. Verifica a ligação e tenta novamente.');
+        }),
     ]);
   }, [intervalo]);
 
@@ -552,6 +573,7 @@ const AgendaPage = () => {
 
   return (
     <div className="h-100 d-flex flex-column">
+      <AvisoFalhaCarregamento mensagem={erroCarregamento} />
       <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <div>
           <h1 className="h4 fw-bold text-dark mb-1">Calendário de Voltas</h1>

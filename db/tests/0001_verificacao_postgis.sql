@@ -53,7 +53,9 @@ BEGIN
         'volta','volta_profissional','paragem','visita','visita_participante','ocorrencia',
         'auditoria','exportacao_algoritmo','mensagem','escala_profissional','territorio_cobertura'
        );
-    IF n_colunas <> 252 THEN RAISE EXCEPTION 'Esperadas 252 colunas; encontradas %', n_colunas; END IF;
+    -- 252 no modelo original; a migração 0010 removeu equipa.viatura_habitual_id
+    -- (a viatura escolhe-se por volta, não pertence à equipa) -> 251.
+    IF n_colunas <> 251 THEN RAISE EXCEPTION 'Esperadas 251 colunas; encontradas %', n_colunas; END IF;
 
     SELECT count(*) INTO n_enums FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
      WHERE n.nspname='public' AND t.typtype='e';
@@ -117,7 +119,7 @@ BEGIN
     IF v_ok IS DISTINCT FROM true THEN
         RAISE EXCEPTION 'O local deveria estar dentro do polígono de ensaio';
     END IF;
-    RAISE NOTICE 'OK: 32 tabelas, 252 campos, 18 ENUM, SRID 4326, distância em metros, escalas, snapshot e cobertura';
+    RAISE NOTICE 'OK: 32 tabelas, 251 campos, 18 ENUM, SRID 4326, distância em metros, escalas, snapshot e cobertura';
 END;
 $$;
 

@@ -14,6 +14,7 @@ import {
 import { LABEL_ESTADO_VOLTA, COR_ESTADO_VOLTA } from '../config/estadoVolta';
 import { LABEL_ESTADO_VISITA, COR_ESTADO_VISITA } from '../config/estadoVisita';
 import EcraCarregamento from '../components/EcraCarregamento';
+import AvisoFalhaCarregamento from '../components/AvisoFalhaCarregamento';
 import MapaPercursoVolta from '../components/MapaPercursoVolta';
 import ModalConfirmacao from '../components/ModalConfirmacao';
 import { formatarHora } from '../utils/formatarHora';
@@ -73,6 +74,8 @@ const VoltaDetalhePage = () => {
   const [ocorrenciasGerais, setOcorrenciasGerais] = useState<Ocorrencia[]>([]);
   const [ocorrenciasPorVisita, setOcorrenciasPorVisita] = useState<Record<number, Ocorrencia[]>>({});
   const [carregando, setCarregando] = useState(true);
+  // M7: mensagem quando o carregamento falha (antes a lista ficava vazia sem aviso).
+  const [erroCarregamento, setErroCarregamento] = useState<string | null>(null);
   const [visitaSelecionadaId, setVisitaSelecionadaId] = useState<number | null>(null);
 
   // Inputs de horários reais da volta
@@ -106,7 +109,11 @@ const VoltaDetalhePage = () => {
         const primeira = dados.paragens[0]?.visitas[0];
         setVisitaSelecionadaId(primeira ? primeira.visitaId : null);
       })
-      .catch((erro) => console.error('Falha ao carregar volta', erro))
+      .catch((erro) => {
+        console.error('Falha ao carregar volta', erro);
+        // Distingue "não existe" (404) de "falhou a ligação".
+        setErroCarregamento(erro instanceof Error ? erro.message : 'Não foi possível carregar a volta. Verifica a ligação e tenta novamente.');
+      })
       .finally(() => setCarregando(false));
   }, [id]);
 
@@ -123,7 +130,10 @@ const VoltaDetalhePage = () => {
 
     getOcorrencias({ voltaId: volta.id })
       .then(setOcorrenciasGerais)
-      .catch((erro) => console.error('Falha ao carregar ocorrências da volta:', erro));
+      .catch((erro) => {
+        console.error('Falha ao carregar ocorrências da volta:', erro);
+        setErroCarregamento('Não foi possível carregar as ocorrências da volta. Verifica a ligação e tenta novamente.');
+      });
 
     Promise.all(idsDasVisitas.map((visitaId) => getOcorrencias({ visitaId })))
       .then((resultados) => {
@@ -133,7 +143,10 @@ const VoltaDetalhePage = () => {
         });
         setOcorrenciasPorVisita(mapa);
       })
-      .catch((erro) => console.error('Falha ao carregar ocorrências das visitas:', erro));
+      .catch((erro) => {
+        console.error('Falha ao carregar ocorrências das visitas:', erro);
+        setErroCarregamento('Não foi possível carregar as ocorrências das visitas. Verifica a ligação e tenta novamente.');
+      });
   }, [volta]);
 
   // "Achata" a estrutura paragens → visitas numa lista única de visitas, cada
@@ -312,7 +325,9 @@ const VoltaDetalhePage = () => {
   }
 
   if (!volta) {
-    return <div>Volta não encontrada.</div>;
+    return erroCarregamento
+      ? <div className="p-3"><AvisoFalhaCarregamento mensagem={erroCarregamento} /></div>
+      : <div>Volta não encontrada.</div>;
   }
 
   const resumo = volta.resumo;
@@ -337,6 +352,7 @@ const VoltaDetalhePage = () => {
 
   return (
     <div className="h-100 d-flex flex-column align-items-center overflow-auto py-2 py-md-3">
+      <div className="w-100 ulsba-volta-caixa"><AvisoFalhaCarregamento mensagem={erroCarregamento} /></div>
       <div className="card shadow border-0 w-100 ulsba-volta-caixa">
         {/* Cabeçalho */}
         <div className="card-header bg-white border-bottom p-3">

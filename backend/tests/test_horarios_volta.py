@@ -113,6 +113,85 @@ def test_saida_real_pontual_ou_antecipada_nao_altera_horarios():
     assert resultado.novo_regresso_previsto == _dt(15, 0)
 
 
+def test_corrigir_saida_real_para_tras_repoe_os_horarios():
+    # 1.º registo por engano: 11:30 (prevista 09:30) -> visitas +2h.
+    primeiro = ajustar_por_atraso_saida(
+        data_volta=DIA,
+        partida_prevista=_dt(9, 30),
+        regresso_previsto=_dt(15, 0),
+        partida_real_anterior=None,
+        nova_partida_real=_dt(11, 30),
+        visitas=_visitas_base(),
+        hora_limite_beja=time(18, 0),
+    )
+    assert primeiro.atraso_aplicado_min == 120
+    deslocadas = primeiro.visitas_ajustadas
+
+    # Correção para 09:45: as visitas (já +2h) recuam 1h45 -> ficam +15 min.
+    corrigido = ajustar_por_atraso_saida(
+        data_volta=DIA,
+        partida_prevista=_dt(9, 30),
+        regresso_previsto=primeiro.novo_regresso_previsto,
+        partida_real_anterior=_dt(11, 30),
+        nova_partida_real=_dt(9, 45),
+        visitas=deslocadas,
+        hora_limite_beja=time(18, 0),
+    )
+    assert corrigido.atraso_aplicado_min == -105
+    assert corrigido.novo_regresso_previsto == _dt(15, 15)
+    assert [v.inicio_previsto for v in corrigido.visitas_ajustadas] == [_dt(10, 15), _dt(11, 30), _dt(12, 45)]
+
+
+def test_corrigir_saida_real_para_antes_da_prevista_repoe_o_plano_original():
+    deslocadas = ajustar_por_atraso_saida(
+        data_volta=DIA,
+        partida_prevista=_dt(9, 30),
+        regresso_previsto=_dt(15, 0),
+        partida_real_anterior=None,
+        nova_partida_real=_dt(10, 0),
+        visitas=_visitas_base(),
+    ).visitas_ajustadas
+    corrigido = ajustar_por_atraso_saida(
+        data_volta=DIA,
+        partida_prevista=_dt(9, 30),
+        regresso_previsto=_dt(15, 30),
+        partida_real_anterior=_dt(10, 0),
+        nova_partida_real=_dt(9, 20),  # afinal saiu mais cedo
+        visitas=deslocadas,
+    )
+    assert corrigido.atraso_aplicado_min == -30
+    assert corrigido.novo_regresso_previsto == _dt(15, 0)
+    assert [v.inicio_previsto for v in corrigido.visitas_ajustadas] == [_dt(10, 0), _dt(11, 15), _dt(12, 30)]
+
+
+def test_corrigir_inicio_real_da_visita_para_tras_repoe_as_seguintes():
+    visitas = _visitas_base()
+    # Início registado por engano às 11:00 (previsto 10:00) -> +60 min.
+    primeiro = ajustar_por_atraso_visita(
+        data_volta=DIA, regresso_previsto=_dt(15, 0), visita_id=1,
+        novo_inicio_real=_dt(11, 0), novo_fim_real=None, visitas=visitas,
+        hora_limite_beja=time(18, 0),
+    )
+    assert primeiro.atraso_aplicado_min == 60
+    por_id = {v.visita_id: v for v in primeiro.visitas_ajustadas}
+    visitas[0].estado, visitas[0].inicio_real, visitas[0].fim_previsto = "EM_CURSO", _dt(11, 0), por_id[1].fim_previsto
+    for v in visitas[1:]:
+        v.inicio_previsto, v.fim_previsto = por_id[v.visita_id].inicio_previsto, por_id[v.visita_id].fim_previsto
+
+    # Correção para 10:10 -> recua 50 min.
+    corrigido = ajustar_por_atraso_visita(
+        data_volta=DIA, regresso_previsto=primeiro.novo_regresso_previsto, visita_id=1,
+        novo_inicio_real=_dt(10, 10), novo_fim_real=None, visitas=visitas,
+        hora_limite_beja=time(18, 0),
+    )
+    assert corrigido.atraso_aplicado_min == -50
+    assert corrigido.novo_regresso_previsto == _dt(15, 10)
+    novos = {v.visita_id: v for v in corrigido.visitas_ajustadas}
+    assert novos[1].fim_previsto == _dt(10, 55)
+    assert novos[2].inicio_previsto == _dt(11, 25)
+    assert novos[3].inicio_previsto == _dt(12, 40)
+
+
 # ---------------------------------------------------------------------
 # 2. Atraso numa visita intermédia
 # ---------------------------------------------------------------------

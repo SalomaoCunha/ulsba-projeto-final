@@ -18,6 +18,7 @@ import type {
   ProfissionalEquipa,
 } from '../types/equipa';
 import EcraCarregamento from '../components/EcraCarregamento';
+import AvisoFalhaCarregamento from '../components/AvisoFalhaCarregamento';
 import ModalConfirmacao from '../components/ModalConfirmacao';
 import { comAtrasoMinimo } from '../utils/comAtrasoMinimo';
 
@@ -35,6 +36,8 @@ const EquipasPage: React.FC = () => {
   const [profissionais, setProfissionais] = useState<ProfissionalEquipa[]>([]);
   const [funcoes, setFuncoes] = useState<FuncaoProfissional[]>([]);
   const [carregando, setCarregando] = useState(true);
+  // M7: mensagem quando o carregamento falha (antes a lista ficava vazia sem aviso).
+  const [erroCarregamento, setErroCarregamento] = useState<string | null>(null);
   const [modalAberto, setModalAberto] = useState(false);
   const [equipaEditandoId, setEquipaEditandoId] = useState<number | null>(null);
   const [dadosFormulario, setDadosFormulario] = useState<FormularioEquipa>({
@@ -93,7 +96,10 @@ const EquipasPage: React.FC = () => {
   useEffect(() => {
     comAtrasoMinimo(
       Promise.allSettled([
-        getEquipas().then(setEquipas).catch((erro) => console.error('Falha ao carregar equipas:', erro)),
+        getEquipas().then(setEquipas).catch((erro) => {
+          console.error('Falha ao carregar equipas:', erro);
+          setErroCarregamento('Não foi possível carregar as equipas. Verifica a ligação e tenta novamente.');
+        }),
         getProfissionaisEquipa()
           .then(setProfissionais)
           .catch((erro) => {
@@ -102,7 +108,10 @@ const EquipasPage: React.FC = () => {
           }),
         getFuncoesProfissional()
           .then(setFuncoes)
-          .catch((erro) => console.error('Falha ao carregar funções clínicas:', erro)),
+          .catch((erro) => {
+            console.error('Falha ao carregar funções clínicas:', erro);
+            setErroCarregamento('Não foi possível carregar as funções clínicas. Verifica a ligação e tenta novamente.');
+          }),
       ]),
     ).finally(() => setCarregando(false));
   }, []);
@@ -415,6 +424,7 @@ const EquipasPage: React.FC = () => {
 
   return (
     <div className="h-100 d-flex flex-column">
+      <AvisoFalhaCarregamento mensagem={erroCarregamento} />
 
       {/* Cabeçalho da Página */}
       <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">

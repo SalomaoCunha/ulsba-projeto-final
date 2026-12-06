@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getUtentes, updateUtente } from '../services/utenteService'
+import { getUtentes } from '../services/utenteService'
 import type { Utente } from '../types/utente'
 import { getNivelPrioridade, getNivelComplexidade } from '@/config/niveis';
 import VerUtenteModal from '../components/VerUtenteModal';
 import EditarUtenteModal from '../components/EditarUtenteModal';
 import FiltrosUtentesPainel from '../components/FiltrosUtentesPainel';
 import EcraCarregamento from '../components/EcraCarregamento';
+import AvisoFalhaCarregamento from '../components/AvisoFalhaCarregamento';
 import { comAtrasoMinimo } from '../utils/comAtrasoMinimo';
 import { filtrarUtentes, filtrosVazios, type FiltrosUtentes } from '../utils/filtrosUtentes';
 import { formatarData } from '../utils/formatarData';
@@ -25,6 +26,8 @@ const UtentesPage: React.FC = () => {
   const [modalVerAberto, setModalVerAberto] = useState(false);
   const [modalEditarAberto, setModalEditarAberto] = useState(false);
   const [carregando, setCarregando] = useState(true);
+  // M7: mensagem quando o carregamento falha (antes a lista ficava vazia sem aviso).
+  const [erroCarregamento, setErroCarregamento] = useState<string | null>(null);
   const [paginaAtual, setPaginaAtual] = useState(1);
   const ITENS_POR_PAGINA = 10;
 
@@ -33,7 +36,15 @@ const UtentesPage: React.FC = () => {
   // comAtrasoMinimo garante um tempo mínimo no ecrã de carregamento, para não
   // "piscar" quando a resposta do servidor é demasiado rápida.
   useEffect(() => {
-    comAtrasoMinimo(getUtentes()).then(setUtentes).finally(() => setCarregando(false));
+    // Inclui os inativos (RF03/RF08): por omissão o filtro de estado
+    // esconde-os, mas é possível vê-los e reativá-los.
+    comAtrasoMinimo(getUtentes({ incluirInativos: true }))
+      .then(setUtentes)
+      .catch((erro) => {
+        console.error('Falha ao carregar utentes:', erro);
+        setErroCarregamento('Não foi possível carregar a lista de utentes. Verifica a ligação e tenta novamente.');
+      })
+      .finally(() => setCarregando(false));
   }, []);
 
   // Função auxiliar para renderizar a cor certa da prioridade
@@ -109,14 +120,11 @@ const UtentesPage: React.FC = () => {
     setModalEditarAberto(true);
   };
 
-  // Guarda as alterações feitas no modal de edição: persiste no backend e
-  // substitui o utente na lista local pela versão atualizada devolvida pela
-  // API (evita um novo GET à lista completa só para refletir esta alteração).
-  const guardarEdicao = async (utenteAtualizado: Utente) => {
-    const resultado = await updateUtente(utenteAtualizado);
-
-    setUtentes(utentes.map(u => u.id === resultado.id ? resultado : u));
-    setUtenteEmFoco(resultado);
+  // O modal já gravou tudo na API e devolve o utente atualizado — aqui só se
+  // substitui na lista. (Antes voltava a fazer PUT, gravando tudo duas vezes.)
+  const guardarEdicao = (utenteAtualizado: Utente) => {
+    setUtentes((lista) => lista.map((u) => (u.id === utenteAtualizado.id ? utenteAtualizado : u)));
+    setUtenteEmFoco(utenteAtualizado);
     setModalEditarAberto(false);
   };
 
@@ -128,6 +136,7 @@ const UtentesPage: React.FC = () => {
 
   return (
     <div className="h-100 d-flex flex-column">
+      <AvisoFalhaCarregamento mensagem={erroCarregamento} />
 
       {/* Cabeçalho da Página */}
       <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
@@ -314,8 +323,11 @@ const UtentesPage: React.FC = () => {
         onHide={() => setModalEditarAberto(false)}
         onGuardar={guardarEdicao}
         onMoradaAlterada={(atualizado) => {
-          setUtentes((lista) => lista.map((u) => (u.id === atualizado.id ? atualizado : u)));
           setUtenteEmFoco(atualizado);
+          // Um local corrigido pode afetar outros utentes: recarrega a lista.
+          getUtentes({ incluirInativos: true })
+            .then(setUtentes)
+            .catch(() => setUtentes((lista) => lista.map((u) => (u.id === atualizado.id ? atualizado : u))));
         }}
       />
     </div>

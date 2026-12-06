@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import MapaLeaflet from '../components/MapaLeaflet';
 import FiltrosUtentesPainel from '../components/FiltrosUtentesPainel';
 import EcraCarregamento from '../components/EcraCarregamento';
+import AvisoFalhaCarregamento from '../components/AvisoFalhaCarregamento';
 import { atualizarCoordenadasUtente, getUtentes } from '../services/utenteService';
 import type { Utente } from '../types/utente';
 import { comAtrasoMinimo } from '../utils/comAtrasoMinimo';
@@ -100,6 +101,8 @@ const MapaPage: React.FC = () => {
   const [filtros, setFiltros] = useState<FiltrosUtentes>(filtrosVazios);
   const [filtrosAbertos, setFiltrosAbertos] = useState(false);
   const [carregando, setCarregando] = useState(true);
+  // M7: mensagem quando o carregamento falha (antes a lista ficava vazia sem aviso).
+  const [erroCarregamento, setErroCarregamento] = useState<string | null>(null);
 
   // Estado da edição manual de coordenadas (RF04)
   const [modoEdicao, setModoEdicao] = useState(false);
@@ -111,8 +114,14 @@ const MapaPage: React.FC = () => {
   const [aGuardar, setAGuardar] = useState(false);
 
   useEffect(() => {
-    comAtrasoMinimo(getUtentes())
+    // Inclui os inativos para o filtro "Estado" os poder mostrar (RF16); por
+    // omissão o filtro esconde-os.
+    comAtrasoMinimo(getUtentes({ incluirInativos: true }))
       .then(setUtentes)
+      .catch((erro) => {
+        console.error('Falha ao carregar utentes:', erro);
+        setErroCarregamento('Não foi possível carregar os utentes do mapa. Verifica a ligação e tenta novamente.');
+      })
       .finally(() => setCarregando(false));
   }, []);
 
@@ -235,7 +244,7 @@ const MapaPage: React.FC = () => {
         validacao.lng,
       );
       // Recarrega a lista para refletir também outros utentes que partilhem o mesmo local (RF06)
-      const listaAtualizada = await getUtentes();
+      const listaAtualizada = await getUtentes({ incluirInativos: true });
       setUtentes(listaAtualizada);
       setSucessoMsg(
         `Coordenadas de ${atualizado.nome} atualizadas para (${validacao.lat.toFixed(5)}, ${validacao.lng.toFixed(5)}).`,
@@ -256,6 +265,7 @@ const MapaPage: React.FC = () => {
 
   return (
     <div className="d-flex flex-column min-vh-100 pb-3">
+      <AvisoFalhaCarregamento mensagem={erroCarregamento} />
       {/* Cabeçalho */}
       <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <div>

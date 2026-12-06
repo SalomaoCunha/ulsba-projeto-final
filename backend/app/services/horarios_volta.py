@@ -152,6 +152,14 @@ def _ordenar_visitas(visitas: Iterable[VisitaAgendaItem]) -> list[VisitaAgendaIt
     )
 
 
+def _atraso(real: Optional[datetime], previsto: datetime) -> timedelta:
+    """Atraso de um instante real face ao previsto (nunca negativo: chegar
+    cedo não antecipa nada)."""
+    if real is None or real <= previsto:
+        return timedelta(0)
+    return real - previsto
+
+
 def ajustar_por_atraso_saida(
     *,
     data_volta: date,
@@ -175,23 +183,17 @@ def ajustar_por_atraso_saida(
     if partida_prev is None or nova_partida is None:
         raise ValueError("A volta não tem hora de partida prevista definida.")
 
-    # A referência para calcular o atraso é a mais tardia entre a partida
-    # prevista original e uma partida real já registada anteriormente — isto
-    # evita que uma segunda correção da hora de saída (ex.: o utilizador
-    # engana-se e corrige o valor) conte o atraso a partir do zero outra vez
-    # e desloque as visitas duas vezes.
-    referencia_base = partida_prev
-    if partida_ant is not None and partida_ant > referencia_base:
-        referencia_base = partida_ant
-
-    # Só há atraso a propagar se a nova partida real for posterior à
-    # referência; se for igual ou anterior (ex.: afinal saiu a tempo), não
-    # se desloca nada — delta fica a zero.
-    delta = nova_partida - referencia_base if nova_partida > referencia_base else timedelta(0)
+    # As visitas já estão deslocadas pelo atraso da partida real registada
+    # antes (se houver). O que se aplica agora é só a DIFERENÇA entre o
+    # atraso novo e o já aplicado — assim uma segunda correção não conta o
+    # atraso duas vezes, e uma correção para trás (ex.: escreveu 11:00 por
+    # engano e corrige para 09:15) devolve as visitas ao sítio (delta < 0).
+    # Sair a horas ou mais cedo dá atraso 0: nunca antecipa o planeado.
+    delta = _atraso(nova_partida, partida_prev) - _atraso(partida_ant, partida_prev)
     visitas_ordenadas = _ordenar_visitas(visitas)
     ajustadas: list[VisitaAgendaItem] = []
 
-    if delta > timedelta(0):
+    if delta != timedelta(0):
         for v in visitas_ordenadas:
             # Visitas já terminadas (estado terminal) ou com um fim real já
             # registado são factos consumados — o atraso na saída da volta
@@ -304,11 +306,10 @@ def ajustar_por_atraso_visita(
         if fim_real > ref_fim:
             delta = fim_real - ref_fim
     elif ini_real is not None and ini_prev_alvo is not None and fim_prev_alvo is not None:
-        ref_ini = ini_prev_alvo
-        if ini_real_anterior is not None and ini_real_anterior > ref_ini:
-            ref_ini = ini_real_anterior
-        if ini_real > ref_ini:
-            delta = ini_real - ref_ini
+        # Mesma regra da saída: aplica-se a diferença entre o atraso novo e o
+        # já aplicado, por isso corrigir o início para trás repõe as visitas.
+        delta = _atraso(ini_real, ini_prev_alvo) - _atraso(ini_real_anterior, ini_prev_alvo)
+        if delta != timedelta(0):
             ajustadas.append(
                 VisitaAgendaItem(
                     visita_id=alvo.visita_id,
@@ -321,7 +322,7 @@ def ajustar_por_atraso_visita(
                 )
             )
 
-    if delta > timedelta(0):
+    if delta != timedelta(0):
         # Propaga o mesmo delta a todas as visitas que vêm depois da visita
         # afetada na ordem do itinerário, exceto as que já são factos
         # consumados (terminadas ou com fim real já registado) — o mesmo

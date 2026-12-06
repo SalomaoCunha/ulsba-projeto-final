@@ -2,7 +2,8 @@ import React, { useMemo } from 'react';
 import { Dropdown, Form } from 'react-bootstrap';
 import type { Utente } from '../types/utente';
 import { NIVEIS_PRIORIDADE, NIVEIS_COMPLEXIDADE } from '@/config/niveis';
-import { filtrosVazios, type FiltrosUtentes } from '../utils/filtrosUtentes';
+import { ESTADO_TODOS, filtrosVazios, type FiltrosUtentes } from '../utils/filtrosUtentes';
+import { LABEL_TIPO_LOCAL, TIPOS_LOCAL_UTENTE } from '../config/tiposLocal';
 
 interface Props {
   // Lista completa de utentes (não filtrada) — usada só para derivar as
@@ -113,10 +114,25 @@ const FiltrosUtentesPainel: React.FC<Props> = ({ utentes, filtros, onChange }) =
             value={filtros.estado ?? ''}
             onChange={(e) => atualizar('estado', e.target.value || null)}
           >
-            <option value="">Todos</option>
+            <option value="">Ativos e referenciados</option>
             <option value="Ativo">Ativo</option>
             <option value="Referenciado">Referenciado</option>
             <option value="Inativo">Inativo</option>
+            <option value={ESTADO_TODOS}>Todos (incluindo inativos)</option>
+          </select>
+        </div>
+
+        <div>
+          <label className="form-label text-muted small fw-medium mb-1">Tipo de local</label>
+          <select
+            className="form-select form-select-sm"
+            value={filtros.tipoLocal ?? ''}
+            onChange={(e) => atualizar('tipoLocal', e.target.value || null)}
+          >
+            <option value="">Todos</option>
+            {TIPOS_LOCAL_UTENTE.map((codigo) => (
+              <option key={codigo} value={LABEL_TIPO_LOCAL[codigo]}>{LABEL_TIPO_LOCAL[codigo]}</option>
+            ))}
           </select>
         </div>
 
@@ -128,7 +144,7 @@ const FiltrosUtentesPainel: React.FC<Props> = ({ utentes, filtros, onChange }) =
             onChange={(e) => atualizar('equipa', e.target.value || null)}
           >
             <option value="">Todas</option>
-            {[...new Set(utentes.map((u) => u.equipaResponsavel))].map((eq) => (
+            {[...new Set(utentes.map((u) => u.equipaResponsavel).filter(Boolean))].map((eq) => (
               <option key={eq} value={eq}>{eq}</option>
             ))}
           </select>

@@ -4,7 +4,11 @@ import type { Utente } from '../types/utente';
 export interface FiltrosUtentes {
   prioridade: string | null;
   complexidade: string | null;
+  // null = ativos e referenciados (os inativos saem do planeamento por
+  // omissão — RF03); 'Todos' inclui também os inativos.
   estado: string | null;
+  // Rótulo do tipo de local (ex.: 'Lar') — RF08/RF16.
+  tipoLocal: string | null;
   equipa: string | null;
   // Várias localidades selecionáveis em simultâneo (OR entre elas); vazio = todas.
   // "Localidade" é o texto livre da morada (ex.: freguesia/povoação); é
@@ -17,11 +21,15 @@ export interface FiltrosUtentes {
   dataAte: string;
 }
 
+// Valor do filtro de estado que mostra todos os utentes, inativos incluídos.
+export const ESTADO_TODOS = 'Todos';
+
 // Estado inicial/"sem filtros" de FiltrosUtentes, usado para repor a listagem completa.
 export const filtrosVazios: FiltrosUtentes = {
   prioridade: null,
   complexidade: null,
   estado: null,
+  tipoLocal: null,
   equipa: null,
   localidades: [],
   concelhos: [],
@@ -40,7 +48,12 @@ export function filtrarUtentes(utentes: Utente[], filtros: FiltrosUtentes): Uten
     if (filtros.complexidade && u.complexidade !== filtros.complexidade) {
       return false;
     }
-    if (filtros.estado && u.estado !== filtros.estado) {
+    if (filtros.estado === null) {
+      if (u.estado === 'Inativo') return false;
+    } else if (filtros.estado !== ESTADO_TODOS && u.estado !== filtros.estado) {
+      return false;
+    }
+    if (filtros.tipoLocal && u.tipoLocal !== filtros.tipoLocal) {
       return false;
     }
     if (filtros.equipa && u.equipaResponsavel !== filtros.equipa) {

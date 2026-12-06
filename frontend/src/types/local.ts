@@ -24,6 +24,23 @@ export interface Concelho {
   nome: string;
 }
 
+// Ficha completa de um local (GET /locais/{id}), usada para corrigir a
+// morada (RF06). totalUtentes = quantos utentes partilham este local.
+export interface LocalDetalhe {
+  id: number;
+  tipo: TipoLocalCodigo;
+  nome: string | null;
+  morada: string;
+  codigoPostal: string | null;
+  localidade: string;
+  concelhoId: number;
+  concelho: string;
+  contactoTelefonico: string | null;
+  lat: number | null;
+  lng: number | null;
+  totalUtentes: number;
+}
+
 // Dados recolhidos no formulário de criação de um novo local.
 export interface NovoLocalPayload {
   tipo: TipoLocalCodigo;

@@ -4,6 +4,7 @@ import { geocodeMorada } from '../services/geocodingService';
 import MapaLeaflet from './MapaLeaflet';
 import { coordenadasEmPortugalContinental } from '../utils/coordenadasPortugal';
 import type { Concelho, Local, NovoLocalPayload, TipoLocalCodigo } from '../types/local';
+import { LABEL_TIPO_LOCAL, TIPOS_LOCAL_UTENTE } from '../config/tiposLocal';
 
 // Tempo de espera após a última tecla antes de pedir uma sugestão de
 // coordenadas ao Nominatim — evita um pedido por cada caractere escrito.
@@ -11,12 +12,7 @@ const ATRASO_GEOCODING_MS = 700;
 
 // Sem 'BASE': a base é o ponto de partida das voltas, nunca a morada de um
 // utente (o backend também o recusa ao mudar o utente de local).
-const TIPOS_LOCAL: { codigo: TipoLocalCodigo; label: string }[] = [
-  { codigo: 'DOMICILIO', label: 'Domicílio' },
-  { codigo: 'LAR', label: 'Lar' },
-  { codigo: 'UNIDADE_CUIDADOS_CONTINUADOS', label: 'Unidade de cuidados continuados' },
-  { codigo: 'UNIDADE_CUIDADOS_PALIATIVOS', label: 'Unidade de cuidados paliativos' },
-];
+const TIPOS_LOCAL = TIPOS_LOCAL_UTENTE.map((codigo) => ({ codigo, label: LABEL_TIPO_LOCAL[codigo] }));
 
 // Ponto de partida do mapa ao criar um novo local: Beja (sede da ULSBA),
 // usado só como centro inicial — tem de ser confirmado/ajustado pelo utilizador.

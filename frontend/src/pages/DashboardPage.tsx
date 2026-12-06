@@ -4,9 +4,10 @@ import MapaLeaflet from '../components/MapaLeaflet';
 import PesquisaUtente from '../components/PesquisaUtente';
 import PainelPrioridades from '../components/PainelPrioridades';
 import BarraAcoesDashboard from '../components/BarraAcoesDashboard';
-import { getUtentes, updateUtente } from '../services/utenteService';
+import { getUtentes } from '../services/utenteService';
 import EditarUtenteModal from '../components/EditarUtenteModal';
 import EcraCarregamento from '../components/EcraCarregamento';
+import AvisoFalhaCarregamento from '../components/AvisoFalhaCarregamento';
 import { comAtrasoMinimo } from '../utils/comAtrasoMinimo';
 import type { Utente } from '../types/utente';
 
@@ -22,6 +23,8 @@ const DashboardPage: React.FC = () => {
   const [filtroPrioridade, setFiltroPrioridade] = useState<string | null>(null);
   const [modalAberto, setModalAberto] = useState(false);
   const [carregando, setCarregando] = useState(true);
+  // M7: mensagem quando o carregamento falha (antes a lista ficava vazia sem aviso).
+  const [erroCarregamento, setErroCarregamento] = useState<string | null>(null);
 
   // Carrega a lista de utentes uma única vez ao montar a página e seleciona
   // o primeiro como utente em destaque por defeito (para a ficha não
@@ -32,6 +35,10 @@ const DashboardPage: React.FC = () => {
       .then((lista) => {
         setUtentes(lista);
         setUtenteSelecionado(lista[0] ?? null);
+      })
+      .catch((erro) => {
+        console.error('Falha ao carregar utentes:', erro);
+        setErroCarregamento('Não foi possível carregar os utentes. Verifica a ligação e tenta novamente.');
       })
       .finally(() => setCarregando(false));
   }, []);
@@ -64,11 +71,10 @@ const DashboardPage: React.FC = () => {
   // Guarda as alterações feitas no modal de edição: envia para a API,
   // atualiza o utente em destaque e substitui a sua entrada na lista local
   // (sem precisar de voltar a pedir todos os utentes ao servidor).
-  const guardarEdicao = async (utenteAtualizado: Utente) => {
-    const resultado = await updateUtente(utenteAtualizado);
-
-    setUtenteSelecionado(resultado);
-    setUtentes(utentes.map(u => u.id === resultado.id ? resultado : u));
+  // O modal já gravou na API (antes fazia-se aqui um segundo PUT igual).
+  const guardarEdicao = (utenteAtualizado: Utente) => {
+    setUtenteSelecionado(utenteAtualizado);
+    setUtentes((lista) => lista.map((u) => (u.id === utenteAtualizado.id ? utenteAtualizado : u)));
     setModalAberto(false);
   }
 
@@ -80,6 +86,7 @@ const DashboardPage: React.FC = () => {
 
   return (
     <div className="h-100 d-flex flex-column overflow-hidden dashboard-shell">
+      <AvisoFalhaCarregamento mensagem={erroCarregamento} />
       <div className="row g-3 flex-grow-1 dashboard-row">
         <div className="col-12 col-md-4 h-100 d-flex flex-column gap-2 dashboard-col dashboard-col-ficha">
           <PesquisaUtente utentes={utentes} onPesquisar={executarPesquisa} />
@@ -115,8 +122,11 @@ const DashboardPage: React.FC = () => {
         onHide={() => setModalAberto(false)}
         onGuardar={guardarEdicao}
         onMoradaAlterada={(atualizado) => {
-          setUtentes((lista) => lista.map((u) => (u.id === atualizado.id ? atualizado : u)));
           setUtenteSelecionado(atualizado);
+          // Um local corrigido pode afetar outros utentes: recarrega a lista.
+          getUtentes()
+            .then(setUtentes)
+            .catch(() => setUtentes((lista) => lista.map((u) => (u.id === atualizado.id ? atualizado : u))));
         }}
       />
     </div>

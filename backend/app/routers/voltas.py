@@ -753,6 +753,15 @@ def _exigir_volta_em_execucao(estado: str) -> None:
         )
 
 
+def _ordem_segura(ajuste):
+    # Ao deslocar várias visitas pelo mesmo delta, atualiza-se primeiro a que
+    # se move "para longe" das outras: para a frente (atraso) a mais tardia,
+    # para trás (correção) a mais cedo — nunca há sobreposição transitória.
+    if ajuste.atraso_aplicado_min < 0:
+        return list(ajuste.visitas_ajustadas)
+    return list(reversed(ajuste.visitas_ajustadas))
+
+
 @router.put("/{volta_id}/horarios-reais")
 def registar_horarios_reais_volta(
     volta_id: int,
@@ -824,7 +833,7 @@ def registar_horarios_reais_volta(
         # indevidamente. Atualizando de trás para a frente, a visita mais tardia muda primeiro para um horário
         # que já não colide com nenhuma outra, e cada UPDATE seguinte nunca cria sobreposição com o que já foi
         # atualizado.
-        for v_ajustada in reversed(ajuste.visitas_ajustadas):
+        for v_ajustada in _ordem_segura(ajuste):
             conn.execute(
                 """
                 UPDATE visita
@@ -927,7 +936,7 @@ def registar_horarios_reais_visita(
 
     # Atualiza visitas afetadas em ordem inversa para evitar sobreposição
     # transitória — mesma razão explicada em registar_horarios_reais_volta.
-    for v_ajustada in reversed(ajuste.visitas_ajustadas):
+    for v_ajustada in _ordem_segura(ajuste):
         conn.execute(
             """
             UPDATE visita

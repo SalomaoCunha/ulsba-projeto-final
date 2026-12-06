@@ -1,6 +1,5 @@
 import type { ComplexidadeValor, PrioridadeValor } from "@/config/niveis";
-
-export type TipoLocal = 'Domicílio' | 'Lar' | 'Unidade de Saúde';
+import type { TipoLocalCodigo } from './local';
 
 // Utente acompanhado pela equipa de cuidados paliativos, já no formato (camelCase)
 // usado no frontend — ver utenteService.mapearUtente para a conversão a partir da API.
@@ -15,8 +14,14 @@ export interface Utente {
   telefone: string;
   equipaResponsavel: string;
   cuidadorPrincipal: string;
+  cuidadorParentesco: string;
+  cuidadorContacto: string;
   situacaoClinica: string[];
-  tipoLocal: TipoLocal;
+  // Local associado (RF02/RF05): id, código do tipo (DOMICILIO, LAR, ...) e o
+  // rótulo legível usado na ficha e nos filtros.
+  localId: number | null;
+  tipoLocalCodigo: TipoLocalCodigo | null;
+  tipoLocal: string;
   nomeInstituicao?: string;
   ruaNumero: string;
   codigoPostal: string;
