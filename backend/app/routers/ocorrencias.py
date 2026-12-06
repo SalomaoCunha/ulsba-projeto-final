@@ -14,7 +14,7 @@ router = APIRouter(prefix="/ocorrencias", tags=["ocorrencias"])
 # validado aqui porque o schema OcorrenciaCriar não o consegue expressar
 # (ambos os campos são opcionais a nível de tipo).
 @router.post("", status_code=201)
-def criar(dados: OcorrenciaCriar, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def criar(dados: OcorrenciaCriar, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     preenchidos = sum(x is not None for x in [dados.volta_id, dados.visita_id])
     
     if preenchidos != 1:
@@ -40,7 +40,7 @@ def criar(dados: OcorrenciaCriar, conn=Depends(get_conn), utilizador: dict = Dep
 # ou por visita (os dois filtros podem ser combinados), já com o nome do
 # tipo e do autor resolvidos via JOIN.
 @router.get("")
-def listar(volta_id: int | None = None, visita_id: int | None = None, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def listar(volta_id: int | None = None, visita_id: int | None = None, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     condicoes = []
     parametros = []
 

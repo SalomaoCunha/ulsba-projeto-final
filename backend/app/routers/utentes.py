@@ -36,7 +36,7 @@ router = APIRouter(prefix="/utentes", tags=["utentes"])
 # complexidade atual + equipa responsável atual, para evitar repetir esses
 # JOINs em cada query.
 @router.get("", response_model=list[UtenteResumo])
-def listar(nome: str | None = None, numero: str | None = None, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def listar(nome: str | None = None, numero: str | None = None, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     # RF03/RF07: um utente inativado sai do planeamento por omissão.
     condicoes = ["estado != 'INATIVO'"]
     parametros = []
@@ -83,7 +83,7 @@ def listar(nome: str | None = None, numero: str | None = None, conn=Depends(get_
 # campos da listagem, mas sem filtro de estado: também devolve utentes
 # inativos, para se poder consultar o histórico/ficha de quem já teve alta).
 @router.get("/{utente_id}", response_model=UtenteResumo)
-def obter(utente_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def obter(utente_id: int, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     query = """
         SELECT utente_id, numero_utente, nome, idade, estado, genero,
             data_nascimento, contacto_telefonico,
@@ -113,7 +113,7 @@ def obter(utente_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get
 # não do corpo do pedido). Devolve a ficha completa chamando obter()
 # diretamente em vez de duplicar a query de leitura.
 @router.post("", response_model=UtenteResumo, status_code=201)
-def criar(dados: UtenteCriar, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def criar(dados: UtenteCriar, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     # Cada violação de regra da BD é traduzida numa mensagem clara (4xx), em
     # vez de um 500 genérico — o frontend mostra o "detail" ao utilizador.
     try:
@@ -155,7 +155,7 @@ def criar(dados: UtenteCriar, conn=Depends(get_conn), utilizador: dict = Depends
 # alteráveis por aqui; têm endpoints próprios: prioridade, complexidade,
 # equipa, estado).
 @router.put("/{utente_id}", response_model=UtenteResumo)
-def editar(utente_id: int, dados: UtenteEditar, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def editar(utente_id: int, dados: UtenteEditar, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     cursor = conn.execute(
         "UPDATE utente SET nome = %s, contacto_telefonico = %s, situacao_clinica = %s, notas = %s WHERE id = %s",
         (dados.nome, dados.contacto_telefonico, dados.situacao_clinica, dados.notas, utente_id),
@@ -176,7 +176,7 @@ def editar(utente_id: int, dados: UtenteEditar, conn=Depends(get_conn), utilizad
 def atualizar_coordenadas(
     utente_id: int,
     dados: CoordenadasAtualizar,
-    conn=Depends(get_conn),
+    conn=Depends(get_conn, scope="function"),
     utilizador: dict = Depends(get_current_user),
 ):
     validar_coordenadas_portugal(dados.lat, dados.lng)
@@ -211,7 +211,7 @@ def atualizar_coordenadas(
 # "atual" do utente é derivada pela view vw_utente_ficha a partir da
 # avaliação mais recente.
 @router.post("/{utente_id}/prioridade", response_model=UtenteResumo, status_code=201)
-def alterar_prioridade(utente_id: int, dados: PrioridadeAlterar, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def alterar_prioridade(utente_id: int, dados: PrioridadeAlterar, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     query = """
     INSERT INTO avaliacao_triagem (utente_id, nivel_urgencia_id, motivo, avaliada_por)
     VALUES (%s, %s, %s, %s)
@@ -236,7 +236,7 @@ def alterar_prioridade(utente_id: int, dados: PrioridadeAlterar, conn=Depends(ge
 # nível e quem a registou. retifica_id (quando presente) aponta para uma
 # avaliação anterior que esta vem corrigir.
 @router.get("/{utente_id}/historico-prioridade")
-def historico_prioridade(utente_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def historico_prioridade(utente_id: int, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     query = """
         SELECT
             t.id,
@@ -267,7 +267,7 @@ def historico_prioridade(utente_id: int, conn=Depends(get_conn), utilizador: dic
 # nível de complexidade, com a mesma lógica de histórico (insert, nunca
 # update) usada em alterar_prioridade.
 @router.post("/{utente_id}/complexidade", response_model=UtenteResumo, status_code=201)
-def alterar_complexidade(utente_id: int, dados: ComplexidadeAlterar, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def alterar_complexidade(utente_id: int, dados: ComplexidadeAlterar, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     query = """
     INSERT INTO avaliacao_complexidade (utente_id, nivel_complexidade_id, observacao, avaliada_por)
     VALUES (%s, %s, %s, %s)
@@ -290,7 +290,7 @@ def alterar_complexidade(utente_id: int, dados: ComplexidadeAlterar, conn=Depend
 # GET /utentes/{utente_id}/historico-complexidade — lista todas as
 # avaliações de complexidade do utente, mais recente primeiro.
 @router.get("/{utente_id}/historico-complexidade")
-def historico_complexidade(utente_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def historico_complexidade(utente_id: int, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     query = """
         SELECT
             t.id,
@@ -322,7 +322,7 @@ def historico_complexidade(utente_id: int, conn=Depends(get_conn), utilizador: d
 # antes de inserir a nova — isto mantém um histórico de períodos (valido_desde
 # -> valido_ate) sem nunca haver duas atribuições abertas em simultâneo.
 @router.post("/{utente_id}/equipa", response_model=UtenteResumo, status_code=201)
-def alterar_equipa_responsavel(utente_id: int, dados: EquipaResponsavelAlterar, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def alterar_equipa_responsavel(utente_id: int, dados: EquipaResponsavelAlterar, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     exist = conn.execute("SELECT 1 FROM utente WHERE id = %s", (utente_id,)).fetchone()
     if exist is None:
         raise HTTPException(status_code=404, detail="Utente não encontrado")
@@ -356,7 +356,7 @@ def alterar_equipa_responsavel(utente_id: int, dados: EquipaResponsavelAlterar, 
 # que cada equipa foi responsável pelo utente, mais recente primeiro
 # (valido_ate a NULL significa que esse período ainda está em vigor).
 @router.get("/{utente_id}/historico-equipa")
-def historico_equipa(utente_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def historico_equipa(utente_id: int, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     query = """
         SELECT
             a.id,
@@ -386,7 +386,7 @@ def historico_equipa(utente_id: int, conn=Depends(get_conn), utilizador: dict = 
 # haver um registo auditável de quando e porquê um utente voltou a ficar
 # ativo; data_transicao por omissão é a data atual mas pode ser retroativa.
 @router.put("/{utente_id}/ativar", response_model=UtenteResumo)
-def ativar(utente_id: int, dados: UtenteAtivar, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def ativar(utente_id: int, dados: UtenteAtivar, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     utente = conn.execute("SELECT estado FROM utente WHERE id = %s", (utente_id,)).fetchone()
     if utente is None:
         raise HTTPException(status_code=404, detail="Utente não encontrado")
@@ -415,7 +415,7 @@ def ativar(utente_id: int, dados: UtenteAtivar, conn=Depends(get_conn), utilizad
 # sai do planeamento de voltas. Mesma lógica de auditoria da transição que
 # em ativar().
 @router.put("/{utente_id}/inativar", response_model=UtenteResumo)
-def inativar(utente_id: int, dados: UtenteInativar, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def inativar(utente_id: int, dados: UtenteInativar, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     utente = conn.execute("SELECT estado FROM utente WHERE id = %s", (utente_id,)).fetchone()
     if utente is None:
         raise HTTPException(status_code=404, detail="Utente não encontrado")

@@ -13,7 +13,7 @@ router = APIRouter(prefix="/locais", tags=["locais"])
 # GET /locais — lista locais ativos, com o nome do concelho já resolvido e
 # lat/lng extraídos do ponto PostGIS.
 @router.get("")
-def listar(conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def listar(conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     query = """
         SELECT l.id, l.tipo, l.nome, l.morada, l.localidade, c.nome AS concelho,
                ST_Y(l.geom::geometry) AS lat,
@@ -30,7 +30,7 @@ def listar(conn=Depends(get_conn), utilizador: dict = Depends(get_current_user))
 # concelho_id ao criar/editar um local (dados de referência, praticamente
 # estáticos).
 @router.get("/concelhos")
-def listar_concelhos(conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def listar_concelhos(conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     return conn.execute("SELECT id, nome FROM concelho ORDER BY nome").fetchall()
 
 
@@ -38,7 +38,7 @@ def listar_concelhos(conn=Depends(get_conn), utilizador: dict = Depends(get_curr
 # fase (podem ser definidas depois, ex. marcando no mapa, via
 # PUT /locais/{id}/coordenadas).
 @router.post("", status_code=201)
-def criar(dados: LocalCriar, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def criar(dados: LocalCriar, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     # A tabela `local` não tem coluna criado_por, por isso não passamos
     # utilizador["id"] para o INSERT (só serve para exigir autenticação).
     if (dados.lat is None) != (dados.lng is None):
@@ -93,7 +93,7 @@ def criar(dados: LocalCriar, conn=Depends(get_conn), utilizador: dict = Depends(
 def atualizar_coordenadas(
     local_id: int,
     dados: CoordenadasAtualizar,
-    conn=Depends(get_conn),
+    conn=Depends(get_conn, scope="function"),
     utilizador: dict = Depends(get_current_user),
 ):
     validar_coordenadas_portugal(dados.lat, dados.lng)

@@ -32,7 +32,7 @@ def _obter_viatura(viatura_id: int, conn):
 
 
 @router.get("", response_model=list[ViaturaResumo])
-def listar(conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def listar(conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     # Lista todas as viaturas da frota, sem distinção por permissão do
     # utilizador — a frota é informação partilhada, só as voltas/visitas é
     # que são filtradas por equipa do utilizador.
@@ -49,7 +49,7 @@ def listar(conn=Depends(get_conn), utilizador: dict = Depends(get_current_user))
 @router.post("", response_model=ViaturaResumo, status_code=201)
 def criar(
     dados: ViaturaCriarEditar,
-    conn=Depends(get_conn),
+    conn=Depends(get_conn, scope="function"),
     utilizador: dict = Depends(get_current_user),
 ):
     # Cria uma viatura na frota global, sem associação a equipa.
@@ -91,7 +91,7 @@ def listar_bloqueios(
     viatura_id: Optional[int] = None,
     data_inicio: Optional[date] = None,
     data_fim: Optional[date] = None,
-    conn=Depends(get_conn),
+    conn=Depends(get_conn, scope="function"),
     utilizador: dict = Depends(get_current_user),
 ):
     # Lista bloqueios (indisponibilidades, ex. manutenção) da frota,
@@ -131,7 +131,7 @@ def listar_bloqueios(
 @router.delete("/bloqueios/{bloqueio_id}", status_code=204)
 def remover_bloqueio(
     bloqueio_id: int,
-    conn=Depends(get_conn),
+    conn=Depends(get_conn, scope="function"),
     utilizador: dict = Depends(get_current_user),
 ):
     # Remoção definitiva: um bloqueio não tem valor histórico próprio (ao
@@ -149,7 +149,7 @@ def remover_bloqueio(
 def editar(
     viatura_id: int,
     dados: ViaturaCriarEditar,
-    conn=Depends(get_conn),
+    conn=Depends(get_conn, scope="function"),
     utilizador: dict = Depends(get_current_user),
 ):
     # Atualiza apenas os atributos da viatura; não altera equipas nem voltas.
@@ -196,7 +196,7 @@ def editar(
 @router.delete("/{viatura_id}", status_code=200)
 def apagar(
     viatura_id: int,
-    conn=Depends(get_conn),
+    conn=Depends(get_conn, scope="function"),
     utilizador: dict = Depends(get_current_user),
 ):
     viatura = conn.execute("SELECT id FROM viatura WHERE id = %s", (viatura_id,)).fetchone()
@@ -227,7 +227,7 @@ def apagar(
 def criar_bloqueio(
     viatura_id: int,
     dados: BloqueioViaturaCriar,
-    conn=Depends(get_conn),
+    conn=Depends(get_conn, scope="function"),
     utilizador: dict = Depends(get_current_user),
 ):
     # Cria um período de indisponibilidade (ex. manutenção) para a viatura.

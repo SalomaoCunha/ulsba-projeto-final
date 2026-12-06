@@ -13,7 +13,7 @@ router = APIRouter(prefix="/niveis", tags=["niveis"])
 # GET /niveis/urgencia — níveis de urgência/triagem ativos, por ordem de
 # gravidade (coluna `ordem`), incluindo a cor usada para os representar na UI.
 @router.get("/urgencia")
-def listar_urgencia(conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def listar_urgencia(conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     return conn.execute(
         "SELECT id, codigo, designacao, cor_hex, ordem FROM nivel_urgencia WHERE ativo = true ORDER BY ordem"
     ).fetchall()
@@ -22,7 +22,7 @@ def listar_urgencia(conn=Depends(get_conn), utilizador: dict = Depends(get_curre
 # GET /niveis/complexidade — níveis de complexidade clínica ativos, pela
 # mesma lógica de ordenação do nível de urgência.
 @router.get("/complexidade")
-def listar_complexidade(conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def listar_complexidade(conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     return conn.execute(
         "SELECT id, codigo, designacao, ordem FROM nivel_complexidade WHERE ativo = true ORDER BY ordem"
     ).fetchall()

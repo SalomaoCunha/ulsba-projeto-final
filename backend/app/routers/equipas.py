@@ -172,7 +172,7 @@ def _normalizar_designacao(designacao: str | None) -> str | None:
 
 
 @router.get("", response_model=list[EquipaResumo])
-def listar(conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def listar(conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     # Quem tem vista_geral (coordenação) vê todas as equipas; quem não tem
     # só vê as equipas de que é atualmente membro (subquery por
     # utilizador_id -> profissional -> equipa_membro em vigor).
@@ -194,7 +194,7 @@ def listar(conn=Depends(get_conn), utilizador: dict = Depends(get_current_user))
 
 
 @router.get("/profissionais", response_model=list[ProfissionalEquipaResumo])
-def listar_profissionais(conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def listar_profissionais(conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     # Lista todos os profissionais (ativos e inativos, ativos primeiro) para
     # preencher o seletor de membros ao criar/editar uma equipa — não filtra
     # por equipa, é a lista "candidata" completa.
@@ -209,7 +209,7 @@ def listar_profissionais(conn=Depends(get_conn), utilizador: dict = Depends(get_
 
 
 @router.get("/funcoes", response_model=list[FuncaoProfissionalResumo])
-def listar_funcoes(conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def listar_funcoes(conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     # Funções clínicas de referência (médico, enfermeiro, …), para preencher
     # o seletor ao criar um novo profissional.
     return conn.execute(
@@ -220,7 +220,7 @@ def listar_funcoes(conn=Depends(get_conn), utilizador: dict = Depends(get_curren
 @router.post("/funcoes", response_model=FuncaoProfissionalResumo, status_code=201)
 def criar_funcao(
     dados: FuncaoProfissionalCriar,
-    conn=Depends(get_conn),
+    conn=Depends(get_conn, scope="function"),
     utilizador: dict = Depends(get_current_user),
 ):
     # A equipa não é só médicos/enfermeiros (psicólogos, fisioterapeutas,
@@ -251,7 +251,7 @@ def criar_funcao(
 @router.post("/profissionais", response_model=ProfissionalEquipaResumo, status_code=201)
 def criar_profissional(
     dados: ProfissionalCriarEditar,
-    conn=Depends(get_conn),
+    conn=Depends(get_conn, scope="function"),
     utilizador: dict = Depends(get_current_user),
 ):
     # Cria um profissional de raiz — até agora só existiam via seed da base
@@ -283,7 +283,7 @@ def criar_profissional(
 def editar_profissional(
     profissional_id: int,
     dados: ProfissionalCriarEditar,
-    conn=Depends(get_conn),
+    conn=Depends(get_conn, scope="function"),
     utilizador: dict = Depends(get_current_user),
 ):
     # Até agora só era possível criar um profissional, nunca corrigir o nome,
@@ -317,7 +317,7 @@ def editar_profissional(
 @router.delete("/profissionais/{profissional_id}", status_code=200)
 def eliminar_profissional(
     profissional_id: int,
-    conn=Depends(get_conn),
+    conn=Depends(get_conn, scope="function"),
     utilizador: dict = Depends(get_current_user),
 ):
     # Remoção lógica: desativa o profissional e termina a sua pertença a
@@ -347,7 +347,7 @@ def eliminar_profissional(
 @router.post("", response_model=EquipaResumo, status_code=201)
 def criar(
     dados: EquipaCriarEditar,
-    conn=Depends(get_conn),
+    conn=Depends(get_conn, scope="function"),
     utilizador: dict = Depends(get_current_user),
 ):
     # Cria a equipa e a sua composição inicial de membros numa única
@@ -376,7 +376,7 @@ def criar(
 def editar(
     equipa_id: int,
     dados: EquipaCriarEditar,
-    conn=Depends(get_conn),
+    conn=Depends(get_conn, scope="function"),
     utilizador: dict = Depends(get_current_user),
 ):
     # Atualiza os dados da equipa e resincroniza a lista de membros com a
@@ -410,7 +410,7 @@ def editar(
 @router.delete("/{equipa_id}", status_code=200)
 def apagar(
     equipa_id: int,
-    conn=Depends(get_conn),
+    conn=Depends(get_conn, scope="function"),
     utilizador: dict = Depends(get_current_user),
 ):
     # Devolve {"apagada": True/False, "desativada": True/False} para o

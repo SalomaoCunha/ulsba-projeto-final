@@ -109,7 +109,7 @@ def listar(
     viatura_id: Optional[int] = None,
     profissional_id: Optional[int] = None,
     estado: Optional[str] = None,
-    conn=Depends(get_conn),
+    conn=Depends(get_conn, scope="function"),
     utilizador: dict = Depends(get_current_user),
 ):
     # Lista voltas no intervalo [data_inicio, data_fim], com filtros
@@ -176,7 +176,7 @@ def listar_visitas(
     utente_id: Optional[int] = None,
     profissional_id: Optional[int] = None,
     estado: Optional[str] = None,
-    conn=Depends(get_conn),
+    conn=Depends(get_conn, scope="function"),
     utilizador: dict = Depends(get_current_user),
 ):
     # Agenda de visitas (não de voltas): uma linha por visita individual,
@@ -281,7 +281,7 @@ def _validar_viatura_para_data(viatura_id: int, data: date, conn) -> None:
 
 
 @router.post("", status_code=201)
-def criar(dados: VoltaCriar, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def criar(dados: VoltaCriar, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     # A viatura é escolhida autonomamente para esta volta, sem associação
     # permanente à equipa. Validar também no backend (não só no React).
     _validar_viatura_para_data(dados.viatura_id, dados.data, conn)
@@ -490,13 +490,12 @@ def _mensagem_conflito_confirmacao(erro: psycopg.Error, volta_id: int, conn) -> 
 
 
 def _commit_ou_erro(conn):
-    # get_conn() só faz commit quando a dependência do FastAPI é fechada, o
-    # que acontece DEPOIS da resposta HTTP já ter sido enviada ao cliente —
-    # uma falha nesse commit (p.ex. um trigger DEFERRABLE INITIALLY DEFERRED
-    # como trg_volta_validar_confirmacao, que só corre no COMMIT) fica
-    # invisível ao cliente, que recebe sempre 200 mesmo sem nada ter sido
-    # gravado. Ao comitar aqui dentro do próprio handler, uma falha é
-    # apanhada antes da resposta ser construída e devolvida como erro real.
+    # Comita já, a meio do handler, para que uma falha de um trigger
+    # DEFERRABLE INITIALLY DEFERRED (p.ex. trg_volta_validar_confirmacao, que
+    # só corre no COMMIT) seja apanhada ANTES de obter() reler a volta para a
+    # resposta. O get_conn (scope="function", ver app/db.py) também comita
+    # antes de a resposta ser enviada; este commit antecipado continua útil
+    # para que a resposta reflita o estado já gravado.
     try:
         conn.commit()
     except psycopg.Error as erro:
@@ -506,7 +505,7 @@ def _commit_ou_erro(conn):
 
 
 @router.put("/{volta_id}/confirmar")
-def confirmar(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def confirmar(volta_id: int, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     # ck_volta_confirmada_completa (migração 0001) exige confirmada_por e
     # confirmada_em preenchidos para qualquer estado que não seja
     # RASCUNHO/CANCELADA — sem este passo, nunca é possível avançar uma
@@ -580,7 +579,7 @@ def _concluir_visitas_pendentes(volta_id: int, conn) -> None:
 
 
 @router.put("/{volta_id}/concluir")
-def concluir(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def concluir(volta_id: int, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     # Único botão para "marcar como feita": trata do que for preciso para lá
     # chegar (confirmar se ainda estiver em rascunho, fechar visitas em
     # falta) numa só chamada, em vez de obrigar o utilizador a saber que há
@@ -619,7 +618,7 @@ def concluir(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(g
 
 
 @router.get("/{volta_id}")
-def obter(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def obter(volta_id: int, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     # Ficha completa de uma volta: dados da volta + todas as paragens (com
     # coordenadas para o mapa) + todas as visitas de cada paragem + um
     # resumo calculado (durações, distâncias, alertas de coerência,
@@ -737,7 +736,7 @@ def obter(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_
 def registar_horarios_reais_volta(
     volta_id: int,
     dados: VoltaHorariosReaisAtualizar,
-    conn=Depends(get_conn),
+    conn=Depends(get_conn, scope="function"),
     utilizador: dict = Depends(get_current_user),
 ):
     # Regista a hora real de saída e/ou de regresso da volta. Registar a
@@ -845,7 +844,7 @@ def registar_horarios_reais_visita(
     volta_id: int,
     visita_id: int,
     dados: VisitaHorariosReaisAtualizar,
-    conn=Depends(get_conn),
+    conn=Depends(get_conn, scope="function"),
     utilizador: dict = Depends(get_current_user),
 ):
     # Regista o início e/ou fim real de uma visita concreta e propaga o
@@ -981,7 +980,7 @@ def cancelar_visita(
     volta_id: int,
     visita_id: int,
     dados: VisitaCancelar,
-    conn=Depends(get_conn),
+    conn=Depends(get_conn, scope="function"),
     utilizador: dict = Depends(get_current_user),
 ):
     # Cancela uma visita individual (não a volta toda) com motivo

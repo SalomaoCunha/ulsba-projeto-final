@@ -21,7 +21,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 # POST /auth/login — valida email + password e devolve um JWT de acesso.
 @router.post("/login", response_model=TokenResposta)
-def login(dados: LoginDados, conn=Depends(get_conn)):
+def login(dados: LoginDados, conn=Depends(get_conn, scope="function")):
     query = """
         SELECT id, password_hash, perfil, ativo FROM utilizador WHERE lower(email) = lower(%s)
     """
@@ -64,7 +64,7 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="api/v1/auth/login")
 # mas de um utilizador desativado entretanto não deve continuar a dar acesso).
 # Devolve a linha do utilizador, que os routers recebem via
 # Depends(get_current_user) e usam nomeadamente para "criado_por"/"autor_id".
-def get_current_user(token: str = Depends(oauth2_scheme), conn=Depends(get_conn)):
+def get_current_user(token: str = Depends(oauth2_scheme), conn=Depends(get_conn, scope="function")):
     try:
         payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
     except jwt.PyJWTError:
