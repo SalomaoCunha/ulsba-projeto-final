@@ -292,9 +292,21 @@ def criar(dados: VoltaCriar, conn=Depends(get_conn), utilizador: dict = Depends(
     # única paragem), gera o horário sequencial de cada visita e já atribui
     # a equipa inteira como escala por omissão.
     utentes = conn.execute(
-        "SELECT id, local_id FROM utente WHERE id = ANY(%s)",
+        "SELECT id, local_id, nome, estado FROM utente WHERE id = ANY(%s)",
         (dados.utente_ids,),
     ).fetchall()
+
+    # RF03/RF07: um utente inativo sai do planeamento. A listagem de utentes
+    # já o esconde no frontend, mas a API tem de o recusar também — em vez de
+    # o ignorar em silêncio, diz quem é, para o utilizador perceber porque é
+    # que a volta não foi criada.
+    inativos = [u["nome"] for u in utentes if u["estado"] == "INATIVO"]
+    if inativos:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Não é possível planear visitas a utentes inativos: {', '.join(inativos)}.",
+        )
+
     local_por_utente = {u["id"]: u["local_id"] for u in utentes}
 
     # Agrupa os utentes pelo local onde vivem: utentes no mesmo local_id
@@ -306,7 +318,14 @@ def criar(dados: VoltaCriar, conn=Depends(get_conn), utilizador: dict = Depends(
     # seleção no frontend) — o SELECT acima não garante nenhuma ordem
     # (ANY(%s) não preserva a ordem do array em Postgres), por isso não se
     # pode iterar sobre `utentes` diretamente.
+    # `ja_incluidos` evita duas visitas ao mesmo utente na mesma volta se o
+    # mesmo id vier repetido no pedido (fica só a primeira ocorrência).
+    ja_incluidos: set[int] = set()
     for utente_id in dados.utente_ids:
+        if utente_id in ja_incluidos:
+            continue
+        ja_incluidos.add(utente_id)
+
         local_id = local_por_utente.get(utente_id)
         if local_id is None:
             # Utente inexistente ou sem local associado — não entra em
