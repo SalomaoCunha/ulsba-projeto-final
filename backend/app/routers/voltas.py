@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException
+from psycopg.errors import ExclusionViolation, ForeignKeyViolation
 
 from app.db import get_conn
 from app.routers.auth import get_current_user
@@ -346,14 +347,19 @@ def criar(dados: VoltaCriar, conn=Depends(get_conn), utilizador: dict = Depends(
             ),
         )
 
-    volta_id = conn.execute(
-        """
-        INSERT INTO volta (data, equipa_id, viatura_id, partida_prevista, regresso_previsto, criada_por)
-        VALUES (%s, %s, %s, %s, %s, %s)
-        RETURNING id
-        """,
-        (dados.data, dados.equipa_id, dados.viatura_id, partida, regresso, utilizador["id"]),
-    ).fetchone()["id"]
+    # A viatura já foi validada acima (_validar_viatura_para_data); aqui só a
+    # equipa pode não existir.
+    try:
+        volta_id = conn.execute(
+            """
+            INSERT INTO volta (data, equipa_id, viatura_id, partida_prevista, regresso_previsto, criada_por)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            RETURNING id
+            """,
+            (dados.data, dados.equipa_id, dados.viatura_id, partida, regresso, utilizador["id"]),
+        ).fetchone()["id"]
+    except ForeignKeyViolation as erro:
+        raise HTTPException(status_code=400, detail="Equipa inválida.") from erro
 
     # Escala por omissão: a composição atual da equipa (ajustável depois).
     # Sem isto, volta_profissional fica sempre vazia e uma visita nunca
@@ -392,13 +398,26 @@ def criar(dados: VoltaCriar, conn=Depends(get_conn), utilizador: dict = Depends(
             fim_visita = inicio_visita + timedelta(minutes=DURACAO_VISITA_PADRAO_MIN)
             proximo_inicio = fim_visita
 
-            conn.execute(
-                """
-                INSERT INTO visita (utente_id, paragem_id, equipa_executante_id, estado, inicio_previsto, fim_previsto, criada_por)
-                VALUES (%s, %s, %s, 'PLANEADA', %s, %s, %s)
-                """,
-                (utente_id, paragem_id, dados.equipa_id, inicio_visita, fim_visita, utilizador["id"]),
-            )
+            # ex_visita_utente_sem_sobreposicao (migração 0001): o utente já tem
+            # outra visita planeada/em curso a esta hora (p.ex. noutra volta do
+            # mesmo dia, mesmo em rascunho). O raise faz rollback da volta toda.
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO visita (utente_id, paragem_id, equipa_executante_id, estado, inicio_previsto, fim_previsto, criada_por)
+                    VALUES (%s, %s, %s, 'PLANEADA', %s, %s, %s)
+                    """,
+                    (utente_id, paragem_id, dados.equipa_id, inicio_visita, fim_visita, utilizador["id"]),
+                )
+            except ExclusionViolation as erro:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"O utente #{utente_id} já tem outra visita planeada das "
+                        f"{inicio_visita.strftime('%H:%M')} às {fim_visita.strftime('%H:%M')} neste dia. "
+                        f"Retira-o desta volta ou cancela a outra visita."
+                    ),
+                ) from erro
 
     return {"id": volta_id}
 

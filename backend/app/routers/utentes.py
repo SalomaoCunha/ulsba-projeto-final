@@ -4,6 +4,12 @@
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
+from psycopg.errors import (
+    CheckViolation,
+    ForeignKeyViolation,
+    InvalidTextRepresentation,
+    UniqueViolation,
+)
 
 from app.db import get_conn
 from app.routers.auth import get_current_user
@@ -108,25 +114,38 @@ def obter(utente_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get
 # diretamente em vez de duplicar a query de leitura.
 @router.post("", response_model=UtenteResumo, status_code=201)
 def criar(dados: UtenteCriar, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
-    novo_id = conn.execute(
-        """
-           INSERT INTO utente (numero_utente, nome, genero, data_nascimento, local_id,
-                                contacto_telefonico, situacao_clinica, notas, criado_por)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-           RETURNING id
-        """,
-        (
-            dados.numero_utente,
-            dados.nome,
-            dados.genero,
-            dados.data_nascimento,
-            dados.local_id,
-            dados.contacto_telefonico,
-            dados.situacao_clinica,
-            dados.notas,
-            utilizador["id"],
-        ),
-    ).fetchone()["id"]
+    # Cada violação de regra da BD é traduzida numa mensagem clara (4xx), em
+    # vez de um 500 genérico — o frontend mostra o "detail" ao utilizador.
+    try:
+        novo_id = conn.execute(
+            """
+               INSERT INTO utente (numero_utente, nome, genero, data_nascimento, local_id,
+                                    contacto_telefonico, situacao_clinica, notas, criado_por)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+               RETURNING id
+            """,
+            (
+                dados.numero_utente,
+                dados.nome,
+                dados.genero,
+                dados.data_nascimento,
+                dados.local_id,
+                dados.contacto_telefonico,
+                dados.situacao_clinica,
+                dados.notas,
+                utilizador["id"],
+            ),
+        ).fetchone()["id"]
+    except UniqueViolation as erro:
+        raise HTTPException(status_code=409, detail="Já existe um utente com este número de utente.") from erro
+    except ForeignKeyViolation as erro:
+        raise HTTPException(status_code=400, detail="Local inválido.") from erro
+    except CheckViolation as erro:
+        # ck_utente_nascimento é a única CHECK da tabela utente.
+        raise HTTPException(status_code=400, detail="A data de nascimento não pode ser no futuro.") from erro
+    except InvalidTextRepresentation as erro:
+        # Valor fora do ENUM `genero` (FEMININO, MASCULINO, OUTRO, NAO_INDICADO).
+        raise HTTPException(status_code=400, detail="Género inválido.") from erro
 
     return obter(novo_id, conn, utilizador)
 
@@ -204,7 +223,10 @@ def alterar_prioridade(utente_id: int, dados: PrioridadeAlterar, conn=Depends(ge
     if exist is None:
         raise HTTPException(status_code=404, detail="Utente não encontrado")
 
-    conn.execute(query, (utente_id, dados.nivel_urgencia_id, dados.motivo, utilizador["id"])).fetchone()["id"]
+    try:
+        conn.execute(query, (utente_id, dados.nivel_urgencia_id, dados.motivo, utilizador["id"]))
+    except ForeignKeyViolation as erro:
+        raise HTTPException(status_code=400, detail="Nível de urgência inválido.") from erro
 
     return obter(utente_id, conn, utilizador)
 
@@ -257,7 +279,10 @@ def alterar_complexidade(utente_id: int, dados: ComplexidadeAlterar, conn=Depend
     if exist is None:
         raise HTTPException(status_code=404, detail="Utente não encontrado")
 
-    conn.execute(query, (utente_id, dados.nivel_complexidade_id, dados.observacao, utilizador["id"])).fetchone()["id"]
+    try:
+        conn.execute(query, (utente_id, dados.nivel_complexidade_id, dados.observacao, utilizador["id"]))
+    except ForeignKeyViolation as erro:
+        raise HTTPException(status_code=400, detail="Nível de complexidade inválido.") from erro
 
     return obter(utente_id, conn, utilizador)
 
@@ -317,7 +342,12 @@ def alterar_equipa_responsavel(utente_id: int, dados: EquipaResponsavelAlterar, 
             RETURNING id
             """
 
-    conn.execute(query, (utente_id, dados.equipa_id, dados.motivo, utilizador["id"])).fetchone()["id"]
+    # Se a equipa não existir, o raise abaixo faz rollback da transação toda —
+    # incluindo o UPDATE acima, por isso a atribuição anterior não fica fechada.
+    try:
+        conn.execute(query, (utente_id, dados.equipa_id, dados.motivo, utilizador["id"]))
+    except ForeignKeyViolation as erro:
+        raise HTTPException(status_code=400, detail="Equipa inválida.") from erro
 
     return obter(utente_id, conn, utilizador)
 
