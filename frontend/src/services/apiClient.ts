@@ -50,6 +50,12 @@ export async function apiFetch<T>(caminho: string, opcoes: RequestInit = {}): Pr
     throw new Error(formatarDetailErro(erro?.detail) ?? `Erro ${resposta.status}`);
   }
 
+  // 204 No Content (ex.: DELETE /viaturas/bloqueios/{id}) não tem corpo —
+  // chamar resposta.json() aí lança erro, apesar de o pedido ter tido sucesso.
+  if (resposta.status === 204) {
+    return undefined as T;
+  }
+
   return resposta.json();
 }
 

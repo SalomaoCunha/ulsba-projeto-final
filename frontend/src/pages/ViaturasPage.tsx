@@ -82,6 +82,8 @@ const ViaturasPage: React.FC = () => {
   const [viaturaEmEdicao, setViaturaEmEdicao] = useState<Viatura | null>(null);
   const [modoCriacao, setModoCriacao] = useState(false);
   const [aGuardar, setAGuardar] = useState(false);
+  const [erroEdicao, setErroEdicao] = useState<string | null>(null);
+  const [erroCarregamento, setErroCarregamento] = useState<string | null>(null);
   const [aApagarId, setAApagarId] = useState<number | null>(null);
   const [avisoApagar, setAvisoApagar] = useState<string | null>(null);
   const [viaturaParaApagar, setViaturaParaApagar] = useState<Viatura | null>(null);
@@ -100,14 +102,25 @@ const ViaturasPage: React.FC = () => {
 
   const navigate = useNavigate();
 
-  // Carrega viaturas e bloqueios; a frota não tem equipa associada.
+  // Carrega viaturas e bloqueios; a frota não tem equipa associada. Se algum
+  // dos pedidos falhar, mostra o erro em vez de deixar a tabela vazia sem
+  // explicação.
   useEffect(() => {
     comAtrasoMinimo(
       Promise.allSettled([
         getViaturas().then(setViaturas),
         getBloqueiosViaturas().then(setBloqueios),
       ]),
-    ).finally(() => setCarregando(false));
+    )
+      .then((resultados) => {
+        const falha = resultados.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+        if (falha) {
+          setErroCarregamento(
+            falha.reason instanceof Error ? falha.reason.message : 'Não foi possível carregar as viaturas.',
+          );
+        }
+      })
+      .finally(() => setCarregando(false));
   }, []);
 
   // Badge colorido conforme o estado da viatura (ativa/em revisão/inativa).
@@ -132,6 +145,7 @@ const ViaturasPage: React.FC = () => {
   // Abre o modal de edição em modo criação, pré-preenchido com valores
   // por omissão razoáveis (id 0 é só um marcador — nunca é enviado ao backend).
   const abrirModalNova = () => {
+    setErroEdicao(null);
     setModoCriacao(true);
     setViaturaEmEdicao({
       id: 0,
@@ -151,6 +165,7 @@ const ViaturasPage: React.FC = () => {
   // Abre o modal de edição com uma cópia da viatura (para não mutar o estado
   // da lista diretamente enquanto o utilizador edita os campos).
   const abrirModalEdicao = (viatura: Viatura) => {
+    setErroEdicao(null);
     setModoCriacao(false);
     setViaturaEmEdicao({ ...viatura });
   };
@@ -211,6 +226,7 @@ const ViaturasPage: React.FC = () => {
   const handleGuardarViatura = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!viaturaEmEdicao) return;
+    setErroEdicao(null);
     setAGuardar(true);
 
     try {
@@ -223,6 +239,10 @@ const ViaturasPage: React.FC = () => {
         setViaturas((prev) => prev.map((v) => (v.id === atualizada.id ? atualizada : v)));
       }
       fecharModalEdicao();
+    } catch (err) {
+      // O modal fica aberto, com os dados preenchidos, para o utilizador
+      // poder corrigir (ex.: matrícula duplicada) e tentar de novo.
+      setErroEdicao(err instanceof Error ? err.message : 'Não foi possível guardar a viatura.');
     } finally {
       setAGuardar(false);
     }
@@ -265,10 +285,14 @@ const ViaturasPage: React.FC = () => {
   };
 
   const handleRemoverBloqueio = async (bloqueio: BloqueioViatura) => {
+    setErroBloqueio(null);
     setARemoverBloqueio(true);
     try {
       await removerBloqueioViatura(bloqueio.id);
       setBloqueios((prev) => prev.filter((b) => b.id !== bloqueio.id));
+    } catch (err) {
+      // Mostrado no modal de bloqueios (o mesmo alerta dos erros ao criar).
+      setErroBloqueio(err instanceof Error ? err.message : 'Não foi possível remover o bloqueio.');
     } finally {
       setARemoverBloqueio(false);
       setBloqueioParaRemover(null);
@@ -320,6 +344,12 @@ const ViaturasPage: React.FC = () => {
           Nova Viatura
         </button>
       </div>
+
+      {erroCarregamento && (
+        <div className="alert alert-danger" role="alert">
+          {erroCarregamento}
+        </div>
+      )}
 
       {avisoApagar && (
         <div className="alert alert-warning alert-dismissible" role="alert">
@@ -748,6 +778,12 @@ const ViaturasPage: React.FC = () => {
                     </div>
                   </div>
                 </div>
+
+                {erroEdicao && (
+                  <div className="alert alert-danger py-2 small mx-3 mb-0" role="alert">
+                    {erroEdicao}
+                  </div>
+                )}
 
                 <div className="modal-footer">
                   <button type="button" className="btn btn-light border" onClick={fecharModalEdicao}>
