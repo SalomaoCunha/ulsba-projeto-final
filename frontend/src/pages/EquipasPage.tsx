@@ -172,6 +172,14 @@ const EquipasPage: React.FC = () => {
       setProfissionais((atuais) =>
         atuais.map((p) => (p.id === profissional.id ? { ...p, ativo: false } : p)),
       );
+      setEquipas((atuais) =>
+        atuais.map((eq) => {
+          const membrosFiltrados = eq.membros.filter((m) => m.id !== profissional.id);
+          return membrosFiltrados.length === eq.membros.length
+            ? eq
+            : { ...eq, membros: membrosFiltrados, totalMembros: membrosFiltrados.length };
+        }),
+      );
       setDadosFormulario((atual) => ({
         ...atual,
         membros: atual.membros.filter((id) => id !== profissional.id),
@@ -342,6 +350,16 @@ const EquipasPage: React.FC = () => {
         atuais
           .map((profissional) => (profissional.id === atualizado.id ? atualizado : profissional))
           .sort((a, b) => a.nome.localeCompare(b.nome, 'pt')),
+      );
+      setEquipas((atuais) =>
+        atuais.map((eq) => ({
+          ...eq,
+          membros: eq.membros.map((m) =>
+            m.id === atualizado.id
+              ? { ...m, nome: atualizado.nome, funcao: atualizado.funcao, contactoTelefonico: atualizado.contactoTelefonico }
+              : m,
+          ),
+        })),
       );
       fecharEdicaoProfissional();
     } catch (erro) {

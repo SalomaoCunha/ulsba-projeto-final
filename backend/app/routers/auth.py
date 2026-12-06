@@ -13,9 +13,15 @@ from app.schemas import LoginDados, TokenResposta, UtilizadorAtual
 
 from fastapi.security import OAuth2PasswordBearer
 
-JWT_SECRET = os.getenv("JWT_SECRET")
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRA_MINUTOS = 60
+
+
+def _get_jwt_secret() -> str:
+    secret = os.getenv("JWT_SECRET")
+    if not secret or not secret.strip():
+        raise HTTPException(status_code=500, detail="JWT_SECRET não configurado")
+    return secret
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -50,7 +56,7 @@ def login(dados: LoginDados, conn=Depends(get_conn)):
     }
 
 
-    token = jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+    token = jwt.encode(payload, _get_jwt_secret(), algorithm=JWT_ALGORITHM)
 
    
     return {"access_token": token, "token_type": "bearer"}
@@ -66,11 +72,15 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="api/v1/auth/login")
 # Depends(get_current_user) e usam nomeadamente para "criado_por"/"autor_id".
 def get_current_user(token: str = Depends(oauth2_scheme), conn=Depends(get_conn)):
     try:
-        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
-    except jwt.PyJWTError:
-         raise HTTPException(status_code=401, detail="Token inválido ou expirado")
-
-    utilizador_id = int(payload["sub"])
+        payload = jwt.decode(
+            token,
+            _get_jwt_secret(),
+            algorithms=[JWT_ALGORITHM],
+            options={"require": ["sub", "exp"]},
+        )
+        utilizador_id = int(payload["sub"])
+    except (jwt.PyJWTError, KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=401, detail="Token inválido ou expirado")
 
     query = """
         SELECT id, nome, perfil, ativo, vista_geral FROM utilizador WHERE id = %s

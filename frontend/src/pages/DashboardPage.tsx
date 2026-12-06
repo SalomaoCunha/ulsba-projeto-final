@@ -4,7 +4,7 @@ import MapaLeaflet from '../components/MapaLeaflet';
 import PesquisaUtente from '../components/PesquisaUtente';
 import PainelPrioridades from '../components/PainelPrioridades';
 import BarraAcoesDashboard from '../components/BarraAcoesDashboard';
-import { getUtentes, updateUtente } from '../services/utenteService';
+import { getUtentes } from '../services/utenteService';
 import EditarUtenteModal from '../components/EditarUtenteModal';
 import EcraCarregamento from '../components/EcraCarregamento';
 import { comAtrasoMinimo } from '../utils/comAtrasoMinimo';
@@ -33,15 +33,19 @@ const DashboardPage: React.FC = () => {
         setUtentes(lista);
         setUtenteSelecionado(lista[0] ?? null);
       })
+      .catch(() => {
+        setUtentes([]);
+        setUtenteSelecionado(null);
+      })
       .finally(() => setCarregando(false));
   }, []);
 
-  // Pesquisa simples por correspondência exata ao número de utente ou nome
-  // (o componente PesquisaUtente é responsável por sugerir/autocompletar;
-  // aqui só se resolve o termo final escolhido para o utente correspondente).
   const executarPesquisa = (termo: string) => {
-    // Procura o utente na lista carregada do serviço
-    const utenteEncontrado = utentes.find(u => u.numeroUtente === termo || u.nome === termo);
+    const t = termo.trim().toLowerCase();
+    if (!t) return;
+    const utenteEncontrado =
+      utentes.find(u => u.numeroUtente.toLowerCase() === t || u.nome.toLowerCase() === t) ??
+      utentes.find(u => u.numeroUtente.toLowerCase().includes(t) || u.nome.toLowerCase().includes(t));
     if (utenteEncontrado) {
       setUtenteSelecionado(utenteEncontrado);
     }
@@ -64,13 +68,11 @@ const DashboardPage: React.FC = () => {
   // Guarda as alterações feitas no modal de edição: envia para a API,
   // atualiza o utente em destaque e substitui a sua entrada na lista local
   // (sem precisar de voltar a pedir todos os utentes ao servidor).
-  const guardarEdicao = async (utenteAtualizado: Utente) => {
-    const resultado = await updateUtente(utenteAtualizado);
-
-    setUtenteSelecionado(resultado);
-    setUtentes(utentes.map(u => u.id === resultado.id ? resultado : u));
+  const guardarEdicao = (utenteAtualizado: Utente) => {
+    setUtenteSelecionado(utenteAtualizado);
+    setUtentes((prev) => prev.map(u => u.id === utenteAtualizado.id ? utenteAtualizado : u));
     setModalAberto(false);
-  }
+  };
 
   if (carregando) {
     return (

@@ -99,8 +99,10 @@ const VoltaDetalhePage = () => {
   // os inputs de horário real da volta a partir dos valores já guardados e
   // seleciona por omissão a primeira visita da primeira paragem.
   useEffect(() => {
+    let cancelado = false;
     getVoltaDetalhe(Number(id))
       .then((dados) => {
+        if (cancelado) return;
         setErroCarregarVolta(null);
         setVolta(dados);
         setPartidaRealHora(extrairHoraInput(dados.partidaReal));
@@ -109,16 +111,18 @@ const VoltaDetalhePage = () => {
         setVisitaSelecionadaId(primeira ? primeira.visitaId : null);
       })
       .catch((erro) => {
+        if (cancelado) return;
         console.error('Falha ao carregar volta', erro);
-        // Distingue uma falha de rede/servidor (onde a volta pode muito bem
-        // existir) de um id realmente inexistente — sem isto, as duas
-        // mostravam a mesma mensagem "Volta não encontrada", escondendo um
-        // problema de ligação como se fosse um erro do utilizador.
         setErroCarregarVolta(
           erro instanceof Error ? erro.message : 'Não foi possível carregar a volta.',
         );
       })
-      .finally(() => setCarregando(false));
+      .finally(() => {
+        if (!cancelado) setCarregando(false);
+      });
+    return () => {
+      cancelado = true;
+    };
   }, [id]);
 
   // Depois de ter a volta carregada (ou sempre que ela é substituída, p.ex.
@@ -127,22 +131,21 @@ const VoltaDetalhePage = () => {
   // individualmente, agrupando-as num mapa por visitaId para acesso rápido.
   useEffect(() => {
     if (!volta) return;
+    let cancelado = false;
 
     const idsDasVisitas = volta.paragens.flatMap((paragem) =>
       paragem.visitas.map((visita) => visita.visitaId),
     );
 
     getOcorrencias({ voltaId: volta.id })
-      .then(setOcorrenciasGerais)
+      .then((lista) => {
+        if (!cancelado) setOcorrenciasGerais(lista);
+      })
       .catch((erro) => console.error('Falha ao carregar ocorrências da volta:', erro));
 
-    // allSettled em vez de all: uma falha isolada (ex. timeout numa só
-    // visita) não pode esconder as ocorrências das restantes visitas, que já
-    // tinham chegado com sucesso — a visita "Sem ocorrências registadas" não
-    // distingue "não há nenhuma" de "falhou a carregar", por isso é
-    // importante não apagar o que já se sabia.
     Promise.allSettled(idsDasVisitas.map((visitaId) => getOcorrencias({ visitaId }))).then(
       (resultados) => {
+        if (cancelado) return;
         const mapa: Record<number, Ocorrencia[]> = {};
         idsDasVisitas.forEach((visitaId, indice) => {
           const resultado = resultados[indice];
@@ -155,6 +158,10 @@ const VoltaDetalhePage = () => {
         setOcorrenciasPorVisita(mapa);
       },
     );
+
+    return () => {
+      cancelado = true;
+    };
   }, [volta]);
 
   // "Achata" a estrutura paragens → visitas numa lista única de visitas, cada

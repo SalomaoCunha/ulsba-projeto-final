@@ -1,5 +1,6 @@
 # Router de ocorrências: registos livres (incidentes, atrasos, notas) que
 # ficam associados a uma volta ou a uma visita específica.
+import psycopg
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.db import get_conn
@@ -22,14 +23,18 @@ def criar(dados: OcorrenciaCriar, conn=Depends(get_conn), utilizador: dict = Dep
 
     # autor_id vem sempre do utilizador autenticado, nunca do corpo do
     # pedido, para não se poder atribuir uma ocorrência a outra pessoa.
-    ocorrencia_id = conn.execute(
-    """
-    INSERT INTO ocorrencia (volta_id, visita_id, tipo_ocorrencia_id, visibilidade, texto, minutos_atraso, autor_id)
-    VALUES (%s, %s, %s, %s, %s, %s, %s)
-    RETURNING id
-    """,
-    (dados.volta_id, dados.visita_id, dados.tipo_ocorrencia_id, dados.visibilidade, dados.texto, dados.minutos_atraso, utilizador["id"]),
-    ).fetchone()["id"]
+    try:
+        ocorrencia_id = conn.execute(
+        """
+        INSERT INTO ocorrencia (volta_id, visita_id, tipo_ocorrencia_id, visibilidade, texto, minutos_atraso, autor_id)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        RETURNING id
+        """,
+        (dados.volta_id, dados.visita_id, dados.tipo_ocorrencia_id, dados.visibilidade, dados.texto, dados.minutos_atraso, utilizador["id"]),
+        ).fetchone()["id"]
+    except psycopg.Error as erro:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail=str(erro).split("\n", 1)[0]) from erro
 
 
 

@@ -90,7 +90,11 @@ def _voltas_confirmadas_bloqueantes(profissional_ids: set[int], conn, equipa_id:
         SELECT DISTINCT v.id, v.data
         FROM volta v
         JOIN volta_profissional vp ON vp.volta_id = v.id
-        WHERE vp.profissional_id = ANY(%(ids)s) AND v.estado IN ('CONFIRMADA', 'EM_CURSO')
+        WHERE vp.profissional_id = ANY(%(ids)s)
+          AND (
+            v.estado IN ('CONFIRMADA', 'EM_CURSO')
+            OR (v.estado = 'CONCLUIDA' AND v.regresso_previsto > now())
+          )
           {filtro_equipa}
         ORDER BY v.data
         """,

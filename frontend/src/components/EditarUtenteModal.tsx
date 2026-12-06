@@ -83,11 +83,6 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
   const validar = (): string[] => {
     const lista: string[] = [];
     if (!rascunho.nome.trim()) lista.push('O nome é obrigatório.');
-    if (!rascunho.telefone.trim()) lista.push('O telefone é obrigatório.');
-    if (!rascunho.ruaNumero.trim()) lista.push('A rua e número são obrigatórios.');
-    if (!rascunho.codigoPostal.trim()) lista.push('O código postal é obrigatório.');
-    if (!rascunho.localidade.trim()) lista.push('A localidade é obrigatória.');
-    if (!rascunho.concelho.trim()) lista.push('O concelho é obrigatório.');
     if (prioridadeMudou && !motivo.trim()) {
       lista.push('O motivo é obrigatório quando a prioridade muda (RF10).');
     }
@@ -139,23 +134,26 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
       // quando o valor realmente mudou.
       if (prioridadeMudou) {
         const nivel = niveisUrgencia.find((n) => n.designacao === rascunho.prioridade);
-        if (nivel) {
-          await alterarPrioridade(utente.id, nivel.id, motivo);
+        if (!nivel) {
+          throw new Error('Os níveis de prioridade ainda estão a carregar. Tenta novamente.');
         }
+        await alterarPrioridade(utente.id, nivel.id, motivo);
       }
 
       if (complexidadeMudou) {
         const nivel = niveisComplexidade.find((n) => n.designacao === rascunho.complexidade);
-        if (nivel) {
-          await alterarComplexidade(utente.id, nivel.id);
+        if (!nivel) {
+          throw new Error('Os níveis de complexidade ainda estão a carregar. Tenta novamente.');
         }
+        await alterarComplexidade(utente.id, nivel.id);
       }
 
       if (equipaMudou && podeEditarEquipa) {
         const equipa = equipas.find((e) => `Equipa ${e.codigo}` === rascunho.equipaResponsavel);
-        if (equipa) {
-          await alterarEquipaResponsavel(utente.id, equipa.id);
+        if (!equipa) {
+          throw new Error('As equipas ainda estão a carregar. Tenta novamente.');
         }
+        await alterarEquipaResponsavel(utente.id, equipa.id);
       }
 
       // Depois de todas as alterações gravadas, relê o utente para o ecrã
@@ -262,10 +260,7 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
 
           <Form.Group className="mb-3">
             <Form.Label>Tipo de Local</Form.Label>
-            <Form.Select
-              value={rascunho.tipoLocal}
-              onChange={(e) => setRascunho({ ...rascunho, tipoLocal: e.target.value as TipoLocal })}
-            >
+            <Form.Select value={rascunho.tipoLocal} disabled>
               {TIPOS_LOCAL.map((tipo) => (
                 <option key={tipo} value={tipo}>{tipo}</option>
               ))}
@@ -275,51 +270,33 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
           {rascunho.tipoLocal !== 'Domicílio' && (
             <Form.Group className="mb-3">
               <Form.Label>Nome da Instituição</Form.Label>
-              <Form.Control
-                value={rascunho.nomeInstituicao ?? ''}
-                onChange={(e) => setRascunho({ ...rascunho, nomeInstituicao: e.target.value })}
-              />
+              <Form.Control value={rascunho.nomeInstituicao ?? ''} disabled />
             </Form.Group>
           )}
 
           <Form.Group className="mb-3">
             <Form.Label>Rua e Número</Form.Label>
-            <Form.Control
-              value={rascunho.ruaNumero}
-              onChange={(e) => setRascunho({ ...rascunho, ruaNumero: e.target.value })}
-            />
+            <Form.Control value={rascunho.ruaNumero} disabled />
           </Form.Group>
 
           <Form.Group className="mb-3">
             <Form.Label>Código Postal</Form.Label>
-            <Form.Control
-              value={rascunho.codigoPostal}
-              onChange={(e) => setRascunho({ ...rascunho, codigoPostal: e.target.value })}
-            />
+            <Form.Control value={rascunho.codigoPostal} disabled />
           </Form.Group>
 
           <Form.Group className="mb-3">
             <Form.Label>Localidade</Form.Label>
-            <Form.Control
-              value={rascunho.localidade}
-              onChange={(e) => setRascunho({ ...rascunho, localidade: e.target.value })}
-            />
+            <Form.Control value={rascunho.localidade} disabled />
           </Form.Group>
 
           <Form.Group className="mb-3">
             <Form.Label>Concelho</Form.Label>
-            <Form.Control
-              value={rascunho.concelho}
-              onChange={(e) => setRascunho({ ...rascunho, concelho: e.target.value })}
-            />
+            <Form.Control value={rascunho.concelho} disabled />
           </Form.Group>
 
           <Form.Group className="mb-3">
             <Form.Label>Cuidador Principal</Form.Label>
-            <Form.Control
-              value={rascunho.cuidadorPrincipal}
-              onChange={(e) => setRascunho({ ...rascunho, cuidadorPrincipal: e.target.value })}
-            />
+            <Form.Control value={rascunho.cuidadorPrincipal} disabled />
           </Form.Group>
 
           <Form.Group className="mb-3">
@@ -349,6 +326,7 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
                 value={rascunho.equipaResponsavel}
                 onChange={(e) => setRascunho({ ...rascunho, equipaResponsavel: e.target.value })}
               >
+                <option value="">— Selecionar —</option>
                 {equipas.map((eq) => (
                   <option key={eq.id} value={`Equipa ${eq.codigo}`}>{`Equipa ${eq.codigo}`}</option>
                 ))}
@@ -367,6 +345,7 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
               value={rascunho.complexidade}
               onChange={(e) => setRascunho({ ...rascunho, complexidade: e.target.value as ComplexidadeValor })}
             >
+              <option value="">— Selecionar —</option>
               {NIVEIS_COMPLEXIDADE.map((n) => (
                 <option key={n.valor} value={n.valor}>{n.label}</option>
               ))}
@@ -379,6 +358,7 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
               value={rascunho.prioridade}
               onChange={(e) => setRascunho({ ...rascunho, prioridade: e.target.value as PrioridadeValor })}
             >
+              <option value="">— Selecionar —</option>
               {NIVEIS_PRIORIDADE.map((n) => (
                 <option key={n.valor} value={n.valor}>{n.label}</option>
               ))}

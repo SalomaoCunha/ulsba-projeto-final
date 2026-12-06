@@ -1,6 +1,7 @@
 from datetime import date
 from typing import Optional
 
+import psycopg
 from fastapi import APIRouter, Depends, HTTPException
 from psycopg.errors import UniqueViolation
 
@@ -82,6 +83,8 @@ def criar(
             viatura = _obter_viatura(novo_id, conn)
     except UniqueViolation as erro:
         raise HTTPException(status_code=409, detail="Já existe uma viatura com esta matrícula.") from erro
+    except psycopg.Error as erro:
+        raise HTTPException(status_code=400, detail=str(erro).split("\n", 1)[0]) from erro
 
     return viatura
 
@@ -189,6 +192,8 @@ def editar(
             viatura = _obter_viatura(viatura_id, conn)
     except UniqueViolation as erro:
         raise HTTPException(status_code=409, detail="Já existe uma viatura com esta matrícula.") from erro
+    except psycopg.Error as erro:
+        raise HTTPException(status_code=400, detail=str(erro).split("\n", 1)[0]) from erro
 
     return viatura
 

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getUtentes, updateUtente } from '../services/utenteService'
+import { getUtentes } from '../services/utenteService'
 import type { Utente } from '../types/utente'
 import { getNivelPrioridade, getNivelComplexidade } from '@/config/niveis';
 import VerUtenteModal from '../components/VerUtenteModal';
@@ -33,7 +33,10 @@ const UtentesPage: React.FC = () => {
   // comAtrasoMinimo garante um tempo mínimo no ecrã de carregamento, para não
   // "piscar" quando a resposta do servidor é demasiado rápida.
   useEffect(() => {
-    comAtrasoMinimo(getUtentes()).then(setUtentes).finally(() => setCarregando(false));
+    comAtrasoMinimo(getUtentes())
+      .then(setUtentes)
+      .catch(() => setUtentes([]))
+      .finally(() => setCarregando(false));
   }, []);
 
   // Função auxiliar para renderizar a cor certa da prioridade
@@ -112,11 +115,9 @@ const UtentesPage: React.FC = () => {
   // Guarda as alterações feitas no modal de edição: persiste no backend e
   // substitui o utente na lista local pela versão atualizada devolvida pela
   // API (evita um novo GET à lista completa só para refletir esta alteração).
-  const guardarEdicao = async (utenteAtualizado: Utente) => {
-    const resultado = await updateUtente(utenteAtualizado);
-
-    setUtentes(utentes.map(u => u.id === resultado.id ? resultado : u));
-    setUtenteEmFoco(resultado);
+  const guardarEdicao = (utenteAtualizado: Utente) => {
+    setUtentes((prev) => prev.map(u => u.id === utenteAtualizado.id ? utenteAtualizado : u));
+    setUtenteEmFoco(utenteAtualizado);
     setModalEditarAberto(false);
   };
 

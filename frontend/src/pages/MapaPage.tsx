@@ -113,6 +113,7 @@ const MapaPage: React.FC = () => {
   useEffect(() => {
     comAtrasoMinimo(getUtentes())
       .then(setUtentes)
+      .catch(() => setUtentes([]))
       .finally(() => setCarregando(false));
   }, []);
 

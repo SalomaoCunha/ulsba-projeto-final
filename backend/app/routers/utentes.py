@@ -3,7 +3,9 @@
 # endpoints exigem autenticação (Depends(get_current_user)).
 from datetime import date
 
+import psycopg
 from fastapi import APIRouter, Depends, HTTPException
+from psycopg.errors import UniqueViolation
 
 from app.db import get_conn
 from app.routers.auth import get_current_user
@@ -108,25 +110,32 @@ def obter(utente_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get
 # diretamente em vez de duplicar a query de leitura.
 @router.post("", response_model=UtenteResumo, status_code=201)
 def criar(dados: UtenteCriar, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
-    novo_id = conn.execute(
-        """
-           INSERT INTO utente (numero_utente, nome, genero, data_nascimento, local_id,
-                                contacto_telefonico, situacao_clinica, notas, criado_por)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-           RETURNING id
-        """,
-        (
-            dados.numero_utente,
-            dados.nome,
-            dados.genero,
-            dados.data_nascimento,
-            dados.local_id,
-            dados.contacto_telefonico,
-            dados.situacao_clinica,
-            dados.notas,
-            utilizador["id"],
-        ),
-    ).fetchone()["id"]
+    try:
+        novo_id = conn.execute(
+            """
+               INSERT INTO utente (numero_utente, nome, genero, data_nascimento, local_id,
+                                    contacto_telefonico, situacao_clinica, notas, criado_por)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+               RETURNING id
+            """,
+            (
+                dados.numero_utente,
+                dados.nome,
+                dados.genero,
+                dados.data_nascimento,
+                dados.local_id,
+                dados.contacto_telefonico,
+                dados.situacao_clinica,
+                dados.notas,
+                utilizador["id"],
+            ),
+        ).fetchone()["id"]
+    except UniqueViolation as erro:
+        conn.rollback()
+        raise HTTPException(status_code=409, detail="Já existe um utente com este número de utente.") from erro
+    except psycopg.Error as erro:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail=str(erro).split("\n", 1)[0]) from erro
 
     return obter(novo_id, conn, utilizador)
 
@@ -137,10 +146,14 @@ def criar(dados: UtenteCriar, conn=Depends(get_conn), utilizador: dict = Depends
 # equipa, estado).
 @router.put("/{utente_id}", response_model=UtenteResumo)
 def editar(utente_id: int, dados: UtenteEditar, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
-    cursor = conn.execute(
-        "UPDATE utente SET nome = %s, contacto_telefonico = %s, situacao_clinica = %s, notas = %s WHERE id = %s",
-        (dados.nome, dados.contacto_telefonico, dados.situacao_clinica, dados.notas, utente_id),
-    )
+    try:
+        cursor = conn.execute(
+            "UPDATE utente SET nome = %s, contacto_telefonico = %s, situacao_clinica = %s, notas = %s WHERE id = %s",
+            (dados.nome, dados.contacto_telefonico, dados.situacao_clinica, dados.notas, utente_id),
+        )
+    except psycopg.Error as erro:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail=str(erro).split("\n", 1)[0]) from erro
 
     if cursor.rowcount == 0:
         raise HTTPException(status_code=404, detail="Utente não encontrado")
@@ -204,7 +217,18 @@ def alterar_prioridade(utente_id: int, dados: PrioridadeAlterar, conn=Depends(ge
     if exist is None:
         raise HTTPException(status_code=404, detail="Utente não encontrado")
 
-    conn.execute(query, (utente_id, dados.nivel_urgencia_id, dados.motivo, utilizador["id"])).fetchone()["id"]
+    nivel = conn.execute(
+        "SELECT 1 FROM nivel_urgencia WHERE id = %s AND ativo = true",
+        (dados.nivel_urgencia_id,),
+    ).fetchone()
+    if nivel is None:
+        raise HTTPException(status_code=400, detail="Nível de urgência inválido ou inativo")
+
+    try:
+        conn.execute(query, (utente_id, dados.nivel_urgencia_id, dados.motivo, utilizador["id"])).fetchone()["id"]
+    except psycopg.Error as erro:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail=str(erro).split("\n", 1)[0]) from erro
 
     return obter(utente_id, conn, utilizador)
 
@@ -257,7 +281,18 @@ def alterar_complexidade(utente_id: int, dados: ComplexidadeAlterar, conn=Depend
     if exist is None:
         raise HTTPException(status_code=404, detail="Utente não encontrado")
 
-    conn.execute(query, (utente_id, dados.nivel_complexidade_id, dados.observacao, utilizador["id"])).fetchone()["id"]
+    nivel = conn.execute(
+        "SELECT 1 FROM nivel_complexidade WHERE id = %s AND ativo = true",
+        (dados.nivel_complexidade_id,),
+    ).fetchone()
+    if nivel is None:
+        raise HTTPException(status_code=400, detail="Nível de complexidade inválido ou inativo")
+
+    try:
+        conn.execute(query, (utente_id, dados.nivel_complexidade_id, dados.observacao, utilizador["id"])).fetchone()["id"]
+    except psycopg.Error as erro:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail=str(erro).split("\n", 1)[0]) from erro
 
     return obter(utente_id, conn, utilizador)
 
@@ -302,22 +337,26 @@ def alterar_equipa_responsavel(utente_id: int, dados: EquipaResponsavelAlterar, 
     if exist is None:
         raise HTTPException(status_code=404, detail="Utente não encontrado")
 
-    conn.execute(
-        """
-        UPDATE atribuicao_equipa_responsavel
-        SET valido_ate = now()
-        WHERE utente_id = %s AND valido_ate IS NULL
-        """,
-        (utente_id,),
-    )
+    try:
+        with conn.transaction():
+            conn.execute(
+                """
+                UPDATE atribuicao_equipa_responsavel
+                SET valido_ate = now()
+                WHERE utente_id = %s AND valido_ate IS NULL
+                """,
+                (utente_id,),
+            )
 
-    query = """
-            INSERT INTO atribuicao_equipa_responsavel (utente_id, equipa_id, motivo, registada_por)
-            VALUES (%s, %s, %s, %s)
-            RETURNING id
-            """
+            query = """
+                    INSERT INTO atribuicao_equipa_responsavel (utente_id, equipa_id, motivo, registada_por)
+                    VALUES (%s, %s, %s, %s)
+                    RETURNING id
+                    """
 
-    conn.execute(query, (utente_id, dados.equipa_id, dados.motivo, utilizador["id"])).fetchone()["id"]
+            conn.execute(query, (utente_id, dados.equipa_id, dados.motivo, utilizador["id"])).fetchone()["id"]
+    except psycopg.Error as erro:
+        raise HTTPException(status_code=400, detail=str(erro).split("\n", 1)[0]) from erro
 
     return obter(utente_id, conn, utilizador)
 

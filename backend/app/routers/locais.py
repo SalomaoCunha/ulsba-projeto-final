@@ -1,6 +1,7 @@
 # Router de gestão de locais (moradas/pontos geográficos). Um `local` é a
 # entidade que guarda a morada e a coordenada; utentes e outras entidades
 # associam-se a um local em vez de duplicarem morada/coordenada.
+import psycopg
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.db import get_conn
@@ -82,7 +83,11 @@ def criar(dados: LocalCriar, conn=Depends(get_conn), utilizador: dict = Depends(
         origem,
     ]
 
-    local_id = conn.execute(query, parametros).fetchone()["id"]
+    try:
+        local_id = conn.execute(query, parametros).fetchone()["id"]
+    except psycopg.Error as erro:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail=str(erro).split("\n", 1)[0]) from erro
 
     return {"id": local_id}
 

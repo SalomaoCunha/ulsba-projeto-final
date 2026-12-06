@@ -30,10 +30,16 @@ export async function apiFetch<T>(caminho: string, opcoes: RequestInit = {}): Pr
   }
 
   if (resposta.status === 401) {
+    if (caminho === '/auth/login') {
+      const erro = await resposta.json().catch(() => null);
+      throw new Error(formatarDetailErro(erro?.detail) ?? 'Credenciais inválidas');
+    }
     // Token expirado/inválido: sem isto a app fica "presa" a repetir pedidos
     // que nunca mais vão ter sucesso, em vez de pedir novo login.
     localStorage.removeItem('token');
-    window.location.href = '/login';
+    if (window.location.pathname !== '/login') {
+      window.location.href = '/login';
+    }
     throw new Error('Sessão expirada. Inicie sessão novamente.');
   }
 
@@ -42,6 +48,10 @@ export async function apiFetch<T>(caminho: string, opcoes: RequestInit = {}): Pr
     // JSON válido (ou estiver vazio), cai-se na mensagem genérica com o código HTTP.
     const erro = await resposta.json().catch(() => null);
     throw new Error(formatarDetailErro(erro?.detail) ?? `Erro ${resposta.status}`);
+  }
+
+  if (resposta.status === 204 || resposta.headers.get('content-length') === '0') {
+    return undefined as T;
   }
 
   return resposta.json();

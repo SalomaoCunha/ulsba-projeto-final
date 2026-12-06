@@ -226,14 +226,20 @@ const AgendaPage = () => {
 
   const [equipaId, setEquipaId] = useState<number | undefined>();
   const [viaturaId, setViaturaId] = useState<number | undefined>(
-    viaturaIdInicial ? Number(viaturaIdInicial) : undefined,
+    viaturaIdInicial && Number.isInteger(Number(viaturaIdInicial)) && Number(viaturaIdInicial) > 0
+      ? Number(viaturaIdInicial)
+      : undefined,
   );
   const [estadoVolta, setEstadoVolta] = useState<EstadoVolta | undefined>();
   const [profissionalId, setProfissionalId] = useState<number | undefined>(
-    profissionalIdInicial ? Number(profissionalIdInicial) : undefined,
+    profissionalIdInicial && Number.isInteger(Number(profissionalIdInicial)) && Number(profissionalIdInicial) > 0
+      ? Number(profissionalIdInicial)
+      : undefined,
   );
   const [utenteId, setUtenteId] = useState<number | undefined>(
-    utenteIdInicial ? Number(utenteIdInicial) : undefined,
+    utenteIdInicial && Number.isInteger(Number(utenteIdInicial)) && Number(utenteIdInicial) > 0
+      ? Number(utenteIdInicial)
+      : undefined,
   );
   const [estadoVisita, setEstadoVisita] = useState<EstadoVisita | undefined>();
 
