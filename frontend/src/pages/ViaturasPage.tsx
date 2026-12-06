@@ -84,7 +84,6 @@ const ViaturasPage: React.FC = () => {
   const [aGuardar, setAGuardar] = useState(false);
   const [aApagarId, setAApagarId] = useState<number | null>(null);
   const [avisoApagar, setAvisoApagar] = useState<string | null>(null);
-  const [erroApi, setErroApi] = useState<string | null>(null);
   const [viaturaParaApagar, setViaturaParaApagar] = useState<Viatura | null>(null);
 
   // Modal de bloqueios por dia (impedimentos)
@@ -103,14 +102,12 @@ const ViaturasPage: React.FC = () => {
 
   // Carrega viaturas e bloqueios; a frota não tem equipa associada.
   useEffect(() => {
-    comAtrasoMinimo(Promise.allSettled([getViaturas(), getBloqueiosViaturas()]))
-      .then(([resultadoViaturas, resultadoBloqueios]) => {
-        if (resultadoViaturas.status === 'fulfilled') setViaturas(resultadoViaturas.value);
-        else setErroApi('Não foi possível carregar as viaturas da API. Verifica a ligação ao servidor.');
-        if (resultadoBloqueios.status === 'fulfilled') setBloqueios(resultadoBloqueios.value);
-        else setErroApi('Não foi possível carregar os bloqueios de viaturas da API.');
-      })
-      .finally(() => setCarregando(false));
+    comAtrasoMinimo(
+      Promise.allSettled([
+        getViaturas().then(setViaturas),
+        getBloqueiosViaturas().then(setBloqueios),
+      ]),
+    ).finally(() => setCarregando(false));
   }, []);
 
   // Badge colorido conforme o estado da viatura (ativa/em revisão/inativa).
@@ -215,7 +212,6 @@ const ViaturasPage: React.FC = () => {
     e.preventDefault();
     if (!viaturaEmEdicao) return;
     setAGuardar(true);
-    setErroApi(null);
 
     try {
       if (modoCriacao) {
@@ -227,8 +223,6 @@ const ViaturasPage: React.FC = () => {
         setViaturas((prev) => prev.map((v) => (v.id === atualizada.id ? atualizada : v)));
       }
       fecharModalEdicao();
-    } catch (erro) {
-      setErroApi(erro instanceof Error ? erro.message : 'Não foi possível guardar a viatura na API.');
     } finally {
       setAGuardar(false);
     }
@@ -333,7 +327,6 @@ const ViaturasPage: React.FC = () => {
           <button type="button" className="btn-close" onClick={() => setAvisoApagar(null)} aria-label="Fechar"></button>
         </div>
       )}
-      {erroApi && <div className="alert alert-danger alert-dismissible" role="alert">{erroApi}<button type="button" className="btn-close" onClick={() => setErroApi(null)} aria-label="Fechar" /></div>}
 
       {/* Filtros por Estado */}
       <div className="d-flex flex-wrap gap-2 mb-3">
@@ -583,7 +576,6 @@ const ViaturasPage: React.FC = () => {
                 </div>
 
                 <div className="modal-body">
-                  {erroApi && <div className="alert alert-danger small" role="alert">{erroApi}</div>}
                   <div className="row g-3">
                     <div className="col-12 col-md-6">
                       <label className="form-label small fw-medium text-muted">Matrícula *</label>
