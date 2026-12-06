@@ -29,7 +29,13 @@ export async function apiFetch<T>(caminho: string, opcoes: RequestInit = {}): Pr
     throw erro;
   }
 
-  if (resposta.status === 401) {
+  // O login devolve 401 quando as credenciais estão erradas — isso não é uma
+  // sessão expirada. Redirecionar aqui recarregava a página de login e a
+  // mensagem "Credenciais inválidas" nunca chegava a aparecer; em vez disso,
+  // segue para o bloco !resposta.ok abaixo, que lança o detail da API.
+  const eLogin = caminho === '/auth/login';
+
+  if (resposta.status === 401 && !eLogin) {
     // Token expirado/inválido: sem isto a app fica "presa" a repetir pedidos
     // que nunca mais vão ter sucesso, em vez de pedir novo login.
     localStorage.removeItem('token');
