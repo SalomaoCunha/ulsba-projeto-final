@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Modal, Button, Form } from 'react-bootstrap';
-import type { TipoLocal, Utente } from '../types/utente';
+import type { Utente } from '../types/utente';
 import { NIVEIS_PRIORIDADE, NIVEIS_COMPLEXIDADE } from '@/config/niveis';
 import type { PrioridadeValor, ComplexidadeValor } from '@/config/niveis';
 import { alterarPrioridade, alterarComplexidade, alterarEquipaResponsavel, updateUtente, getUtenteById, ativarUtente, inativarUtente } from '../services/utenteService';
@@ -22,10 +22,8 @@ interface Props {
   onGuardar: (utenteAtualizado: Utente) => void;
 }
 
-const TIPOS_LOCAL: TipoLocal[] = ['Domicílio', 'Lar', 'Unidade de Saúde'];
-
 // Modal de edição da ficha de um utente. Permite alterar dados base (nome,
-// contacto, morada, notas), e também prioridade, complexidade e equipa
+// contacto, situação clínica, notas), e também prioridade, complexidade e equipa
 // responsável — estas três últimas têm regras próprias (endpoints e
 // histórico auditável dedicados) por serem alterações clinicamente
 // relevantes, não apenas dados de contacto. Inclui ainda a transição de
@@ -82,12 +80,10 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
   // mensagens de erro a mostrar (lista vazia = formulário válido).
   const validar = (): string[] => {
     const lista: string[] = [];
+    // Só o nome é obrigatório — o telefone é opcional (como no "Novo utente"
+    // e no backend). Antes também se exigiam telefone e morada, o que
+    // impedia editar QUALQUER campo de utentes sem telefone/código postal.
     if (!rascunho.nome.trim()) lista.push('O nome é obrigatório.');
-    if (!rascunho.telefone.trim()) lista.push('O telefone é obrigatório.');
-    if (!rascunho.ruaNumero.trim()) lista.push('A rua e número são obrigatórios.');
-    if (!rascunho.codigoPostal.trim()) lista.push('O código postal é obrigatório.');
-    if (!rascunho.localidade.trim()) lista.push('A localidade é obrigatória.');
-    if (!rascunho.concelho.trim()) lista.push('O concelho é obrigatório.');
     if (prioridadeMudou && !motivo.trim()) {
       lista.push('O motivo é obrigatório quando a prioridade muda (RF10).');
     }
@@ -168,7 +164,9 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
       onGuardar(utenteFinal);
     } catch (erro) {
       console.error('Falha ao guardar utente:', erro);
-      setErros(['Não foi possível guardar as alterações. Tenta novamente.']);
+      // Mostra a mensagem do backend (ex.: "Nível de urgência inválido.")
+      // em vez de uma genérica, para o utilizador saber o que corrigir.
+      setErros([erro instanceof Error ? erro.message : 'Não foi possível guardar as alterações. Tenta novamente.']);
     } finally {
       setAGuardar(false);
     }
@@ -260,67 +258,33 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
 
           <hr />
 
-          <Form.Group className="mb-3">
-            <Form.Label>Tipo de Local</Form.Label>
-            <Form.Select
-              value={rascunho.tipoLocal}
-              onChange={(e) => setRascunho({ ...rascunho, tipoLocal: e.target.value as TipoLocal })}
-            >
-              {TIPOS_LOCAL.map((tipo) => (
-                <option key={tipo} value={tipo}>{tipo}</option>
-              ))}
-            </Form.Select>
-          </Form.Group>
-
-          {rascunho.tipoLocal !== 'Domicílio' && (
-            <Form.Group className="mb-3">
-              <Form.Label>Nome da Instituição</Form.Label>
-              <Form.Control
-                value={rascunho.nomeInstituicao ?? ''}
-                onChange={(e) => setRascunho({ ...rascunho, nomeInstituicao: e.target.value })}
-              />
-            </Form.Group>
-          )}
-
-          <Form.Group className="mb-3">
-            <Form.Label>Rua e Número</Form.Label>
-            <Form.Control
-              value={rascunho.ruaNumero}
-              onChange={(e) => setRascunho({ ...rascunho, ruaNumero: e.target.value })}
-            />
-          </Form.Group>
-
-          <Form.Group className="mb-3">
-            <Form.Label>Código Postal</Form.Label>
-            <Form.Control
-              value={rascunho.codigoPostal}
-              onChange={(e) => setRascunho({ ...rascunho, codigoPostal: e.target.value })}
-            />
-          </Form.Group>
-
-          <Form.Group className="mb-3">
-            <Form.Label>Localidade</Form.Label>
-            <Form.Control
-              value={rascunho.localidade}
-              onChange={(e) => setRascunho({ ...rascunho, localidade: e.target.value })}
-            />
-          </Form.Group>
-
-          <Form.Group className="mb-3">
-            <Form.Label>Concelho</Form.Label>
-            <Form.Control
-              value={rascunho.concelho}
-              onChange={(e) => setRascunho({ ...rascunho, concelho: e.target.value })}
-            />
-          </Form.Group>
-
-          <Form.Group className="mb-3">
-            <Form.Label>Cuidador Principal</Form.Label>
-            <Form.Control
-              value={rascunho.cuidadorPrincipal}
-              onChange={(e) => setRascunho({ ...rascunho, cuidadorPrincipal: e.target.value })}
-            />
-          </Form.Group>
+          {/* Morada e cuidador só em leitura: o PUT /utentes/{id} só grava
+              nome, contacto, situação clínica e notas. Antes estes campos eram
+              editáveis mas as alterações perdiam-se sem aviso. A morada
+              pertence ao `local` (que pode ser partilhado por vários utentes,
+              ex.: um lar), por isso editá-la daqui exige um fluxo próprio. */}
+          <div className="border rounded p-2 mb-3 bg-light">
+            <div className="small text-muted mb-1">Morada e cuidador (só leitura)</div>
+            <div className="small">
+              <div>
+                <span className="text-muted">Morada: </span>
+                {[rascunho.ruaNumero, [rascunho.codigoPostal, rascunho.localidade].filter(Boolean).join(' ')]
+                  .filter(Boolean)
+                  .join(', ') || '—'}
+              </div>
+              <div>
+                <span className="text-muted">Concelho: </span>
+                {rascunho.concelho || '—'}
+              </div>
+              <div>
+                <span className="text-muted">Cuidador principal: </span>
+                {rascunho.cuidadorPrincipal || '—'}
+              </div>
+            </div>
+            <div className="text-muted mt-1" style={{ fontSize: '0.75rem' }}>
+              Ainda não é possível alterar a morada ou o cuidador a partir desta ficha.
+            </div>
+          </div>
 
           <Form.Group className="mb-3">
             <Form.Label>Situação Clínica</Form.Label>

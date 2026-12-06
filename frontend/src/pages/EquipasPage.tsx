@@ -220,6 +220,18 @@ const EquipasPage: React.FC = () => {
   };
 
   // Repõe a criação inline de função clínica ao estado inicial e esconde-a.
+  // Os subformulários (novo profissional, editar profissional, nova função)
+  // estão dentro do <form> da equipa — HTML não permite forms aninhados. Sem
+  // isto, carregar Enter num destes campos submetia a EQUIPA inteira (e
+  // fechava o modal, perdendo o que se estava a escrever). Aqui o Enter
+  // dispara a ação do próprio subformulário, se não estiver já a correr.
+  const aoCarregarEnter =
+    (acao: () => void, emCurso: boolean) => (evento: React.KeyboardEvent<HTMLInputElement>) => {
+      if (evento.key !== 'Enter') return;
+      evento.preventDefault();
+      if (!emCurso) acao();
+    };
+
   const fecharNovaFuncao = () => {
     setModoNovaFuncao(null);
     setNovaFuncaoDesignacao('');
@@ -589,6 +601,7 @@ const EquipasPage: React.FC = () => {
                                   setDadosNovoProfissional((atual) => ({ ...atual, nome: evento.target.value }))
                                 }
                                 placeholder="Ex.: Enf. Rita Fonseca"
+                                onKeyDown={aoCarregarEnter(criarProfissionalInline, aGuardarProfissional)}
                               />
                             </div>
                             <div className="col-12 col-md-3">
@@ -634,6 +647,7 @@ const EquipasPage: React.FC = () => {
                                     contactoTelefonico: evento.target.value,
                                   }))
                                 }
+                                onKeyDown={aoCarregarEnter(criarProfissionalInline, aGuardarProfissional)}
                               />
                             </div>
                           </div>
@@ -650,6 +664,7 @@ const EquipasPage: React.FC = () => {
                                   placeholder="Designação da função"
                                   aria-label="Designação da nova função"
                                   autoFocus
+                                  onKeyDown={aoCarregarEnter(criarFuncaoInline, aGuardarFuncao)}
                                 />
                                 <button
                                   type="button"
@@ -715,6 +730,7 @@ const EquipasPage: React.FC = () => {
                                         }))
                                       }
                                       aria-label="Nome do profissional"
+                                      onKeyDown={aoCarregarEnter(guardarEdicaoProfissional, aGuardarEdicaoProfissional)}
                                     />
                                   </div>
                                   <div className="col-12 col-md-3">
@@ -758,6 +774,7 @@ const EquipasPage: React.FC = () => {
                                       }
                                       placeholder="Telefone"
                                       aria-label="Telefone do profissional"
+                                      onKeyDown={aoCarregarEnter(guardarEdicaoProfissional, aGuardarEdicaoProfissional)}
                                     />
                                   </div>
                                   {modoNovaFuncao === 'editar' && (
@@ -774,6 +791,7 @@ const EquipasPage: React.FC = () => {
                                             placeholder="Designação da função"
                                             aria-label="Designação da nova função"
                                             autoFocus
+                                            onKeyDown={aoCarregarEnter(criarFuncaoInline, aGuardarFuncao)}
                                           />
                                           <button
                                             type="button"

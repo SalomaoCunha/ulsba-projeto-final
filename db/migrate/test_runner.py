@@ -4,7 +4,13 @@ import hashlib
 import tempfile
 import unittest
 from pathlib import Path
-from runner import MigrationError, load_migrations, sql_without_transaction_wrapper, validate_history
+from runner import (
+    HistoryEntry,
+    MigrationError,
+    load_migrations,
+    sql_without_transaction_wrapper,
+    validate_history,
+)
 
 
 class MigrationRunnerTests(unittest.TestCase):
@@ -47,10 +53,34 @@ class MigrationRunnerTests(unittest.TestCase):
             path = Path(tmp) / "0001_primeira.sql"
             path.write_text("BEGIN;\nSELECT 1;\nCOMMIT;\n")
             original = load_migrations(Path(tmp))
-            history = {1: (original[0].filename, original[0].checksum, "migrate")}
+            history = {1: HistoryEntry(original[0].filename, original[0].checksum, "migrate")}
             path.write_text("BEGIN;\nSELECT 2;\nCOMMIT;\n")
             with self.assertRaises(MigrationError):
                 validate_history(history, load_migrations(Path(tmp)))
+
+    def test_checksum_ignores_line_endings(self):
+        # O mesmo SQL com LF (repositório) e com CRLF (working copy no
+        # Windows) tem de dar o mesmo checksum canónico.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "0001_primeira.sql"
+            path.write_bytes(b"BEGIN;\nSELECT 1;\nCOMMIT;\n")
+            com_lf = load_migrations(Path(tmp))[0]
+            path.write_bytes(b"BEGIN;\r\nSELECT 1;\r\nCOMMIT;\r\n")
+            com_crlf = load_migrations(Path(tmp))[0]
+            self.assertEqual(com_lf.checksum, com_crlf.checksum)
+
+    def test_history_with_crlf_checksum_still_validates_after_switch_to_lf(self):
+        # BD que gravou o checksum dos bytes CRLF (comportamento antigo no
+        # Windows) não pode bloquear o arranque depois de o git reescrever o
+        # ficheiro com LF.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "0001_primeira.sql"
+            conteudo_crlf = b"BEGIN;\r\nSELECT 1;\r\nCOMMIT;\r\n"
+            history = {
+                1: HistoryEntry("0001_primeira.sql", hashlib.sha256(conteudo_crlf).hexdigest(), "migrate")
+            }
+            path.write_bytes(conteudo_crlf.replace(b"\r\n", b"\n"))
+            validate_history(history, load_migrations(Path(tmp)))  # não pode lançar
 
 
 class BaselineDetectionTests(unittest.TestCase):

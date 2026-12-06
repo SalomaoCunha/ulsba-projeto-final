@@ -5,7 +5,7 @@ from datetime import date, datetime
 from typing import Literal, Optional
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # Limites aproximados de Portugal continental (WGS84 / SRID 4326)
 PT_CONT_LAT_MIN = 36.95
@@ -228,6 +228,18 @@ class ViaturaCriarEditar(BaseModel):
     estado: str = "OPERACIONAL"
     data_ultima_revisao: Optional[date] = None
     periodicidade_revisao_meses: Optional[int] = None
+
+    # ck_viatura_autonomia exige que autonomia e unidade venham as duas
+    # preenchidas ou as duas vazias. O formulário manda sempre uma unidade
+    # (o select mostra "km" por omissão), por isso limpar a autonomia dava
+    # um 500. Aqui a unidade passa a acompanhar sempre a autonomia.
+    @model_validator(mode="after")
+    def _unidade_acompanha_autonomia(self):
+        if self.autonomia is None:
+            self.unidade_autonomia = None
+        elif self.unidade_autonomia is None:
+            self.unidade_autonomia = "KM"
+        return self
 
 
 # Resposta de um período em que uma viatura fica indisponível (manutenção

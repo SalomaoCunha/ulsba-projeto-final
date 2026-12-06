@@ -256,6 +256,12 @@ const NovoUtentePage: React.FC = () => {
   // trocadas ou fora da área de atuação da ULSBA).
   const validarLocal = (): string | null => {
     if (!dadosLocal.morada.trim()) return 'Indica a morada do local.';
+    // Opcional, mas se vier preenchido tem de ter o formato 0000-000
+    // (ck_local_codigo_postal na BD).
+    const codigoPostal = dadosLocal.codigoPostal.trim();
+    if (codigoPostal && !/^\d{4}-\d{3}$/.test(codigoPostal)) {
+      return 'O código postal tem de ter o formato 0000-000 (ex.: 7800-000).';
+    }
     if (!dadosLocal.localidade.trim()) return 'Indica a localidade do local.';
     if (!dadosLocal.concelhoId) return 'Seleciona o concelho do local.';
     if (dadosLocal.tipo !== 'DOMICILIO' && !dadosLocal.nome.trim()) {

@@ -8,7 +8,9 @@ import {
   getDay,
   startOfMonth,
   endOfMonth,
+  endOfWeek,
   endOfDay,
+  isSameMonth,
   isSameDay,
 } from 'date-fns';
 import { pt } from 'date-fns/locale';
@@ -240,12 +242,17 @@ const AgendaPage = () => {
   const [diaSelecionado, setDiaSelecionado] = useState<Date | null>(null);
   const [mostrarFormularioNovaVolta, setMostrarFormularioNovaVolta] = useState(false);
 
-  // Intervalo [início, fim] do mês atualmente visível no calendário, usado
-  // como filtro de datas em todos os pedidos à API. Só muda quando o mês
-  // muda (dataAtual), não a cada render.
+  // Intervalo [início, fim] VISÍVEL no calendário, usado como filtro de datas
+  // em todos os pedidos à API. A grelha mensal mostra semanas completas —
+  // inclui os últimos dias do mês anterior e os primeiros do seguinte, que
+  // também se podem clicar para planear. Antes pedia-se só do dia 1 ao último
+  // dia do mês: nesses dias "de fora" as voltas não apareciam e o painel de
+  // nova volta dizia que equipas/viaturas estavam livres sem estarem.
+  // Usa o mesmo startOfWeek/locale do localizer, para coincidir com a grelha.
+  // Só muda quando o mês muda (dataAtual), não a cada render.
   const intervalo = useMemo(() => ({
-    dataInicio: format(startOfMonth(dataAtual), 'yyyy-MM-dd'),
-    dataFim: format(endOfMonth(dataAtual), 'yyyy-MM-dd'),
+    dataInicio: format(startOfWeek(startOfMonth(dataAtual), { locale: pt }), 'yyyy-MM-dd'),
+    dataFim: format(endOfWeek(endOfMonth(dataAtual), { locale: pt }), 'yyyy-MM-dd'),
   }), [dataAtual]);
 
   const navigate = useNavigate();
@@ -441,9 +448,14 @@ const AgendaPage = () => {
     return [...eventosVoltas, ...eventosBloqueios];
   }, [vista, voltas, visitas, bloqueiosVisiveisNoCalendario, mapaMatriculas]);
 
+  // Lista mobile ("Eventos de <mês>"): agora os pedidos também trazem os dias
+  // visíveis dos meses vizinhos, por isso filtra-se aqui só o mês atual para
+  // a lista continuar a corresponder ao título.
   const eventosOrdenados = useMemo(
-    () => [...eventos].sort((a, b) => a.start.getTime() - b.start.getTime()),
-    [eventos],
+    () => eventos
+      .filter((evento) => isSameMonth(evento.start, dataAtual))
+      .sort((a, b) => a.start.getTime() - b.start.getTime()),
+    [eventos, dataAtual],
   );
 
   // Define a cor/estilo de cada evento no calendário (eventPropGetter): os

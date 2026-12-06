@@ -38,8 +38,32 @@ class MigrationError(Exception):
 class Migration:
     version: int
     filename: str
+    # Checksum canónico (conteúdo com quebras de linha LF) — é o que se grava
+    # em schema_migrations a partir de agora.
     checksum: str
     sql: str
+    # Checksums que contam como "o mesmo ficheiro" ao validar o histórico:
+    # o canónico (LF) e a variante CRLF. Ver checksums_do_ficheiro().
+    checksums_aceites: frozenset[str] = frozenset()
+
+
+def checksums_do_ficheiro(raw_bytes: bytes) -> tuple[str, frozenset[str]]:
+    """Devolve (checksum canónico, checksums aceites) de um ficheiro SQL.
+
+    O checksum era calculado sobre os bytes tal como estão no disco. No
+    Windows o git pode pôr os .sql com CRLF no working copy (o repositório
+    guarda LF — ver .gitattributes), e basta um checkout/reset reescrevê-los
+    com LF para o checksum mudar: o migrador dizia "migração alterada após
+    aplicação" e o backend deixava de arrancar, sem ninguém ter mexido no SQL.
+
+    Agora o canónico é calculado sobre o conteúdo normalizado para LF (igual
+    em qualquer sistema). A variante CRLF continua aceite para as bases de
+    dados que já gravaram o checksum de um ficheiro com CRLF.
+    """
+    lf = raw_bytes.replace(b"\r\n", b"\n")
+    crlf = lf.replace(b"\n", b"\r\n")
+    canonico = hashlib.sha256(lf).hexdigest()
+    return canonico, frozenset({canonico, hashlib.sha256(crlf).hexdigest()})
 
 
 def sql_without_transaction_wrapper(raw: str, name: str) -> str:
@@ -80,12 +104,14 @@ def load_migrations(folder: Path) -> list[Migration]:
             raw = raw_bytes.decode("utf-8-sig")
         except UnicodeDecodeError as error:
             raise MigrationError(f"{path.name}: ficheiro não está em UTF-8") from error
+        checksum, aceites = checksums_do_ficheiro(raw_bytes)
         items.append(
             Migration(
                 version=int(match.group(1)),
                 filename=path.name,
-                checksum=hashlib.sha256(raw_bytes).hexdigest(),
+                checksum=checksum,
                 sql=sql_without_transaction_wrapper(raw, path.name),
+                checksums_aceites=aceites,
             )
         )
     items.sort(key=lambda m: m.version)
@@ -276,7 +302,8 @@ def validate_history(history: dict[int, HistoryEntry], migrations: list[Migratio
         if m.version not in history:
             continue
         entry = history[m.version]
-        if entry.filename != m.filename or entry.checksum != m.checksum:
+        aceites = m.checksums_aceites or {m.checksum}
+        if entry.filename != m.filename or entry.checksum not in aceites:
             raise MigrationError(
                 f"Migração {m.version:04d} alterada após aplicação: "
                 "nome/checksum não correspondem. Não edites migrações antigas; "

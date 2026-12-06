@@ -2,6 +2,12 @@
 # entidade que guarda a morada e a coordenada; utentes e outras entidades
 # associam-se a um local em vez de duplicarem morada/coordenada.
 from fastapi import APIRouter, Depends, HTTPException
+from psycopg.errors import (
+    CheckViolation,
+    ForeignKeyViolation,
+    InvalidTextRepresentation,
+    StringDataRightTruncation,
+)
 
 from app.db import get_conn
 from app.routers.auth import get_current_user
@@ -82,7 +88,27 @@ def criar(dados: LocalCriar, conn=Depends(get_conn, scope="function"), utilizado
         origem,
     ]
 
-    local_id = conn.execute(query, parametros).fetchone()["id"]
+    # Cada regra da BD violada passa a 400 com mensagem clara, em vez de 500.
+    try:
+        local_id = conn.execute(query, parametros).fetchone()["id"]
+    except CheckViolation as erro:
+        restricao = erro.diag.constraint_name
+        if restricao == "ck_local_codigo_postal":
+            detalhe = "O código postal tem de ter o formato 0000-000."
+        elif restricao == "ck_local_nome_obrigatorio":
+            detalhe = "Indica o nome do local (obrigatório para lares, unidades e base)."
+        else:
+            detalhe = "Dados do local inválidos."
+        raise HTTPException(status_code=400, detail=detalhe) from erro
+    except ForeignKeyViolation as erro:
+        raise HTTPException(status_code=400, detail="Concelho inválido.") from erro
+    except InvalidTextRepresentation as erro:
+        raise HTTPException(status_code=400, detail="Tipo de local inválido.") from erro
+    except StringDataRightTruncation as erro:
+        raise HTTPException(
+            status_code=400,
+            detail="Um dos campos do local é demasiado longo (morada, localidade, nome ou contacto).",
+        ) from erro
 
     return {"id": local_id}
 
