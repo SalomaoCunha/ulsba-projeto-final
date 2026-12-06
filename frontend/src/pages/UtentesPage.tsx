@@ -42,14 +42,22 @@ const UtentesPage: React.FC = () => {
   // Função auxiliar para renderizar a cor certa da prioridade
   const getBadgePrioridade = (prioridade: string) => {
     const nivel = getNivelPrioridade(prioridade);
-    const { corDot, corTexto, label } = nivel ?? { corDot: '#6c757d', corTexto: '#fff', label: prioridade };
+    if (!nivel) {
+      if (!prioridade.trim()) {
+        return <span className="badge bg-secondary bg-opacity-10 text-secondary px-2 py-1">—</span>;
+      }
+      return (
+        <span className='badge fw-normal px-2 py-1' style={{ backgroundColor: '#6c757d', color: '#fff' }}>
+          {prioridade}
+        </span>
+      );
+    }
 
     return (
-      <span className='badge fw-normal px-2 py-1' style={{ backgroundColor: corDot, color: corTexto }}>
-        {label}
+      <span className='badge fw-normal px-2 py-1' style={{ backgroundColor: nivel.corDot, color: nivel.corTexto }}>
+        {nivel.label}
       </span>
     );
-
   };
 
   // Função auxiliar para renderizar o estado com o estilo do mockup
@@ -253,7 +261,7 @@ const UtentesPage: React.FC = () => {
                     </div>
                   </td>
                   <td className="py-3 text-muted">{utente.equipaResponsavel || '—'}</td>
-                  <td className="py-3 text-muted">{utente.telefone}</td>
+                  <td className="py-3 text-muted">{utente.telefone || '—'}</td>
                   <td className="py-3 text-muted">{formatarData(utente.ultimaVisita)}</td>
                   <td className="py-3">{getBadgePrioridade(utente.prioridade)}</td>
                   <td className="py-3">{getBadgeComplexidade(utente.complexidade)}</td>
