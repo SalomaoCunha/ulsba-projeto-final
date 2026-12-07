@@ -243,7 +243,8 @@ export async function getVoltas(filtros: FiltrosVoltas): Promise<Volta[]> {
 }
 
 // Lista as visitas agendadas num intervalo de datas (vista "agenda", mais leve que o
-// detalhe completo da volta), com filtros opcionais por utente, profissional ou estado.
+// detalhe completo da volta), com filtros opcionais por utente, equipa, viatura,
+// profissional ou estado.
 export async function getVisitasAgenda(filtros: FiltrosVisitasAgenda): Promise<VisitaAgenda[]> {
   const parametros = new URLSearchParams();
   parametros.set('data_inicio', filtros.dataInicio);
@@ -251,6 +252,14 @@ export async function getVisitasAgenda(filtros: FiltrosVisitasAgenda): Promise<V
 
   if (filtros.utenteId !== undefined) {
     parametros.set('utente_id', String(filtros.utenteId));
+  }
+
+  if (filtros.equipaId !== undefined) {
+    parametros.set('equipa_id', String(filtros.equipaId));
+  }
+
+  if (filtros.viaturaId !== undefined) {
+    parametros.set('viatura_id', String(filtros.viaturaId));
   }
 
   if (filtros.profissionalId !== undefined) {

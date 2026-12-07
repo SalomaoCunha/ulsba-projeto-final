@@ -260,6 +260,8 @@ def listar_visitas(
     data_inicio: date,
     data_fim: date,
     utente_id: Optional[int] = None,
+    equipa_id: Optional[int] = None,
+    viatura_id: Optional[int] = None,
     profissional_id: Optional[int] = None,
     estado: Optional[str] = None,
     conn=Depends(get_conn),
@@ -307,6 +309,14 @@ def listar_visitas(
     if utente_id is not None:
         condicoes.append("vis.utente_id = %s")
         parametros.append(utente_id)
+
+    if equipa_id is not None:
+        condicoes.append("v.equipa_id = %s")
+        parametros.append(equipa_id)
+
+    if viatura_id is not None:
+        condicoes.append("v.viatura_id = %s")
+        parametros.append(viatura_id)
 
     if profissional_id is not None:
         condicoes.append("""

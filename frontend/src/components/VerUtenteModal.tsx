@@ -2,6 +2,7 @@ import React from 'react';
 import { Modal } from 'react-bootstrap';
 import type { Utente } from '../types/utente';
 import FichaUtenteCard from './FichaUtenteCard';
+import HistoricoVisitasUtente from './HistoricoVisitasUtente';
 
 interface Props {
   // Utente a mostrar; se for null o modal não chega a renderizar conteúdo.
@@ -28,6 +29,13 @@ const VerUtenteModal: React.FC<Props> = ({ utente, show, onHide, onEditar }) => 
       </Modal.Header>
       <Modal.Body style={{ maxHeight: '75vh', overflowY: 'auto' }}>
         <FichaUtenteCard utente={utente} onEditar={onEditar} />
+        {show && (
+          <HistoricoVisitasUtente
+            utenteId={Number(utente.id)}
+            ativo={show}
+            aoAbrirVolta={onHide}
+          />
+        )}
       </Modal.Body>
     </Modal>
   );

@@ -3,14 +3,7 @@ import { getUtentes } from '../services/utenteService';
 import type { Utente } from '../types/utente';
 import EcraCarregamento from '../components/EcraCarregamento';
 import { comAtrasoMinimo } from '../utils/comAtrasoMinimo';
-
-// Níveis de prioridade "Urgente X dias" (vs. "Não urgente X") — mesma
-// distinção usada no painel de prioridades do Dashboard (config/niveis.ts),
-// repetida aqui em vez de importada porque só precisamos do prefixo, não da
-// cor/ícone de cada nível.
-function ehUrgente(prioridade: string): boolean {
-  return prioridade.startsWith('Urgente');
-}
+import { calcularResumoUtentes } from '../utils/calcularResumoUtentes';
 
 // Página de métricas e relatórios: resumo do estado atual dos utentes.
 // Calculado a partir dos dados já existentes (GET /utentes), sem endpoint de
@@ -38,28 +31,26 @@ const RelatoriosPage: React.FC = () => {
     );
   }
 
-  const utentesAtivos = utentes.filter((u) => u.estado === 'Ativo');
-  const totalUrgentes = utentesAtivos.filter((u) => ehUrgente(u.prioridade)).length;
-  const totalNaoUrgentes = utentesAtivos.length - totalUrgentes;
+  const resumo = calcularResumoUtentes(utentes);
 
   const cartoes = [
     {
       icone: 'bi-people-fill',
       cor: 'info',
       label: 'Utentes ativos',
-      valor: utentesAtivos.length,
+      valor: resumo.totalAtivos,
     },
     {
       icone: 'bi-exclamation-triangle-fill',
       cor: 'danger',
       label: 'Urgentes (0-2 dias)',
-      valor: totalUrgentes,
+      valor: resumo.totalUrgentes,
     },
     {
       icone: 'bi-clock-fill',
       cor: 'success',
       label: 'Não urgentes',
-      valor: totalNaoUrgentes,
+      valor: resumo.totalNaoUrgentes,
     },
   ];
 
