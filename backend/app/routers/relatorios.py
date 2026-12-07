@@ -37,7 +37,7 @@ _RESUMO_SQL = """
          JOIN vw_utente_ficha ficha ON ficha.utente_id = vis.utente_id
          JOIN nivel_urgencia nu ON nu.id = ficha.nivel_urgencia_id
          WHERE ficha.estado = 'ATIVO'
-           AND nu.designacao ILIKE 'Urgente%'
+           AND nu.designacao ILIKE 'Urgente%%'
            AND vis.estado IN ('PENDENTE', 'PLANEADA')
            AND (v.estado IS NULL OR v.estado <> 'CANCELADA')
            {ambito_pendentes}) AS urgentes_pendentes

@@ -607,3 +607,16 @@ h1, h2, h3, h4, h5, h6 {
   border-radius: 8px;
   padding: 0.5rem 0.75rem;
 }
+
+/* Visitas — abaixo de xl o detalhe abre num painel lateral (Offcanvas) */
+@media (max-width: 1199.98px) {
+  .offcanvas-xl.offcanvas-end {
+    width: min(100%, 480px);
+  }
+
+  .offcanvas-xl .visitas-detalhe {
+    box-shadow: none;
+    border-radius: 0;
+    min-height: 100%;
+  }
+}
