@@ -7,7 +7,7 @@ from __future__ import annotations
 # coerência de uma volta (durações, distâncias, hora-limite de regresso a
 # Beja). Por ser puro — recebe os dados já carregados e devolve estruturas
 # novas, sem tocar na BD — é a parte mais fácil de testar isoladamente
-# (ver suite de testes), e é por isso que os routers (voltas.py) carregam
+# (ver suite de testes), e é por isso que os routers de voltas carregam
 # os dados e delegam o cálculo aqui.
 
 from dataclasses import dataclass
@@ -66,8 +66,8 @@ def formatar_minutos_como_duracao(minutos: int) -> str:
 class VisitaAgendaItem:
     # Representação mínima de uma visita usada pelos algoritmos de
     # ajuste/propagação de atrasos deste módulo — desacoplada do formato da
-    # linha devolvida pela query SQL (ver _carregar_visitas_para_ajuste em
-    # voltas.py, que faz a conversão linha -> VisitaAgendaItem).
+    # linha devolvida pela query SQL (ver carregar_visitas_para_ajuste em
+    # services/voltas_comum.py, que faz a conversão linha -> VisitaAgendaItem).
     visita_id: int
     paragem_ordem: int
     estado: str

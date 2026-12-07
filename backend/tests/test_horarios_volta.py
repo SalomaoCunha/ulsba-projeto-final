@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.db import get_conn
-from app.routers import voltas
+from app.routers import voltas, voltas_execucao
 from app.routers.auth import get_current_user
 from app.services.horarios_volta import (
     VisitaAgendaItem,
@@ -531,6 +531,7 @@ def test_api_atraso_saida_e_visita_intermedia_nao_bloqueia_e_emite_aviso():
     # Isola o router para testar o comportamento HTTP sem depender de CORS.
     app = FastAPI()
     app.include_router(voltas.router, prefix="/api/v1")
+    app.include_router(voltas_execucao.router, prefix="/api/v1")
     fake_conn = _FakeConn()
     app.dependency_overrides[get_conn] = lambda: fake_conn
     app.dependency_overrides[get_current_user] = lambda: {

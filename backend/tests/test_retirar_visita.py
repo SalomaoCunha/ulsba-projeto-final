@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from fastapi import HTTPException
 
-from app.routers import voltas
+from app.routers import voltas_execucao
 from app.services.horarios_volta import (
     VisitaAgendaItem,
     ajustar_por_retirada_visita,
@@ -143,7 +143,7 @@ class Conn:
 
 @pytest.fixture
 def sem_obter(monkeypatch):
-    monkeypatch.setattr(voltas, "obter", lambda volta_id, conn, utilizador: {"id": volta_id})
+    monkeypatch.setattr(voltas_execucao, "obter", lambda volta_id, conn, utilizador: {"id": volta_id})
 
 
 @pytest.fixture
@@ -157,7 +157,7 @@ def rota(monkeypatch):
         return {"distancia_km": 10.0 * n, "duracao_min": 20.0 * n, "geometria": [],
                 "trocos": [{"distancia_km": 10.0, "duracao_min": 20.0}] * n}
 
-    monkeypatch.setattr(voltas, "_estimar_rota_volta", estimar)
+    monkeypatch.setattr(voltas_execucao, "estimar_rota_volta", estimar)
     return pedidos
 
 
@@ -167,7 +167,7 @@ def test_retirar_refaz_horario_pela_rota_que_sobra(sem_obter, rota):
         _linha(2, 102, h(10), h(10, 30)),     # retirada
         _linha(3, 103, h(10, 30), h(11)),
     ])
-    assert voltas.retirar_visita(10, 2, conn=conn, utilizador=UTILIZADOR) == {"id": 10}
+    assert voltas_execucao.retirar_visita(10, 2, conn=conn, utilizador=UTILIZADOR) == {"id": 10}
 
     assert conn.escritas("UPDATE visita SET estado = 'PENDENTE'") == [(2,)]
     assert conn.escritas("INSERT INTO auditoria")[0][:3] == ("2", 3, 10)
@@ -191,7 +191,7 @@ def test_retirar_parte_da_saida_real_e_mantem_visitas_feitas(sem_obter, rota):
         _linha(2, 102, h(10), h(10, 30)),     # retirada
         _linha(3, 103, h(10, 30), h(11)),
     ], estado="EM_CURSO", partida_real=h(14, 17))
-    voltas.retirar_visita(10, 2, conn=conn, utilizador=UTILIZADOR)
+    voltas_execucao.retirar_visita(10, 2, conn=conn, utilizador=UTILIZADOR)
 
     # A visita 1 já aconteceu: não muda; a 3 começa 14 min depois do fim real dela.
     assert conn.escritas("UPDATE visita SET inicio_previsto") == [(h(15, 24), h(15, 54), 3)]
@@ -204,15 +204,15 @@ def test_paragem_com_outra_visita_continua_na_rota(sem_obter, rota):
         _linha(2, 101, h(10), h(10, 30)),     # retirada, mas a paragem fica com a visita 1
         _linha(3, 102, h(10, 30), h(11)),
     ])
-    voltas.retirar_visita(10, 2, conn=conn, utilizador=UTILIZADOR)
+    voltas_execucao.retirar_visita(10, 2, conn=conn, utilizador=UTILIZADOR)
     assert conn.escritas("DELETE FROM paragem") == []
     assert rota == [[1101, 1102]]
 
 
 def test_sem_rota_as_seguintes_avancam_so_a_duracao(sem_obter, monkeypatch):
-    monkeypatch.setattr(voltas, "_estimar_rota_volta", lambda conn, local_ids: None)
+    monkeypatch.setattr(voltas_execucao, "estimar_rota_volta", lambda conn, local_ids: None)
     conn = Conn([_linha(1, 101, h(10), h(10, 30)), _linha(2, 102, h(10, 30), h(11))])
-    voltas.retirar_visita(10, 1, conn=conn, utilizador=UTILIZADOR)
+    voltas_execucao.retirar_visita(10, 1, conn=conn, utilizador=UTILIZADOR)
     assert conn.escritas("UPDATE visita SET inicio_previsto") == [(h(10), h(10, 30), 2)]
     assert conn.escritas("UPDATE volta SET regresso_previsto") == [(h(13), 10)]
     assert conn.escritas("UPDATE volta SET distancia_estimada_km") == []
@@ -229,7 +229,7 @@ def test_sem_rota_as_seguintes_avancam_so_a_duracao(sem_obter, monkeypatch):
 def test_recusas_nao_escrevem_nada(sem_obter, rota, linhas, visita_id, estado_volta, codigo):
     conn = Conn(linhas, estado=estado_volta)
     with pytest.raises(HTTPException) as erro:
-        voltas.retirar_visita(10, visita_id, conn=conn, utilizador=UTILIZADOR)
+        voltas_execucao.retirar_visita(10, visita_id, conn=conn, utilizador=UTILIZADOR)
     assert erro.value.status_code == codigo
     assert not [q for q, _ in conn.queries if q.startswith(("UPDATE", "INSERT", "DELETE"))]
     assert conn.commits == 0
