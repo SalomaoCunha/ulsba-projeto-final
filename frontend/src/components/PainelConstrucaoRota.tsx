@@ -4,6 +4,7 @@ import { Dropdown, Form } from 'react-bootstrap';
 import { MapContainer, TileLayer, Polyline, CircleMarker, Tooltip, useMap } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import { criarVolta } from '../services/voltaService';
+import { getRotaPorEstrada, type RotaPorEstrada } from '../services/rotaService';
 import { viaturaBloqueadaNoDia } from '../services/viaturaService';
 import { getNivelPrioridade } from '../config/niveis';
 import type { Equipa } from '../types/equipa';
@@ -427,6 +428,42 @@ const PainelConstrucaoRota = ({
     return Number(soma.toFixed(1));
   }, [coordenadasRota]);
 
+  // Distância e percurso reais por estrada (OpenRouteService, via backend).
+  // Cada resultado guarda a `chave` da rota a que corresponde: se a seleção
+  // mudou entretanto, o resultado antigo é simplesmente ignorado (estado
+  // "a calcular") em vez de mostrar a distância de outra sequência.
+  const chaveRota = useMemo(() => JSON.stringify(coordenadasRota), [coordenadasRota]);
+  const [resultadoEstrada, setResultadoEstrada] = useState<
+    { chave: string; rota: RotaPorEstrada | null } | null
+  >(null);
+
+  useEffect(() => {
+    if (coordenadasRota.length < 2) return;
+    let ativo = true;
+    // Debounce: selecionar vários utentes seguidos só gera um pedido (cada
+    // pedido gasta a quota diária do ORS).
+    const temporizador = window.setTimeout(() => {
+      getRotaPorEstrada(coordenadasRota)
+        .then((rota) => {
+          if (ativo) setResultadoEstrada({ chave: chaveRota, rota });
+        })
+        .catch((erro: unknown) => {
+          console.error('Distância por estrada indisponível:', erro);
+          // rota null = falhou -> fallback para a linha reta.
+          if (ativo) setResultadoEstrada({ chave: chaveRota, rota: null });
+        });
+    }, 500);
+    return () => {
+      ativo = false;
+      window.clearTimeout(temporizador);
+    };
+  }, [chaveRota, coordenadasRota]);
+
+  const resultadoAtual = resultadoEstrada?.chave === chaveRota ? resultadoEstrada : null;
+  const rotaEstrada = resultadoAtual?.rota ?? null;
+  const aCalcularEstrada = coordenadasRota.length >= 2 && resultadoAtual === null;
+  const estradaIndisponivel = resultadoAtual !== null && resultadoAtual.rota === null;
+
   // Alterna a seleção de um utente (checkbox); adicionar insere-o no fim da
   // lista de selecionados, o que o torna o novo `pontoReferencia` para o
   // critério de proximidade e o último ponto antes do regresso na pré-visualização.
@@ -683,10 +720,18 @@ const PainelConstrucaoRota = ({
                 <span className="small fw-semibold text-dark">
                   Ida e regresso ({BASE_BEJA.nome} → utentes selecionados → {BASE_BEJA.nome})
                 </span>
-                {distanciaEstimadaTotalKm !== null && (
-                  <span className="badge bg-white text-dark border">
-                    ~{distanciaEstimadaTotalKm} km em linha reta
+                {rotaEstrada ? (
+                  <span className="badge bg-white text-dark border" title="Distância por estrada (OpenRouteService)">
+                    {rotaEstrada.distanciaKm.toFixed(1)} km por estrada
                   </span>
+                ) : aCalcularEstrada ? (
+                  <span className="badge bg-white text-muted border">A calcular distância…</span>
+                ) : (
+                  distanciaEstimadaTotalKm !== null && (
+                    <span className="badge bg-white text-dark border">
+                      ~{distanciaEstimadaTotalKm} km em linha reta
+                    </span>
+                  )
                 )}
               </div>
 
@@ -706,9 +751,11 @@ const PainelConstrucaoRota = ({
                 {utentesSelecionados.map((u) => `${u.nome} (${u.localidade || '—'})`).join(' → ')} →{' '}
                 <strong>{BASE_BEJA.nome}</strong>
               </div>
-              <div className="small text-muted mb-2">
-                Pré-visualização em linha reta; não representa o percurso rodoviário.
-              </div>
+              {estradaIndisponivel && (
+                <div className="small text-muted mb-2" role="status">
+                  Distância por estrada indisponível de momento; valor aproximado em linha reta.
+                </div>
+              )}
               {utentesSemCoordenadas.length > 0 && (
                 <div className="alert alert-warning small py-2 mb-2" role="status">
                   Sem coordenadas no mapa/estimativa:{' '}
@@ -729,9 +776,15 @@ const PainelConstrucaoRota = ({
                       url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
                     />
                     <AjustarVistaPrevia pontos={coordenadasRota} />
+                    {/* Percurso por estrada (linha contínua) quando disponível;
+                        senão, ligação tracejada em linha reta entre pontos. */}
                     <Polyline
-                      positions={coordenadasRota}
-                      pathOptions={{ color: '#198754', weight: 3, dashArray: '6 4' }}
+                      positions={rotaEstrada?.geometria ?? coordenadasRota}
+                      pathOptions={
+                        rotaEstrada
+                          ? { color: '#198754', weight: 3 }
+                          : { color: '#198754', weight: 3, dashArray: '6 4' }
+                      }
                     />
                     <CircleMarker
                       center={[BASE_BEJA.lat, BASE_BEJA.lng]}
