@@ -412,6 +412,56 @@ def ajustar_por_retirada_visita(
     return ajustadas, libertado
 
 
+def replanear_com_deslocacoes(
+    *,
+    partida: datetime,
+    paragens: list[list[VisitaAgendaItem]],
+    tempos_viagem_min: list[int],
+    duracao_padrao_min: int = 30,
+) -> tuple[list[VisitaAgendaItem], datetime]:
+    """
+    Refaz o horário previsto das visitas ainda por iniciar a partir da rota
+    atual (Base -> paragens -> Base), por exemplo depois de retirar uma
+    visita. `partida` é a saída real, se já houver, ou a prevista.
+
+    As visitas já iniciadas ou fechadas mantêm o horário (já aconteceram) e
+    o relógio continua a partir do fim delas; as restantes encadeiam-se com
+    a deslocação de cada troço e mantêm a sua duração prevista.
+
+    Devolve (visitas por iniciar com o novo horário, regresso previsto).
+    """
+    if len(tempos_viagem_min) != len(paragens) + 1:
+        raise ValueError("tempos_viagem_min tem de ter um valor por troço (nº de paragens + 1).")
+
+    ajustadas: list[VisitaAgendaItem] = []
+    instante = _garantir_tz(partida)
+    for indice, visitas in enumerate(paragens):
+        instante += timedelta(minutes=max(tempos_viagem_min[indice], 0))
+        for v in visitas:
+            ini = _garantir_tz(v.inicio_previsto)
+            fim = _garantir_tz(v.fim_previsto)
+            duracao = fim - ini if ini is not None and fim is not None else timedelta(minutes=duracao_padrao_min)
+            if v.estado in ("CANCELADA", "PENDENTE"):
+                continue  # não acontece: não ocupa tempo
+            if v.estado == "CONCLUIDA" or v.inicio_real is not None or v.fim_real is not None:
+                fim_real = _garantir_tz(v.fim_real)
+                ini_real = _garantir_tz(v.inicio_real)
+                instante = fim_real or (ini_real + duracao if ini_real else fim) or instante
+                continue
+            ajustadas.append(
+                VisitaAgendaItem(
+                    visita_id=v.visita_id,
+                    paragem_ordem=v.paragem_ordem,
+                    estado=v.estado,
+                    inicio_previsto=instante,
+                    fim_previsto=instante + duracao,
+                )
+            )
+            instante += duracao
+    regresso = instante + timedelta(minutes=max(tempos_viagem_min[-1], 0))
+    return ajustadas, regresso
+
+
 def planear_horarios_volta(
     *,
     partida: datetime,
@@ -487,7 +537,10 @@ def calcular_resumo_volta(
         if r_prev <= p_prev:
             alertas.append("O regresso previsto deve ser posterior à partida prevista.")
         else:
-            duracao_prevista_volta_min = _minutos_entre(p_prev, r_prev)
+            # Depois de sair, conta desde a saída real: um atraso na saída
+            # empurra o regresso previsto, mas não torna a volta mais longa.
+            inicio = p_real if p_real is not None and p_real < r_prev else p_prev
+            duracao_prevista_volta_min = _minutos_entre(inicio, r_prev)
 
     duracao_real_volta_min: Optional[int] = None
     if p_real is not None and r_real is not None:
@@ -585,15 +638,9 @@ def calcular_resumo_volta(
                 f"Horário sobreposto ou invertido entre {anterior['nome']} e {seguinte['nome']}."
             )
 
-    # Verifica só a coerência (as visitas previstas cabem na janela da
-    # volta?) — este resto não é uma estimativa de deslocação real: não há
-    # cálculo de rota/distância implementado (ver "Em aberto" em
-    # docs/endpoints.md), por isso qualquer atraso registado na saída infla
-    # este resto artificialmente (o regresso previsto desloca-se com o
-    # atraso, a partida prevista original fica congelada, e a diferença cai
-    # toda aqui, sem que o trajeto real tenha mudado). Por não ser fiável,
-    # não é devolvido como "deslocação estimada" — ver tempo_deslocacao_previsto_min
-    # no dicionário de resposta, sempre None até existir cálculo real.
+    # Coerência: as visitas previstas cabem na janela da volta? A
+    # deslocação estimada vem da rota por estrada guardada no planeamento
+    # (tempo_deslocacao_estimado_min), não deste resto.
     if duracao_prevista_volta_min is not None:
         resto_nao_ocupado_min = duracao_prevista_volta_min - duracao_prevista_visitas_min
         if resto_nao_ocupado_min < 0:

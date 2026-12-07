@@ -209,7 +209,7 @@ def test_totais_volta_coerentes_duracao_e_distancia():
         hora_limite_beja=time(16, 0),
     )
 
-    assert resumo["duracao_prevista_volta_min"] == 330  # 5h30
+    assert resumo["duracao_prevista_volta_min"] == 320  # 5h20: conta desde a saída real (09:40)
     assert resumo["duracao_prevista_visitas_min"] == 80  # 45 + 35
     assert resumo["duracao_real_visitas_min"] == 45
     # Sem cálculo real de rota/distância implementado, este campo nunca é

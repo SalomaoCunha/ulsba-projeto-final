@@ -1,8 +1,9 @@
 """Retirar visitas de uma volta para ajustar o regresso a Beja.
 
-A visita retirada volta a PENDENTE (fica por agendar) e as seguintes avançam
-o tempo libertado: a duração da visita e, se a paragem ficar vazia, a
-deslocação poupada (por estrada, com o fator de correção).
+A visita retirada volta a PENDENTE (fica por agendar) e o horário das
+visitas por iniciar é refeito pela rota que sobra (Base -> paragens
+restantes -> Base, por estrada, com o fator de correção), a partir da saída
+real se já houver. Sem rota, as seguintes avançam só a duração da visita.
 """
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
@@ -11,7 +12,11 @@ import pytest
 from fastapi import HTTPException
 
 from app.routers import voltas
-from app.services.horarios_volta import VisitaAgendaItem, ajustar_por_retirada_visita
+from app.services.horarios_volta import (
+    VisitaAgendaItem,
+    ajustar_por_retirada_visita,
+    replanear_com_deslocacoes,
+)
 
 LISBOA = ZoneInfo("Europe/Lisbon")
 DIA = date(2027, 1, 2)
@@ -58,6 +63,37 @@ def test_poupanca_negativa_e_ignorada():
     assert libertado == timedelta(minutes=30)
 
 
+def test_replanear_encadeia_deslocacoes_e_mantem_duracoes():
+    paragens = [
+        [_item(1, 1, h(9, 30), h(10)), _item(2, 1, h(10), h(10, 45))],  # duas visitas no mesmo local
+        [_item(3, 2, h(11), h(11, 30))],
+    ]
+    ajustadas, regresso = replanear_com_deslocacoes(partida=h(9, 30), paragens=paragens, tempos_viagem_min=[15, 20, 25])
+    assert [(v.visita_id, v.inicio_previsto, v.fim_previsto) for v in ajustadas] == [
+        (1, h(9, 45), h(10, 15)),
+        (2, h(10, 15), h(11)),        # 45 min, mantém a duração
+        (3, h(11, 20), h(11, 50)),
+    ]
+    assert regresso == h(12, 15)
+
+
+def test_replanear_parte_do_fim_real_das_visitas_ja_feitas():
+    paragens = [
+        [_item(1, 1, h(9, 45), h(10, 15), estado="CONCLUIDA", inicio_real=h(10))],
+        [_item(2, 2, h(10, 30), h(11), estado="CANCELADA")],   # não ocupa tempo
+        [_item(3, 3, h(11), h(11, 30))],
+    ]
+    paragens[0][0].fim_real = h(10, 50)
+    ajustadas, regresso = replanear_com_deslocacoes(partida=h(9, 30), paragens=paragens, tempos_viagem_min=[15, 10, 10, 20])
+    assert [(v.visita_id, v.inicio_previsto) for v in ajustadas] == [(3, h(11, 10))]  # 10:50 + 10 + 10
+    assert regresso == h(12)
+
+
+def test_replanear_exige_um_tempo_por_troco():
+    with pytest.raises(ValueError):
+        replanear_com_deslocacoes(partida=h(9), paragens=[[_item(1, 1, h(9), h(9, 30))]], tempos_viagem_min=[10])
+
+
 # --- endpoint ----------------------------------------------------------------
 
 class Cursor:
@@ -71,16 +107,17 @@ class Cursor:
         return self.valor if isinstance(self.valor, list) else []
 
 
-def _linha(vid, ordem, paragem_id, ini, fim, estado="PLANEADA", lat=37.9, lng=-7.6, inicio_real=None):
+def _linha(vid, paragem_id, ini, fim, estado="PLANEADA", inicio_real=None, fim_real=None):
+    # local_id = paragem_id + 1000, para distinguir nos asserts.
     return {"id": vid, "estado": estado, "inicio_previsto": ini, "fim_previsto": fim,
-            "inicio_real": inicio_real, "fim_real": None, "paragem_id": paragem_id,
-            "ordem": ordem, "local_id": paragem_id, "lat": lat, "lng": lng}
+            "inicio_real": inicio_real, "fim_real": fim_real, "paragem_id": paragem_id,
+            "ordem": paragem_id, "local_id": paragem_id + 1000}
 
 
 class Conn:
-    def __init__(self, linhas, *, estado="CONFIRMADA", metodo="ENCAMINHAMENTO_EXTERNO", regresso=h(13, 30)):
-        self.volta = {"id": 10, "estado": estado, "regresso_previsto": regresso, "metodo_distancia": metodo,
-                      "distancia_estimada_km": 100.0, "tempo_deslocacao_estimado_min": 90}
+    def __init__(self, linhas, *, estado="CONFIRMADA", partida_real=None, regresso=h(13, 30)):
+        self.volta = {"id": 10, "estado": estado, "partida_prevista": h(9, 30),
+                      "partida_real": partida_real, "regresso_previsto": regresso}
         self.linhas = linhas
         self.queries = []
         self.commits = 0
@@ -88,15 +125,11 @@ class Conn:
     def execute(self, query, params=None):
         q = " ".join(query.split())
         self.queries.append((q, params))
-        if q.startswith("SELECT v.id, v.estado, v.regresso_previsto"):
+        if q.startswith("SELECT v.id, v.estado, v.partida_prevista"):
             return Cursor(self.volta)
         if q.startswith("SELECT vis.id, vis.estado, vis.inicio_previsto"):
             return Cursor(self.linhas)
-        if q.startswith("SELECT ST_Y(geom::geometry) AS lat"):
-            return Cursor({"lat": 38.016, "lng": -7.872})
-        if "FATOR_TEMPO_VIAGEM" in q:
-            return Cursor(None)
-        return Cursor()
+        return Cursor()  # FATOR_TEMPO_VIAGEM não definido -> 0,7
 
     def commit(self):
         self.commits += 1
@@ -114,71 +147,86 @@ def sem_obter(monkeypatch):
 
 
 @pytest.fixture
-def ors(monkeypatch):
-    # Com a paragem: 2 troços de 20 min/15 km; sem ela: 1 troço de 30 min/20 km.
-    def rota(pontos):
-        if len(pontos) == 3:
-            return {"distancia_km": 30.0, "duracao_min": 40.0, "geometria": [],
-                    "trocos": [{"distancia_km": 15.0, "duracao_min": 20.0}] * 2}
-        return {"distancia_km": 20.0, "duracao_min": 30.0, "geometria": [],
-                "trocos": [{"distancia_km": 20.0, "duracao_min": 30.0}]}
-    monkeypatch.setattr(voltas, "calcular_rota", rota)
+def rota(monkeypatch):
+    # Cada troço: 20 min / 10 km por estrada (14 min com o fator 0,7).
+    pedidos = []
+
+    def estimar(conn, local_ids):
+        pedidos.append(local_ids)
+        n = len(local_ids) + 1
+        return {"distancia_km": 10.0 * n, "duracao_min": 20.0 * n, "geometria": [],
+                "trocos": [{"distancia_km": 10.0, "duracao_min": 20.0}] * n}
+
+    monkeypatch.setattr(voltas, "_estimar_rota_volta", estimar)
+    return pedidos
 
 
-def test_retira_visita_e_avanca_seguintes_com_deslocacao_poupada(sem_obter, ors):
+def test_retirar_refaz_horario_pela_rota_que_sobra(sem_obter, rota):
     conn = Conn([
-        _linha(1, 1, 101, h(10), h(10, 30)),
-        _linha(2, 2, 102, h(11), h(11, 30)),
-        _linha(3, 3, 103, h(12), h(12, 30)),
+        _linha(1, 101, h(9, 30), h(10)),
+        _linha(2, 102, h(10), h(10, 30)),     # retirada
+        _linha(3, 103, h(10, 30), h(11)),
     ])
     assert voltas.retirar_visita(10, 2, conn=conn, utilizador=UTILIZADOR) == {"id": 10}
 
-    # Visita volta a pendente, sem paragem nem equipa.
-    pendente = conn.escritas("UPDATE visita SET estado = 'PENDENTE'")
-    assert pendente == [(2,)]
-    assert conn.escritas("DELETE FROM paragem") == [(102,)]
+    assert conn.escritas("UPDATE visita SET estado = 'PENDENTE'") == [(2,)]
     assert conn.escritas("INSERT INTO auditoria")[0][:3] == ("2", 3, 10)
+    assert conn.escritas("DELETE FROM paragem") == [(102,)]
+    assert rota == [[1101, 1103]]  # Base -> 101 -> 103 -> Base
 
-    # Poupança: (20 + 20) x 0,7 = 28 -> 14+14; sem paragem 30 x 0,7 = 21 -> 28 - 21 = 7 min.
-    # Libertado = 30 (visita) + 7 = 37 min.
-    assert conn.escritas("UPDATE visita SET inicio_previsto") == [(h(11, 23), h(11, 53), 3)]
-    assert conn.escritas("UPDATE volta SET regresso_previsto") == [(h(12, 53), 10)]
-    assert conn.escritas("UPDATE paragem SET distancia_desde_anterior_km") == [(20.0, 10, 3)]
-    assert conn.escritas("UPDATE volta SET distancia_estimada_km")[0] == (10.0, 7, 10)
+    # 09:30 + 14 -> visita 1 09:44-10:14, + 14 -> visita 3 10:28-10:58, + 14 -> regresso 11:12.
+    assert conn.escritas("UPDATE visita SET inicio_previsto") == [
+        (h(9, 44), h(10, 14), 1),
+        (h(10, 28), h(10, 58), 3),
+    ]
+    assert conn.escritas("UPDATE volta SET regresso_previsto") == [(h(11, 12), 10)]
+    assert conn.escritas("UPDATE volta SET distancia_estimada_km") == [(30.0, 42, 10)]
+    assert conn.escritas("UPDATE paragem SET distancia_desde_anterior_km") == [(10.0, 101), (10.0, 103)]
     assert conn.commits == 1
 
 
-def test_paragem_com_outra_visita_nao_poupa_deslocacao(sem_obter, ors):
+def test_retirar_parte_da_saida_real_e_mantem_visitas_feitas(sem_obter, rota):
     conn = Conn([
-        _linha(1, 1, 101, h(10), h(10, 30)),
-        _linha(2, 1, 101, h(10, 30), h(11)),
-        _linha(3, 2, 102, h(11, 30), h(12)),
-    ])
-    voltas.retirar_visita(10, 1, conn=conn, utilizador=UTILIZADOR)
+        _linha(1, 101, h(9, 30), h(10), estado="CONCLUIDA", inicio_real=h(14, 40), fim_real=h(15, 10)),
+        _linha(2, 102, h(10), h(10, 30)),     # retirada
+        _linha(3, 103, h(10, 30), h(11)),
+    ], estado="EM_CURSO", partida_real=h(14, 17))
+    voltas.retirar_visita(10, 2, conn=conn, utilizador=UTILIZADOR)
 
+    # A visita 1 já aconteceu: não muda; a 3 começa 14 min depois do fim real dela.
+    assert conn.escritas("UPDATE visita SET inicio_previsto") == [(h(15, 24), h(15, 54), 3)]
+    assert conn.escritas("UPDATE volta SET regresso_previsto") == [(h(16, 8), 10)]
+
+
+def test_paragem_com_outra_visita_continua_na_rota(sem_obter, rota):
+    conn = Conn([
+        _linha(1, 101, h(9, 30), h(10)),
+        _linha(2, 101, h(10), h(10, 30)),     # retirada, mas a paragem fica com a visita 1
+        _linha(3, 102, h(10, 30), h(11)),
+    ])
+    voltas.retirar_visita(10, 2, conn=conn, utilizador=UTILIZADOR)
     assert conn.escritas("DELETE FROM paragem") == []
-    assert conn.escritas("UPDATE volta SET regresso_previsto") == [(h(13), 10)]  # só os 30 min da visita
+    assert rota == [[1101, 1102]]
+
+
+def test_sem_rota_as_seguintes_avancam_so_a_duracao(sem_obter, monkeypatch):
+    monkeypatch.setattr(voltas, "_estimar_rota_volta", lambda conn, local_ids: None)
+    conn = Conn([_linha(1, 101, h(10), h(10, 30)), _linha(2, 102, h(10, 30), h(11))])
+    voltas.retirar_visita(10, 1, conn=conn, utilizador=UTILIZADOR)
+    assert conn.escritas("UPDATE visita SET inicio_previsto") == [(h(10), h(10, 30), 2)]
+    assert conn.escritas("UPDATE volta SET regresso_previsto") == [(h(13), 10)]
     assert conn.escritas("UPDATE volta SET distancia_estimada_km") == []
 
 
-def test_volta_sem_rota_por_estrada_nao_chama_ors(sem_obter, monkeypatch):
-    chamadas = []
-    monkeypatch.setattr(voltas, "calcular_rota", lambda pontos: chamadas.append(pontos))
-    conn = Conn([_linha(1, 1, 101, h(10), h(10, 30)), _linha(2, 2, 102, h(10, 30), h(11))], metodo=None)
-    voltas.retirar_visita(10, 1, conn=conn, utilizador=UTILIZADOR)
-    assert chamadas == []
-    assert conn.escritas("UPDATE visita SET inicio_previsto") == [(h(10), h(10, 30), 2)]
-
-
 @pytest.mark.parametrize("linhas, visita_id, estado_volta, codigo", [
-    ([_linha(1, 1, 101, h(10), h(10, 30)), _linha(2, 2, 102, h(11), h(11, 30))], 99, "CONFIRMADA", 404),
-    ([_linha(1, 1, 101, h(10), h(10, 30), estado="EM_CURSO", inicio_real=h(10)),
-      _linha(2, 2, 102, h(11), h(11, 30))], 1, "EM_CURSO", 409),            # já começou
-    ([_linha(1, 1, 101, h(10), h(10, 30)),
-      _linha(2, 2, 102, h(11), h(11, 30), estado="CANCELADA")], 1, "CONFIRMADA", 409),  # única ativa
-    ([_linha(1, 1, 101, h(10), h(10, 30)), _linha(2, 2, 102, h(11), h(11, 30))], 1, "CONCLUIDA", 409),
+    ([_linha(1, 101, h(10), h(10, 30)), _linha(2, 102, h(11), h(11, 30))], 99, "CONFIRMADA", 404),
+    ([_linha(1, 101, h(10), h(10, 30), estado="EM_CURSO", inicio_real=h(10)),
+      _linha(2, 102, h(11), h(11, 30))], 1, "EM_CURSO", 409),            # já começou
+    ([_linha(1, 101, h(10), h(10, 30)),
+      _linha(2, 102, h(11), h(11, 30), estado="CANCELADA")], 1, "CONFIRMADA", 409),  # única ativa
+    ([_linha(1, 101, h(10), h(10, 30)), _linha(2, 102, h(11), h(11, 30))], 1, "CONCLUIDA", 409),
 ])
-def test_recusas_nao_escrevem_nada(sem_obter, ors, linhas, visita_id, estado_volta, codigo):
+def test_recusas_nao_escrevem_nada(sem_obter, rota, linhas, visita_id, estado_volta, codigo):
     conn = Conn(linhas, estado=estado_volta)
     with pytest.raises(HTTPException) as erro:
         voltas.retirar_visita(10, visita_id, conn=conn, utilizador=UTILIZADOR)

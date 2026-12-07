@@ -6,12 +6,12 @@ Usa a mesma rota da criação (Base -> paragens pela ordem -> Base) e o mesmo
 fator de correção FATOR_TEMPO_VIAGEM. Só preenche valores em falta: não
 altera distâncias já registadas.
 
-Depois, refaz o horário previsto das voltas que ainda não começaram
-(rascunho ou agendada, sem saída real nem visitas iniciadas) para incluir as
-deslocações, como acontece nas voltas novas. Cada visita mantém a sua
-duração; o regresso a Beja pode passar a ficar comprometido, e nesse caso o
-detalhe da volta oferece "Ajustar visitas". Voltas já iniciadas ou
-concluídas mantêm o horário (é histórico).
+Depois, refaz o horário previsto das visitas por iniciar das voltas ainda
+não concluídas para incluir as deslocações, como acontece nas voltas novas:
+a partir da saída real se já houver, mantendo as visitas já feitas e a
+duração de cada visita. O regresso a Beja pode passar a ficar comprometido,
+e nesse caso o detalhe da volta oferece "Ajustar visitas". Voltas
+concluídas ou canceladas mantêm o horário (é histórico).
 
 Uso (dentro do contentor do backend):
     python scripts/recalcular_deslocacoes.py            # aplica
@@ -28,9 +28,8 @@ from psycopg.rows import dict_row
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from datetime import timedelta  # noqa: E402
-
 from app.routers.voltas import _estimar_rota_volta, _obter_fator_tempo_viagem  # noqa: E402
+from app.services.horarios_volta import VisitaAgendaItem, replanear_com_deslocacoes  # noqa: E402
 
 # O plano gratuito do ORS limita os pedidos por minuto; espaça as chamadas.
 PAUSA_ENTRE_ROTAS_S = 2
@@ -107,68 +106,61 @@ def _resumo(voltas, preenchidas, sem_rota, falhadas, dry_run):
 
 
 def reagendar_voltas_por_comecar(conn, fator: float, dry_run: bool):
+    # Voltas ainda não concluídas: o horário das visitas por iniciar é refeito
+    # pela rota (como ao criar ou retirar uma visita), a partir da saída real
+    # se já houver; as visitas já feitas mantêm o horário.
     voltas = conn.execute(
         """
-        SELECT v.id, v.partida_prevista, v.regresso_previsto
-        FROM volta v
-        WHERE v.estado IN ('RASCUNHO', 'CONFIRMADA')
-          AND v.partida_real IS NULL
-          AND v.partida_prevista IS NOT NULL
-          AND NOT EXISTS (
-              SELECT 1 FROM paragem p JOIN visita vis ON vis.paragem_id = p.id
-              WHERE p.volta_id = v.id
-                AND (vis.inicio_real IS NOT NULL OR vis.estado NOT IN ('PLANEADA', 'CANCELADA'))
-          )
-        ORDER BY v.id
+        SELECT id, partida_prevista, partida_real, regresso_previsto
+        FROM volta
+        WHERE estado IN ('RASCUNHO', 'CONFIRMADA', 'EM_CURSO') AND partida_prevista IS NOT NULL
+        ORDER BY id
         """
     ).fetchall()
 
-    print(f"\nReagendar {len(voltas)} voltas por começar:")
+    print(f"\nReagendar {len(voltas)} voltas por concluir:")
     for indice, volta in enumerate(voltas):
         if indice:
             time.sleep(PAUSA_ENTRE_ROTAS_S)
         linhas = conn.execute(
             """
-            SELECT p.id AS paragem_id, p.local_id, vis.id AS visita_id,
-                   vis.inicio_previsto, vis.fim_previsto
+            SELECT p.id AS paragem_id, p.ordem, p.local_id, vis.id AS visita_id, vis.estado::text AS estado,
+                   vis.inicio_previsto, vis.fim_previsto, vis.inicio_real, vis.fim_real
             FROM paragem p
-            JOIN visita vis ON vis.paragem_id = p.id AND vis.estado = 'PLANEADA'
+            JOIN visita vis ON vis.paragem_id = p.id AND vis.estado <> 'CANCELADA'
             WHERE p.volta_id = %s
             ORDER BY p.ordem, vis.inicio_previsto NULLS LAST, vis.id
             """,
             (volta["id"],),
         ).fetchall()
-        # Agrupa as visitas por paragem (só paragens com visitas planeadas entram na rota).
-        paragens: list[list[dict]] = []
-        for linha in linhas:
-            if not paragens or paragens[-1][0]["paragem_id"] != linha["paragem_id"]:
-                paragens.append([])
-            paragens[-1].append(linha)
-        if not paragens:
+        grupos: dict[int, list[VisitaAgendaItem]] = {}
+        locais: dict[int, int] = {}
+        for l in linhas:
+            grupos.setdefault(l["paragem_id"], []).append(VisitaAgendaItem(
+                visita_id=l["visita_id"], paragem_ordem=l["ordem"], estado=l["estado"],
+                inicio_previsto=l["inicio_previsto"], fim_previsto=l["fim_previsto"],
+                inicio_real=l["inicio_real"], fim_real=l["fim_real"],
+            ))
+            locais[l["paragem_id"]] = l["local_id"]
+        if not grupos:
             continue
 
-        rota = _estimar_rota_volta(conn, [grupo[0]["local_id"] for grupo in paragens])
+        rota = _estimar_rota_volta(conn, [locais[pid] for pid in grupos])
         if rota is None:
             print(f"  Volta {volta['id']}: sem rota, horário mantido")
             continue
         tempos = [round(t["duracao_min"] * fator) for t in rota["trocos"]]
+        ajustadas, regresso = replanear_com_deslocacoes(
+            partida=volta["partida_real"] or volta["partida_prevista"],
+            paragens=list(grupos.values()),
+            tempos_viagem_min=tempos,
+        )
 
-        # Base -> paragem 1 -> ... -> Base; cada visita mantém a duração prevista (30 min por omissão).
-        novos = []
-        instante = volta["partida_prevista"]
-        for indice_paragem, grupo in enumerate(paragens):
-            instante += timedelta(minutes=tempos[indice_paragem])
-            for visita in grupo:
-                duracao = (
-                    visita["fim_previsto"] - visita["inicio_previsto"]
-                    if visita["inicio_previsto"] and visita["fim_previsto"]
-                    else timedelta(minutes=30)
-                )
-                novos.append((instante, instante + duracao, visita["visita_id"]))
-                instante += duracao
-        regresso = instante + timedelta(minutes=tempos[-1])
-
-        if regresso == volta["regresso_previsto"]:
+        atuais = {l["visita_id"]: (l["inicio_previsto"], l["fim_previsto"]) for l in linhas}
+        mudou = regresso != volta["regresso_previsto"] or any(
+            atuais[v.visita_id] != (v.inicio_previsto, v.fim_previsto) for v in ajustadas
+        )
+        if not mudou:
             print(f"  Volta {volta['id']}: já inclui as deslocações")
             continue
         print(
@@ -178,15 +170,24 @@ def reagendar_voltas_por_comecar(conn, fator: float, dry_run: bool):
         if dry_run:
             continue
         with conn.transaction():
-            for inicio, fim, visita_id in novos:
+            for v in ajustadas:
                 conn.execute(
                     "UPDATE visita SET inicio_previsto = %s, fim_previsto = %s WHERE id = %s",
-                    (inicio, fim, visita_id),
+                    (v.inicio_previsto, v.fim_previsto, v.visita_id),
                 )
             conn.execute(
-                "UPDATE volta SET regresso_previsto = %s, tempo_deslocacao_estimado_min = %s WHERE id = %s",
-                (regresso, sum(tempos), volta["id"]),
+                """
+                UPDATE volta SET regresso_previsto = %s, tempo_deslocacao_estimado_min = %s,
+                                 distancia_estimada_km = %s, metodo_distancia = 'ENCAMINHAMENTO_EXTERNO'
+                WHERE id = %s
+                """,
+                (regresso, sum(tempos), rota["distancia_km"], volta["id"]),
             )
+            for paragem_id, troco in zip(grupos, rota["trocos"]):
+                conn.execute(
+                    "UPDATE paragem SET distancia_desde_anterior_km = %s WHERE id = %s",
+                    (troco["distancia_km"], paragem_id),
+                )
 
 
 if __name__ == "__main__":
