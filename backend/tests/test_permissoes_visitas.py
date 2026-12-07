@@ -82,8 +82,10 @@ class Cursor:
 
 
 class Conn:
-    def __init__(self, *, membro=True, permitido=True, existe=True, pendentes=True):
+    def __init__(self, *, membro=True, permitido=True, existe=True, pendentes=True, escalados=2):
         self.membro, self.permitido, self.existe, self.pendentes = membro, permitido, existe, pendentes
+        self.escalados = escalados  # profissionais em volta_profissional
+        self.participantes = 0
         self.queries = []
         self.commits = 0
 
@@ -105,8 +107,11 @@ class Conn:
         if q.startswith("SELECT id, data, estado"):
             return Cursor({"id":10,"data":date(2026,12,2),"estado":"CONFIRMADA",
                 "partida_prevista": DT0,"regresso_previsto":DT2,"partida_real":None,"regresso_real":None})
+        if q.startswith("INSERT INTO visita_participante"):
+            self.participantes += self.escalados
+            return Cursor()
         if q.startswith("SELECT count(*) AS total"):
-            return Cursor({"total": 0})
+            return Cursor({"total": self.participantes})
         return Cursor()
 
     def commit(self): self.commits += 1
@@ -202,6 +207,15 @@ def test_horas_visita_autorizadas_e_auditadas(monkeypatch):
     assert any(q.startswith("UPDATE visita SET inicio_real") and p[2] == "CONCLUIDA" for q,p in conn.queries)
     assert any(q.startswith("INSERT INTO auditoria") and p[:3] == ("visita","100",11) for q,p in conn.queries)
     assert conn.commits == 1
+
+
+def test_concluir_visita_sem_escala_devolve_409_sem_commit(monkeypatch):
+    conn=Conn(escalados=0)
+    monkeypatch.setattr(voltas,"_carregar_visitas_para_ajuste",lambda *args:[VisitaAgendaItem(visita_id=100,paragem_ordem=1,estado="PLANEADA",inicio_previsto=DT0,fim_previsto=DT2)])
+    with pytest.raises(HTTPException) as e:
+        voltas.registar_horarios_reais_visita(10,100,VisitaHorariosReaisAtualizar(inicio_real=DT0,fim_real=DT2),conn=conn,utilizador=user())
+    assert e.value.status_code == 409
+    assert conn.commits == 0
 
 
 def test_horas_volta_autorizadas_e_auditadas(monkeypatch):

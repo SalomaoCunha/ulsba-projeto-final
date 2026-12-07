@@ -913,6 +913,18 @@ def registar_horarios_reais_visita(
                     WHERE vp.volta_id = %s
                     ON CONFLICT DO NOTHING
                 """, (visita_id, volta_id))
+                part_count = conn.execute(
+                    "SELECT count(*) AS total FROM visita_participante WHERE visita_id = %s",
+                    (visita_id,),
+                ).fetchone()["total"]
+                if part_count == 0:
+                    # Volta sem profissionais escalados: a BD (ck_participacao_minima)
+                    # recusaria a conclusão com um erro genérico.
+                    conn.rollback()
+                    raise HTTPException(
+                        status_code=409,
+                        detail="A volta não tem profissionais escalados; registe a escala da volta antes de concluir a visita.",
+                    )
             novo_estado = "CONCLUIDA"
 
         elif novo_inicio_real is not None and novo_estado == "PLANEADA":

@@ -3,13 +3,23 @@
 As expressões SQL usam os aliases vis (visita) e v (volta), exclusivamente
 em queries internas. Os valores do utilizador são sempre parametrizados.
 """
+import os
+
 from fastapi import HTTPException
 
 PERFIL_EXECUCAO = "PROFISSIONAL_SAUDE"
 
+# TEMPORÁRIO — enquanto os perfis/roles não estão definidos (card "Perfis" no
+# Trello), qualquer utilizador autenticado pode registar ocorrências e
+# horários reais, para se poder testar com a conta de teste. Continuam a
+# aplicar-se as regras de estado (visita cancelada, volta em rascunho, ...)
+# e o âmbito de leitura. Para reativar a restrição ao perfil
+# PROFISSIONAL_SAUDE escalado: EXIGIR_PERMISSOES_EXECUCAO=1.
+EXIGIR_PERMISSOES_EXECUCAO = os.getenv("EXIGIR_PERMISSOES_EXECUCAO", "0") == "1"
+
 # Se há participantes efetivos, são a fonte autoritativa. Antes do primeiro
 # registo, usa-se a escala da volta (não os membros atuais da equipa).
-MEMBRO_VISITA_SQL = """
+_MEMBRO_VISITA_SQL = """
 EXISTS (
     SELECT 1 FROM profissional pr
     WHERE pr.utilizador_id = %s AND pr.ativo
@@ -26,19 +36,27 @@ EXISTS (
       )
 )
 """
-MEMBRO_VOLTA_SQL = """
+_MEMBRO_VOLTA_SQL = """
 EXISTS (SELECT 1 FROM volta_profissional vp
         JOIN profissional pr ON pr.id = vp.profissional_id
         WHERE vp.volta_id = v.id AND pr.utilizador_id = %s AND pr.ativo)
 """
+# Expressões usadas para autorizar escritas. Com a restrição desligada passam
+# a ser sempre verdadeiras, mantendo um único placeholder (o id do
+# utilizador) para não alterar a ordem dos parâmetros nas queries.
+_SEMPRE_MEMBRO_SQL = "(%s::integer IS NOT NULL)"
+MEMBRO_VISITA_SQL = _MEMBRO_VISITA_SQL if EXIGIR_PERMISSOES_EXECUCAO else _SEMPRE_MEMBRO_SQL
+MEMBRO_VOLTA_SQL = _MEMBRO_VOLTA_SQL if EXIGIR_PERMISSOES_EXECUCAO else _SEMPRE_MEMBRO_SQL
+
 # O âmbito de leitura inclui a equipa atual e a escala/participação histórica.
-LEITURA_VISITA_SQL = f"""({MEMBRO_VISITA_SQL} OR EXISTS (
+# Usa sempre a escala real, mesmo com a restrição de escrita desligada.
+LEITURA_VISITA_SQL = f"""({_MEMBRO_VISITA_SQL} OR EXISTS (
     SELECT 1 FROM profissional pr JOIN equipa_membro em ON em.profissional_id = pr.id
     WHERE pr.utilizador_id = %s AND pr.ativo AND em.valido_desde <= now()
       AND (em.valido_ate IS NULL OR em.valido_ate > now())
       AND em.equipa_id = COALESCE(vis.equipa_executante_id, v.equipa_id)
 ))"""
-LEITURA_VOLTA_SQL = f"""({MEMBRO_VOLTA_SQL} OR EXISTS (
+LEITURA_VOLTA_SQL = f"""({_MEMBRO_VOLTA_SQL} OR EXISTS (
     SELECT 1 FROM profissional pr JOIN equipa_membro em ON em.profissional_id = pr.id
     WHERE pr.utilizador_id = %s AND pr.ativo AND em.valido_desde <= now()
       AND (em.valido_ate IS NULL OR em.valido_ate > now()) AND em.equipa_id = v.equipa_id
@@ -51,11 +69,12 @@ ESTADO_HORARIOS_SQL = "vis.estado IN ('PLANEADA','EM_CURSO') AND v.estado IN ('C
 
 
 def parametros_permissao(utilizador):
-    return (utilizador["perfil"] == PERFIL_EXECUCAO, utilizador["id"])
+    perfil_permitido = utilizador["perfil"] == PERFIL_EXECUCAO or not EXIGIR_PERMISSOES_EXECUCAO
+    return (perfil_permitido, utilizador["id"])
 
 
 def exigir_perfil_execucao(utilizador):
-    if utilizador["perfil"] != PERFIL_EXECUCAO:
+    if EXIGIR_PERMISSOES_EXECUCAO and utilizador["perfil"] != PERFIL_EXECUCAO:
         raise HTTPException(403, "Apenas os profissionais de saúde da execução podem efetuar este registo.")
 
 
