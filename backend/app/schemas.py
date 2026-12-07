@@ -347,6 +347,33 @@ class VisitaAgendaResumo(BaseModel):
     pode_registar_horarios: bool = False
 
 
+class RelatorioResumo(BaseModel):
+    total_utentes: int
+    visitas_hoje: int
+    urgentes_pendentes: int
+
+
+class VisitasPorPeriodo(BaseModel):
+    periodo: date
+    total: int
+
+
+class UtentesPorPrioridade(BaseModel):
+    nivel_urgencia_id: Optional[int]
+    codigo: Optional[str]
+    designacao: str
+    cor_hex: str
+    ordem: Optional[int]
+    total: int
+
+
+class RelatorioDashboard(BaseModel):
+    agrupamento: Literal["dia", "semana", "mes"]
+    resumo: RelatorioResumo
+    visitas_por_periodo: list[VisitasPorPeriodo]
+    utentes_por_prioridade: list[UtentesPorPrioridade]
+
+
 # VoltaCriar
 # Corpo para criar uma volta: a lista de utente_ids define as visitas a
 # gerar, uma por utente, pela ordem indicada.

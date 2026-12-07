@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.db import DATABASE_URL
-from app.routers import auth, equipas, locais, niveis, ocorrencias, rotas, utentes, viaturas, voltas
+from app.routers import auth, equipas, locais, niveis, ocorrencias, relatorios, rotas, utentes, viaturas, voltas
 
 app = FastAPI(title="ULSBA — Cuidados Domiciliários API")
 
@@ -53,3 +53,4 @@ app.include_router(locais.router, prefix="/api/v1")
 app.include_router(niveis.router, prefix="/api/v1")
 app.include_router(ocorrencias.router, prefix="/api/v1")
 app.include_router(rotas.router, prefix="/api/v1")
+app.include_router(relatorios.router, prefix="/api/v1")

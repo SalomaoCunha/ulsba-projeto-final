@@ -146,8 +146,9 @@ um botão placeholder "Gerar Rota Ótima" (`BarraAcoesDashboard.tsx`).
 
 ## Relatórios
 
-Ainda não implementado. A página `/relatorios` existe no frontend como
-placeholder.
+| Método | Rota | Descrição | Perfis |
+|---|---|---|---|
+| GET | /relatorios/resumo | Resumo agregado com total de utentes não inativos, visitas não canceladas de hoje e utentes ativos urgentes com visitas pendentes/planeadas; série de visitas não canceladas por `data_inicio`, `data_fim` e `agrupamento` (`dia`, `semana`, `mes`); distribuição dos utentes não inativos por prioridade atual. As contagens de visitas respeitam o âmbito de leitura do utilizador | utilizadores autenticados |
 
 ## Utilizadores
 
@@ -166,5 +167,5 @@ Ainda não implementado (gestão de contas/perfis por um admin).
 - Editar uma volta depois de criada (mudar equipa/viatura, adicionar visita); cálculo real de distância da volta (hoje fica a `NULL`).
 - Geocodificação automática a partir da morada ao criar um local (hoje as coordenadas são só marcadas manualmente no mapa).
 - Vista de calendário por dia/semana (hoje `GET /voltas` já suporta os filtros, falta só o componente de calendário no frontend).
-- Rotas (algoritmo), relatórios e gestão de utilizadores: por implementar.
+- Rotas (algoritmo) e gestão de utilizadores: por implementar.
 - Mensagens e notificações (menu "Mensagens" e sino do mockup): fazem parte desta fase?
