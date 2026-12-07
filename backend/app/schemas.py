@@ -226,6 +226,8 @@ class ViaturaResumo(BaseModel):
     matricula: str
     designacao: Optional[str]
     tipo_motorizacao: str
+    capacidade_deposito: Optional[float] = None
+    unidade_deposito: Optional[Literal["LITROS", "KWH"]] = None
     lugares: int
     autonomia: Optional[float]
     unidade_autonomia: Optional[str]
@@ -242,6 +244,8 @@ class ViaturaCriarEditar(BaseModel):
     matricula: str
     designacao: Optional[str] = None
     tipo_motorizacao: str
+    capacidade_deposito: Optional[float] = None
+    unidade_deposito: Optional[Literal["LITROS", "KWH"]] = None
     lugares: int
     autonomia: Optional[float] = None
     unidade_autonomia: Optional[str] = None
@@ -255,6 +259,16 @@ class ViaturaCriarEditar(BaseModel):
             raise ValueError("unidade_autonomia só pode ser indicada quando autonomia é fornecida.")
         if self.autonomia is not None and self.unidade_autonomia is None:
             self.unidade_autonomia = "KM"
+        return self
+
+    @model_validator(mode="after")
+    def validar_deposito(self):
+        if self.capacidade_deposito is None and self.unidade_deposito is not None:
+            raise ValueError("unidade_deposito só pode ser indicada quando a capacidade é fornecida.")
+        if self.capacidade_deposito is not None and self.unidade_deposito is None:
+            raise ValueError("A unidade do depósito/bateria é obrigatória quando a capacidade é fornecida.")
+        if self.capacidade_deposito is not None and self.capacidade_deposito <= 0:
+            raise ValueError("A capacidade do depósito/bateria deve ser positiva.")
         return self
 
 

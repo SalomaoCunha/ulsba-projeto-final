@@ -9,6 +9,7 @@ import {
   startOfMonth,
   endOfMonth,
   endOfDay,
+  endOfWeek,
   isSameDay,
 } from 'date-fns';
 import { pt } from 'date-fns/locale';
@@ -164,13 +165,21 @@ function EventoCalendario({ event }: EventProps<EventoAgenda>) {
 // Barra de navegação customizada do calendário (substitui a toolbar padrão do
 // react-big-calendar), com apenas os botões de mês anterior/seguinte e o
 // rótulo do mês atual — não há seletor de vista porque só se usa a vista "month".
-function BarraCalendario({ label, onNavigate }: ToolbarProps<EventoAgenda>) {
+function BarraCalendario({ label, onNavigate, view, onView }: ToolbarProps<EventoAgenda>) {
   return (
-    <div className="d-flex align-items-center justify-content-center gap-3 mb-3">
+    <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+      <div className="btn-group" role="group" aria-label="Alternar vista da agenda">
+        {(['month', 'week', 'day'] as const).map((vista) => (
+          <button key={vista} type="button" className={`btn btn-sm ${view === vista ? 'btn-success' : 'btn-outline-secondary'}`} aria-pressed={view === vista} onClick={() => onView(vista)}>
+            {{ month: 'Mês', week: 'Semana', day: 'Dia' }[vista]}
+          </button>
+        ))}
+      </div>
+      <div className="d-flex align-items-center justify-content-center gap-3 ms-auto">
       <button
         type="button"
         className="btn btn-sm btn-outline-secondary"
-        aria-label="Mês anterior"
+        aria-label={view === 'day' ? 'Dia anterior' : view === 'week' ? 'Semana anterior' : 'Mês anterior'}
         style={{ minWidth: '44px', minHeight: '44px' }}
         onClick={() => onNavigate('PREV')}
       >
@@ -180,12 +189,13 @@ function BarraCalendario({ label, onNavigate }: ToolbarProps<EventoAgenda>) {
       <button
         type="button"
         className="btn btn-sm btn-outline-secondary"
-        aria-label="Mês seguinte"
+        aria-label={view === 'day' ? 'Dia seguinte' : view === 'week' ? 'Semana seguinte' : 'Mês seguinte'}
         style={{ minWidth: '44px', minHeight: '44px' }}
         onClick={() => onNavigate('NEXT')}
       >
         <i className="bi bi-chevron-right"></i>
       </button>
+      </div>
     </div>
   );
 }
@@ -244,13 +254,23 @@ const AgendaPage = () => {
   const [estadoVisita, setEstadoVisita] = useState<EstadoVisita | undefined>();
 
   const [dataAtual, setDataAtual] = useState(new Date());
+  const [vistaCalendario, setVistaCalendario] = useState<'month' | 'week' | 'day'>('month');
   const [diaSelecionado, setDiaSelecionado] = useState<Date | null>(null);
   const [mostrarFormularioNovaVolta, setMostrarFormularioNovaVolta] = useState(false);
 
   // Intervalo [início, fim] do mês atualmente visível no calendário, usado
   // como filtro de datas em todos os pedidos à API. Só muda quando o mês
   // muda (dataAtual), não a cada render.
-  const intervalo = useMemo(() => ({
+  const intervalo = useMemo(() => {
+    const inicio = vistaCalendario === 'day' ? dataAtual
+      : vistaCalendario === 'week' ? startOfWeek(dataAtual, { locale: pt })
+        : startOfMonth(dataAtual);
+    const fim = vistaCalendario === 'day' ? dataAtual
+      : vistaCalendario === 'week' ? endOfWeek(dataAtual, { locale: pt })
+        : endOfMonth(dataAtual);
+    return { dataInicio: format(inicio, 'yyyy-MM-dd'), dataFim: format(fim, 'yyyy-MM-dd') };
+  }, [dataAtual, vistaCalendario]);
+  const intervaloMes = useMemo(() => ({
     dataInicio: format(startOfMonth(dataAtual), 'yyyy-MM-dd'),
     dataFim: format(endOfMonth(dataAtual), 'yyyy-MM-dd'),
   }), [dataAtual]);
@@ -390,18 +410,18 @@ const AgendaPage = () => {
     const idDoPedido = ++pedidoMesIdRef.current;
 
     return Promise.all([
-      getVoltas(intervalo)
+      getVoltas(intervaloMes)
         .then((dados) => {
           if (idDoPedido === pedidoMesIdRef.current) setVoltasDoMes(dados);
         })
         .catch((erro) => console.error('Falha ao carregar voltas do mês:', erro)),
-      getBloqueiosViaturas(intervalo)
+      getBloqueiosViaturas(intervaloMes)
         .then((dados) => {
           if (idDoPedido === pedidoMesIdRef.current) setBloqueiosViaturas(dados);
         })
         .catch((erro) => console.error('Falha ao carregar bloqueios de viaturas:', erro)),
     ]);
-  }, [intervalo]);
+  }, [intervaloMes]);
 
   // Dispara recarregarDadosVista sempre que a vista, o mês ou algum dos
   // filtros mudar (todos esses são dependências de recarregarDadosVista).
@@ -744,7 +764,7 @@ const AgendaPage = () => {
         <section className="agenda-lista-mobile d-md-none mb-3" aria-labelledby="agenda-eventos-mobile-titulo">
           <div className="mb-2">
             <h2 id="agenda-eventos-mobile-titulo" className="h6 fw-semibold mb-1 text-capitalize">
-              Eventos de {format(dataAtual, 'MMMM yyyy', { locale: pt })}
+              Eventos {vistaCalendario === 'day' ? `de ${format(dataAtual, 'd MMMM yyyy', { locale: pt })}` : vistaCalendario === 'week' ? `da semana de ${format(startOfWeek(dataAtual, { locale: pt }), 'd MMM', { locale: pt })}` : `de ${format(dataAtual, 'MMMM yyyy', { locale: pt })}`}
             </h2>
             <p className="small text-muted mb-0">
               Toca num evento para abrir os detalhes. Usa o calendário abaixo para consultar ou planear outro dia.
@@ -832,8 +852,11 @@ const AgendaPage = () => {
             }}
             selectable
             onSelectSlot={(slot: SlotInfo) => abrirDia(slot.start)}
-            views={['month']}
+            views={['month', 'week', 'day']}
+            view={vistaCalendario}
+            onView={(view) => setVistaCalendario(view as 'month' | 'week' | 'day')}
             defaultView="month"
+            showAllEvents
             messages={MENSAGENS_PT}
             style={{ height: 'auto', minHeight: '600px' }}
           />
