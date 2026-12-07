@@ -90,12 +90,6 @@ export async function deleteProfissional(profissionalId: number): Promise<{ desa
   });
 }
 
-export async function reativarProfissional(profissionalId: number): Promise<{ reativado: boolean }> {
-  return apiFetch<{ reativado: boolean }>(`/equipas/profissionais/${profissionalId}/reativar`, {
-    method: 'POST',
-  });
-}
-
 export async function createEquipa(dados: DadosEquipa): Promise<Equipa> {
   return apiFetch<Equipa>('/equipas', {
     method: 'POST',

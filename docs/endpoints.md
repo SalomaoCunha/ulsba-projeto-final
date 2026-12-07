@@ -8,11 +8,13 @@ Perfis existentes (`perfil_utilizador`): `COORDENADOR`, `PROFISSIONAL_SAUDE`, `A
 Um coordenador pode ainda ter `vista_geral = true` (RF49), dando-lhe acesso a
 todas as equipas em vez de só às suas.
 
-> **Em aberto:** a autorização por perfil ainda não está implementada nos
-> endpoints — qualquer utilizador autenticado (token válido) pode chamar
-> qualquer rota abaixo, independentemente do `perfil`. A única restrição real
-> hoje é o âmbito por equipa (`vista_geral`) em `GET /equipas` e `GET /voltas`.
-> A coluna "Perfis" abaixo é a intenção, não o que o código impõe.
+> **Autorização:** o registo de ocorrências e horários reais é agora protegido
+> por perfil e pela escala/participantes efetivos da visita/volta. `vista_geral`
+> permite consultar, não autoriza estes registos. A leitura de ocorrências e
+> o detalhe/listagem das voltas/visitas respeitam o âmbito por equipa; o
+> administrador não recebe ocorrências clínicas. A revisão integral das
+> permissões dos restantes módulos continua em aberto; a coluna "Perfis"
+> não deve ser interpretada como prova de implementação neles.
 
 > Nomes de campos e tabelas devem coincidir com o modelo de dados
 > (ver `docs/modelo-dados.md`).
@@ -97,8 +99,8 @@ A viatura é escolhida de forma independente ao criar a volta (`POST /voltas`,
 volta; não existe `visita.viatura_id` independente nesta versão.
 
 O backend verifica também a operacionalidade e os bloqueios por data
-em `POST /voltas`, `PUT /voltas/{id}/confirmar` e na conclusão direta de um
-rascunho. A interface (`PainelConstrucaoRota`) apresenta igualmente a
+em `POST /voltas` e `PUT /voltas/{id}/confirmar`. A conclusão direta de um
+rascunho deixou de ser permitida. A interface (`PainelConstrucaoRota`) apresenta igualmente a
 disponibilidade, independentemente da equipa selecionada. As restrições de
 sobreposição entre voltas continuam a ser impostas pela BD na confirmação.
 
@@ -106,14 +108,14 @@ sobreposição entre voltas continuam a ser impostas pela BD na confirmação.
 
 | Método | Rota | Descrição | Perfis |
 |---|---|---|---|
-| GET | /voltas | Voltas num intervalo `data_inicio`/`data_fim`, filtros opcionais `equipa_id`, `viatura_id`, `profissional_id`, `estado`. Sem `vista_geral`, mostra só voltas das equipas do utilizador (RF49) | todos |
-| GET | /voltas/visitas | Visitas num intervalo `data_inicio`/`data_fim`, filtros opcionais `utente_id`, `profissional_id`, `estado` (ainda sem filtro por `equipa_id`/`viatura_id`) | todos |
+| GET | /voltas | Voltas num intervalo `data_inicio`/`data_fim`, filtros opcionais `equipa_id`, `viatura_id`, `profissional_id`, `estado`. Sem `vista_geral`, mostra voltas das equipas atuais ou da escala histórica do profissional (RF49) | todos |
+| GET | /voltas/visitas | Visitas num intervalo `data_inicio`/`data_fim`, filtros opcionais `utente_id`, `profissional_id`, `estado`; inclui `pode_registar_ocorrencias` e `pode_registar_horarios` por visita | todos |
 | POST | /voltas | Cria uma volta (data + equipa + viatura + lista de `utente_ids`): agrupa os utentes por local em paragens e cria uma visita sequencial de 30 min por utente, já com estado `PLANEADA`. Recusa (400) se o número de visitas ultrapassar a hora-limite de regresso a Beja | coordenador |
-| GET | /voltas/{id} | Detalhe completo: dados da volta + paragens aninhadas, cada uma com a sua lista de visitas (horários previstos/reais, estado, prioridade do utente) + resumo calculado (durações, distância, avisos de coerência) | todos |
+| GET | /voltas/{id} | Detalhe completo: dados da volta + paragens aninhadas, cada uma com a sua lista de visitas (horários previstos/reais, estado, prioridade do utente) + resumo calculado (durações, distância, avisos de coerência) e flags de permissão por volta/visita | utilizadores com âmbito de leitura |
 | PUT | /voltas/{id}/confirmar | Confirma uma volta em RASCUNHO (grava `confirmada_por`/`confirmada_em`, exigidos pela BD para qualquer estado seguinte). Recusa (409) se a viatura/equipa já estiver confirmada noutra volta com horário sobreposto | coordenador |
-| PUT | /voltas/{id}/concluir | Marca a volta como feita numa única chamada: confirma-a primeiro se ainda estiver em RASCUNHO, fecha com o horário previsto qualquer visita ainda não concluída/cancelada, e só depois fecha a volta | coordenador |
-| PUT | /voltas/{id}/horarios-reais | Regista a saída e/ou o regresso reais da volta; se a saída for posterior à prevista, desloca automaticamente os horários previstos seguintes e o regresso | coordenador |
-| PUT | /voltas/{id}/visitas/{visita_id}/horarios-reais | Regista o início e/ou fim reais de uma visita; propaga eventuais atrasos para as visitas seguintes da mesma volta | coordenador, profissional |
+| PUT | /voltas/{id}/concluir | Conclui uma volta confirmada/em curso apenas se todas as visitas estiverem concluídas ou canceladas; não cria horários reais nem participantes | coordenador com âmbito de leitura, profissional escalado |
+| PUT | /voltas/{id}/horarios-reais | Regista a saída e/ou o regresso reais da volta e audita o autor; mantém ajuste automático de atrasos | profissional de saúde escalado |
+| PUT | /voltas/{id}/visitas/{visita_id}/horarios-reais | Regista o início e/ou fim reais da visita em execução, audita o autor e propaga atrasos para as visitas seguintes | profissional de saúde da execução |
 | PUT | /voltas/{id}/visitas/{visita_id}/cancelar | Cancela uma visita planeada/em curso, com motivo obrigatório (RF29). Não permite cancelar uma visita já concluída ou cancelada | coordenador |
 
 Não existe ainda edição de uma volta já criada (mudar equipa/viatura,
@@ -124,8 +126,17 @@ individuais ou concluir/confirmar a volta toda.
 
 | Método | Rota | Descrição | Perfis |
 |---|---|---|---|
-| POST | /ocorrencias | Cria uma ocorrência de uma volta OU de uma visita (exatamente uma das duas). `autor_id` é sempre o utilizador autenticado, nunca vindo do pedido (RNF04) | todos |
-| GET | /ocorrencias | Lista ocorrências, filtros opcionais `volta_id`, `visita_id` | todos |
+| GET | /ocorrencias/tipos | Catálogo de tipos ativos, incluindo visibilidade padrão | autenticados |
+| POST | /ocorrencias | Cria uma ocorrência de uma volta OU de uma visita (exatamente uma). Valida tipo, texto, visibilidade e minutos de atraso; o servidor atribui `autor_id` e a BD o instante (RNF04) | profissional de saúde da execução/escala |
+| GET | /ocorrencias | Lista ocorrências, filtros opcionais `volta_id`, `visita_id`; aplica âmbito de leitura e exclui notas clínicas para administradores | utilizadores autorizados |
+
+A autorização de escrita usa `profissional.utilizador_id`, `profissional.ativo`,
+`visita_participante` (quando existem participantes) ou `volta_profissional`
+(escala registada para a volta antes da execução). Não usa a equipa atual como
+prova de participação. Ocorrências podem ser acrescentadas após a conclusão;
+horários ficam bloqueados em visitas concluídas/canceladas e voltas fechadas.
+O feedback de 02/12/2026 e os testes locais estão documentados em
+[`validacao-visitas.md`](validacao-visitas.md).
 
 ## Rotas (preparação para o algoritmo)
 

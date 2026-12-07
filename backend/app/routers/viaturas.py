@@ -23,7 +23,6 @@ def _obter_viatura(viatura_id: int, conn):
     return conn.execute(
         """
         SELECT id, matricula, designacao, tipo_motorizacao, lugares,
-               capacidade_deposito, unidade_deposito,
                autonomia, unidade_autonomia, estado,
                data_ultima_revisao, periodicidade_revisao_meses
         FROM viatura
@@ -40,7 +39,6 @@ def listar(conn=Depends(get_conn), utilizador: dict = Depends(get_current_user))
     # que são filtradas por equipa do utilizador.
     query = """
         SELECT id, matricula, designacao, tipo_motorizacao, lugares,
-               capacidade_deposito, unidade_deposito,
                autonomia, unidade_autonomia, estado,
                data_ultima_revisao, periodicidade_revisao_meses
         FROM viatura
@@ -63,11 +61,10 @@ def criar(
                 """
                 INSERT INTO viatura (
                     matricula, designacao, tipo_motorizacao, lugares,
-                    capacidade_deposito, unidade_deposito,
                     autonomia, unidade_autonomia, estado,
                     data_ultima_revisao, periodicidade_revisao_meses
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id
                 """,
                 (
@@ -75,8 +72,6 @@ def criar(
                     dados.designacao,
                     dados.tipo_motorizacao,
                     dados.lugares,
-                    dados.capacidade_deposito,
-                    dados.unidade_deposito,
                     dados.autonomia,
                     dados.unidade_autonomia,
                     dados.estado,
@@ -170,8 +165,6 @@ def editar(
                     designacao = %s,
                     tipo_motorizacao = %s,
                     lugares = %s,
-                    capacidade_deposito = %s,
-                    unidade_deposito = %s,
                     autonomia = %s,
                     unidade_autonomia = %s,
                     estado = %s,
@@ -184,8 +177,6 @@ def editar(
                     dados.designacao,
                     dados.tipo_motorizacao,
                     dados.lugares,
-                    dados.capacidade_deposito,
-                    dados.unidade_deposito,
                     dados.autonomia,
                     dados.unidade_autonomia,
                     dados.estado,

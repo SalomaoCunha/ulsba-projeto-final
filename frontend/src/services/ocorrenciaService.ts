@@ -42,3 +42,27 @@ export async function getOcorrencias(filtro: { voltaId?: number; visitaId?: numb
   const dtos = await apiFetch<OcorrenciaDTO[]>(`/ocorrencias?${parametros.toString()}`);
   return dtos.map(mapearOcorrencia);
 }
+
+export interface TipoOcorrencia {
+  id: number;
+  codigo: string;
+  designacao: string;
+  visibilidade_padrao: 'OPERACIONAL' | 'CLINICA';
+}
+
+export function getTiposOcorrencia(): Promise<TipoOcorrencia[]> {
+  return apiFetch<TipoOcorrencia[]>('/ocorrencias/tipos');
+}
+
+export function criarOcorrenciaVisita(visitaId: number, tipo: TipoOcorrencia, texto: string, minutosAtraso: number | null): Promise<{ id: number }> {
+  return apiFetch<{ id: number }>('/ocorrencias', {
+    method: 'POST',
+    body: JSON.stringify({
+      visita_id: visitaId,
+      tipo_ocorrencia_id: tipo.id,
+      visibilidade: tipo.visibilidade_padrao,
+      texto,
+      minutos_atraso: minutosAtraso,
+    }),
+  });
+}

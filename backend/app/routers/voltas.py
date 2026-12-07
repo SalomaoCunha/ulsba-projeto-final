@@ -25,6 +25,12 @@ from app.services.horarios_volta import (
     calcular_resumo_volta,
 )
 
+from app.services.permissoes_visitas import (
+    MEMBRO_VISITA_SQL, MEMBRO_VOLTA_SQL, LEITURA_VISITA_SQL, LEITURA_VOLTA_SQL,
+    ESTADO_OCORRENCIA_SQL, ESTADO_HORARIOS_SQL, parametros_permissao,
+    exigir_execucao_visita, exigir_execucao_volta,
+)
+
 router = APIRouter(prefix="/voltas", tags=["voltas"])
 
 LISBOA = ZoneInfo("Europe/Lisbon")
@@ -43,6 +49,20 @@ def _tratar_erro_bd(conn):
         conn.rollback()
         mensagem = str(erro).split("\n", 1)[0]
         raise HTTPException(status_code=400, detail=mensagem) from erro
+
+
+def _auditar_horarios_reais(conn, entidade, entidade_id, utilizador_id, inicio_anterior, fim_anterior, inicio_novo, fim_novo):
+    campos = ("partida_real", "regresso_real") if entidade == "volta" else ("inicio_real", "fim_real")
+    conn.execute("""
+        INSERT INTO auditoria (entidade, entidade_id, operacao, utilizador_id,
+                               valores_anteriores, valores_novos, motivo)
+        VALUES (%s, %s, 'UPDATE', %s,
+                jsonb_build_object(%s::text, %s::timestamptz, %s::text, %s::timestamptz),
+                jsonb_build_object(%s::text, %s::timestamptz, %s::text, %s::timestamptz),
+                'Registo de horários reais')
+    """, (entidade, str(entidade_id), utilizador_id,
+          campos[0], inicio_anterior, campos[1], fim_anterior,
+          campos[0], inicio_novo, campos[1], fim_novo))
 
 
 def _obter_hora_limite_beja(conn) -> time:
@@ -166,19 +186,11 @@ def listar(
         condicoes.append("v.estado=%s")
         parametros.append(estado)
 
-    # Scoping por permissão: sem vista_geral, só vê voltas de equipas de que
-    # é membro atual — mesmo padrão usado em equipas.listar() e em
-    # listar_visitas() abaixo.
+    # Inclui a escala histórica para que uma mudança de equipa não retire
+    # ao profissional o acesso às voltas em que efetivamente participou.
     if not utilizador["vista_geral"]:
-        condicoes.append("""
-        v.equipa_id IN (
-            SELECT em2.equipa_id
-            FROM profissional p2
-            JOIN equipa_membro em2 ON em2.profissional_id = p2.id AND em2.valido_ate IS NULL
-            WHERE p2.utilizador_id = %s
-        )
-        """)
-        parametros.append(utilizador["id"])
+        condicoes.append(LEITURA_VOLTA_SQL)
+        parametros.extend([utilizador["id"], utilizador["id"]])
 
     query = base + " WHERE " + " AND ".join(condicoes) + " ORDER BY v.partida_prevista"
     return conn.execute(query, parametros).fetchall()
@@ -202,7 +214,7 @@ def listar_visitas(
     # efeitos de filtro/scoping é sempre COALESCE(vis.equipa_executante_id,
     # v.equipa_id): usa a equipa específica da visita se existir, senão cai
     # para a equipa da volta.
-    base = """
+    base = f"""
         SELECT vis.id AS visita_id,
                v.id AS volta_id,
                v.data AS data_volta,
@@ -218,7 +230,9 @@ def listar_visitas(
                e.codigo AS equipa_codigo,
                vi.matricula AS viatura_matricula,
                l.nome AS local_nome,
-               l.morada AS local_morada
+               l.morada AS local_morada,
+               (perm.membro AND ({ESTADO_OCORRENCIA_SQL})) AS pode_registar_ocorrencias,
+               (perm.membro AND ({ESTADO_HORARIOS_SQL})) AS pode_registar_horarios
         FROM visita vis
         JOIN paragem p ON p.id = vis.paragem_id
         JOIN volta v ON v.id = p.volta_id
@@ -226,9 +240,10 @@ def listar_visitas(
         JOIN local l ON l.id = p.local_id
         LEFT JOIN equipa e ON e.id = COALESCE(vis.equipa_executante_id, v.equipa_id)
         LEFT JOIN viatura vi ON vi.id = v.viatura_id
+        CROSS JOIN LATERAL (SELECT (%s AND {MEMBRO_VISITA_SQL}) AS membro) perm
     """
     condicoes = ["v.data BETWEEN %s AND %s"]
-    parametros = [data_inicio, data_fim]
+    parametros = [*parametros_permissao(utilizador), data_inicio, data_fim]
 
     if utente_id is not None:
         condicoes.append("vis.utente_id = %s")
@@ -249,15 +264,8 @@ def listar_visitas(
         parametros.append(estado)
 
     if not utilizador["vista_geral"]:
-        condicoes.append("""
-            COALESCE(vis.equipa_executante_id, v.equipa_id) IN (
-                SELECT em2.equipa_id
-                FROM profissional p2
-                JOIN equipa_membro em2 ON em2.profissional_id = p2.id AND em2.valido_ate IS NULL
-                WHERE p2.utilizador_id = %s
-            )
-        """)
-        parametros.append(utilizador["id"])
+        condicoes.append(LEITURA_VISITA_SQL)
+        parametros.extend([utilizador["id"], utilizador["id"]])
 
     query = (
         base
@@ -503,7 +511,11 @@ def confirmar(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(
     # confirmada_em preenchidos para qualquer estado que não seja
     # RASCUNHO/CANCELADA — sem este passo, nunca é possível avançar uma
     # volta para CONFIRMADA/EM_CURSO/CONCLUIDA.
-    volta = conn.execute("SELECT estado FROM volta WHERE id = %s", (volta_id,)).fetchone()
+    ambito = "" if utilizador["vista_geral"] else f" AND {LEITURA_VOLTA_SQL}"
+    parametros = [volta_id]
+    if not utilizador["vista_geral"]:
+        parametros.extend([utilizador["id"], utilizador["id"]])
+    volta = conn.execute(f"SELECT estado FROM volta v WHERE v.id = %s {ambito} FOR UPDATE OF v", parametros).fetchone()
     if volta is None:
         raise HTTPException(status_code=404, detail="Volta não encontrada")
     if volta["estado"] != "RASCUNHO":
@@ -533,80 +545,29 @@ def confirmar(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(
     return obter(volta_id, conn, utilizador)
 
 
-def _concluir_visitas_pendentes(volta_id: int, conn) -> None:
-    # "Marcar como feita" não deve obrigar a fechar cada visita à mão
-    # primeiro: fecha aqui, com o horário previsto (assume que decorreu
-    # como planeado), qualquer visita que ainda não esteja concluída ou
-    # cancelada. Quem precisar de um horário real diferente continua a
-    # poder registá-lo antes de concluir, através do formulário da visita —
-    # isto só preenche o que ainda não foi preenchido.
-    conn.execute(
-        """
-        UPDATE visita vis
-        SET inicio_real = COALESCE(vis.inicio_real, vis.inicio_previsto),
-            fim_real = COALESCE(vis.fim_real, vis.fim_previsto),
-            estado = 'CONCLUIDA'
-        FROM paragem p
-        WHERE vis.paragem_id = p.id
-          AND p.volta_id = %s
-          AND vis.estado NOT IN ('CONCLUIDA', 'CANCELADA')
-        """,
-        (volta_id,),
-    )
-    # ck_participacao_minima (migração 0003) exige pelo menos um
-    # participante por visita concluída; usa a composição da equipa da
-    # volta para quem ainda não tinha participantes registados.
-    conn.execute(
-        """
-        INSERT INTO visita_participante (visita_id, profissional_id)
-        SELECT vis.id, vp.profissional_id
-        FROM visita vis
-        JOIN paragem p ON p.id = vis.paragem_id
-        JOIN volta_profissional vp ON vp.volta_id = p.volta_id
-        WHERE p.volta_id = %s
-          AND NOT EXISTS (SELECT 1 FROM visita_participante x WHERE x.visita_id = vis.id)
-        ON CONFLICT DO NOTHING
-        """,
-        (volta_id,),
-    )
-
-
 @router.put("/{volta_id}/concluir")
 def concluir(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
-    # Único botão para "marcar como feita": trata do que for preciso para lá
-    # chegar (confirmar se ainda estiver em rascunho, fechar visitas em
-    # falta) numa só chamada, em vez de obrigar o utilizador a saber que há
-    # 3 passos distintos antes de poder fechar a volta.
-    volta = conn.execute("SELECT estado FROM volta WHERE id = %s", (volta_id,)).fetchone()
+    # Concluir é uma operação administrativa/da tripulação, mas nunca fabrica
+    # horários reais nem participantes. Cada visita é registada antes de fechar.
+    if utilizador["perfil"] != "COORDENADOR":
+        exigir_execucao_volta(conn, utilizador, volta_id)
+    ambito = "" if utilizador["vista_geral"] else f" AND {LEITURA_VOLTA_SQL}"
+    parametros = [volta_id]
+    if not utilizador["vista_geral"]:
+        parametros.extend([utilizador["id"], utilizador["id"]])
+    volta = conn.execute(f"SELECT estado FROM volta v WHERE v.id = %s {ambito} FOR UPDATE OF v", parametros).fetchone()
     if volta is None:
-        raise HTTPException(status_code=404, detail="Volta não encontrada")
-    if volta["estado"] in ("CONCLUIDA", "CANCELADA"):
-        raise HTTPException(status_code=400, detail="Esta volta já está concluída ou cancelada.")
-
-    if volta["estado"] == "RASCUNHO":
-        detalhes = conn.execute(
-            "SELECT viatura_id, data FROM volta WHERE id = %s", (volta_id,)
-        ).fetchone()
-        if detalhes and detalhes["viatura_id"] is not None:
-            _validar_viatura_para_data(detalhes["viatura_id"], detalhes["data"], conn)
-        try:
-            conn.execute(
-                """
-                UPDATE volta
-                SET estado = 'CONFIRMADA', confirmada_por = %s, confirmada_em = now()
-                WHERE id = %s
-                """,
-                (utilizador["id"], volta_id),
-            )
-        except psycopg.Error as erro:
-            conn.rollback()
-            raise HTTPException(status_code=409, detail=_mensagem_conflito_confirmacao(erro, volta_id, conn)) from erro
-
-    _concluir_visitas_pendentes(volta_id, conn)
-
+        raise HTTPException(404, "Volta não encontrada")
+    if volta["estado"] not in ("CONFIRMADA", "EM_CURSO"):
+        raise HTTPException(409, "Só é possível concluir uma volta confirmada ou em curso.")
+    pendentes = conn.execute("""
+        SELECT EXISTS (SELECT 1 FROM visita vis JOIN paragem pa ON pa.id = vis.paragem_id
+                       WHERE pa.volta_id = %s AND vis.estado NOT IN ('CONCLUIDA','CANCELADA')) AS tem
+    """, (volta_id,)).fetchone()["tem"]
+    if pendentes:
+        raise HTTPException(409, "Registe os horários reais das visitas por um profissional autorizado ou cancele as visitas não realizadas antes de concluir a volta.")
     conn.execute("UPDATE volta SET estado = 'CONCLUIDA' WHERE id = %s", (volta_id,))
     _commit_ou_erro(conn)
-
     return obter(volta_id, conn, utilizador)
 
 
@@ -620,28 +581,33 @@ def obter(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_
     # concluir(), registar_horarios_reais_volta/visita() e
     # cancelar_visita() chamam-na diretamente no final para devolver a
     # ficha já atualizada, em vez de duplicar esta query de leitura.
+    ambito = "" if utilizador["vista_geral"] else f" AND {LEITURA_VOLTA_SQL}"
+    parametros = [*parametros_permissao(utilizador), volta_id]
+    if not utilizador["vista_geral"]:
+        parametros.extend([utilizador["id"], utilizador["id"]])
     volta = conn.execute(
-        """
+        f"""
         SELECT v.id, v.data, v.designacao, v.estado,
                v.equipa_id, e.codigo AS equipa_codigo,
                v.viatura_id, vi.matricula AS viatura_matricula,
                v.partida_prevista, v.regresso_previsto,
                v.partida_real, v.regresso_real,
                v.distancia_estimada_km, v.metodo_distancia,
-               v.distancia_real_km, v.fonte_distancia_real
+               v.distancia_real_km, v.fonte_distancia_real,
+               (%s AND {MEMBRO_VOLTA_SQL} AND v.estado IN ('CONFIRMADA','EM_CURSO')) AS pode_registar_horarios
         FROM volta v
         LEFT JOIN equipa e ON e.id = v.equipa_id
         LEFT JOIN viatura vi ON vi.id = v.viatura_id
-        WHERE v.id = %s
+        WHERE v.id = %s {ambito}
         """,
-        (volta_id,),
+        parametros,
     ).fetchone()
 
     if volta is None:
         raise HTTPException(status_code=404, detail="Volta não encontrada")
 
     linhas = conn.execute(
-        """
+        f"""
         SELECT p.id AS paragem_id, p.ordem, p.local_id,
                p.distancia_desde_anterior_km,
                l.nome AS local_nome, l.morada AS local_morada,
@@ -652,16 +618,20 @@ def obter(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_
                vis.duracao_estimada_min,
                vis.inicio_real, vis.fim_real,
                vis.duracao_real_min,
-               ficha.urgencia_designacao, ficha.urgencia_cor
+               ficha.urgencia_designacao, ficha.urgencia_cor,
+               COALESCE(perm.membro AND ({ESTADO_OCORRENCIA_SQL}), FALSE) AS pode_registar_ocorrencias,
+               COALESCE(perm.membro AND ({ESTADO_HORARIOS_SQL}), FALSE) AS pode_registar_horarios
         FROM paragem p
+        JOIN volta v ON v.id = p.volta_id
         JOIN local l ON l.id = p.local_id
         LEFT JOIN visita vis ON vis.paragem_id = p.id
         LEFT JOIN utente u ON u.id = vis.utente_id
         LEFT JOIN vw_utente_ficha ficha ON ficha.utente_id = vis.utente_id
+        CROSS JOIN LATERAL (SELECT (%s AND {MEMBRO_VISITA_SQL}) AS membro) perm
         WHERE p.volta_id = %s
         ORDER BY p.ordem, vis.inicio_previsto NULLS LAST, vis.id
         """,
-        (volta_id,),
+        (*parametros_permissao(utilizador), volta_id),
     ).fetchall()
 
     paragens = {}
@@ -693,6 +663,8 @@ def obter(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_
                 "utente_id": linha["utente_id"],
                 "utente_nome": linha["utente_nome"],
                 "visita_estado": linha["visita_estado"],
+                "pode_registar_ocorrencias": linha["pode_registar_ocorrencias"],
+                "pode_registar_horarios": linha["pode_registar_horarios"],
                 "inicio_previsto": linha["inicio_previsto"],
                 "fim_previsto": linha["fim_previsto"],
                 "duracao_estimada_min": linha.get("duracao_estimada_min"),
@@ -708,6 +680,9 @@ def obter(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_
             })
 
     lista_paragens = list(paragens.values())
+    volta["pode_concluir"] = volta["estado"] in ("CONFIRMADA", "EM_CURSO") and (
+        utilizador["perfil"] == "COORDENADOR" or volta["pode_registar_horarios"]
+    )
     hora_limite_beja = _obter_hora_limite_beja(conn)
 
     volta["paragens"] = lista_paragens
@@ -738,6 +713,8 @@ def registar_horarios_reais_volta(
     # estava CONFIRMADA, transita-a automaticamente para EM_CURSO — o
     # mesmo pedido que regista a saída real já é o "arranque" da volta, sem
     # precisar de um passo explícito separado.
+    exigir_execucao_volta(conn, utilizador, volta_id)
+
     if dados.partida_real is None and dados.regresso_real is None:
         raise HTTPException(
             status_code=400,
@@ -748,7 +725,7 @@ def registar_horarios_reais_volta(
         """
         SELECT id, data, estado, partida_prevista, regresso_previsto, partida_real, regresso_real
         FROM volta
-        WHERE id = %s
+        WHERE id = %s FOR UPDATE
         """,
         (volta_id,),
     ).fetchone()
@@ -767,6 +744,8 @@ def registar_horarios_reais_volta(
     nova_partida_real = _normalizar_dt(dados.partida_real if dados.partida_real is not None else volta["partida_real"])
     novo_regresso_real = _normalizar_dt(dados.regresso_real if dados.regresso_real is not None else volta["regresso_real"])
 
+    if novo_regresso_real is not None and nova_partida_real is None:
+        raise HTTPException(400, "Registe a saída real antes do regresso real.")
     if nova_partida_real is not None and novo_regresso_real is not None and novo_regresso_real < nova_partida_real:
         raise HTTPException(
             status_code=400,
@@ -830,6 +809,8 @@ def registar_horarios_reais_volta(
             """,
             (nova_partida_real, novo_regresso_real, novo_regresso_previsto, novo_estado, volta_id),
         )
+        _auditar_horarios_reais(conn, "volta", volta_id, utilizador["id"],
+                               volta["partida_real"], volta["regresso_real"], nova_partida_real, novo_regresso_real)
         _commit_ou_erro(conn)
 
     return obter(volta_id, conn, utilizador)
@@ -848,6 +829,8 @@ def registar_horarios_reais_visita(
     # ajustar_por_atraso_visita). Também trata, nesta única chamada, a
     # transição de estado da visita (PLANEADA -> EM_CURSO -> CONCLUIDA) e a
     # exigência de participantes mínimos antes de poder concluir.
+    exigir_execucao_visita(conn, utilizador, visita_id, volta_id=volta_id)
+
     if dados.inicio_real is None and dados.fim_real is None:
         raise HTTPException(
             status_code=400,
@@ -858,7 +841,7 @@ def registar_horarios_reais_visita(
         """
         SELECT id, data, estado, partida_prevista, regresso_previsto, partida_real, regresso_real
         FROM volta
-        WHERE id = %s
+        WHERE id = %s FOR UPDATE
         """,
         (volta_id,),
     ).fetchone()
@@ -872,6 +855,7 @@ def registar_horarios_reais_visita(
             detail=f"Só é possível registar horários reais em voltas confirmadas ou em curso (estado atual: {volta['estado']}).",
         )
 
+    exigir_execucao_visita(conn, utilizador, visita_id, volta_id=volta_id)
     visitas = _carregar_visitas_para_ajuste(volta_id, conn)
     alvo = next((v for v in visitas if v.visita_id == visita_id), None)
     if alvo is None:
@@ -919,31 +903,18 @@ def registar_horarios_reais_visita(
             ).fetchone()["total"]
 
             if part_count == 0:
-                # Sem participantes registados explicitamente, assume-se a
-                # composição da equipa da volta inteira (volta_profissional) —
-                # mesma lógica de fallback usada em _concluir_visitas_pendentes.
-                conn.execute(
-                    """
+                # Mantém a regra do modelo atual: na ausência de participantes
+                # individualizados, o registo de fim confirma a tripulação
+                # escalada como equipa executante. Se já há participantes,
+                # estes são preservados e não alargados à restante equipa.
+                conn.execute("""
                     INSERT INTO visita_participante (visita_id, profissional_id)
-                    SELECT %s, vp.profissional_id
-                    FROM volta_profissional vp
+                    SELECT %s, vp.profissional_id FROM volta_profissional vp
                     WHERE vp.volta_id = %s
                     ON CONFLICT DO NOTHING
-                    """,
-                    (visita_id, volta_id),
-                )
-                part_count = conn.execute(
-                    "SELECT count(*) AS total FROM visita_participante WHERE visita_id = %s",
-                    (visita_id,),
-                ).fetchone()["total"]
+                """, (visita_id, volta_id))
+            novo_estado = "CONCLUIDA"
 
-            if part_count > 0:
-                novo_estado = "CONCLUIDA"
-            elif novo_estado == "PLANEADA":
-                # Mesmo sem conseguir garantir participantes (ex. equipa sem
-                # membros), um fim real já registado significa, no mínimo, que
-                # a visita está em curso — não deve continuar como PLANEADA.
-                novo_estado = "EM_CURSO"
         elif novo_inicio_real is not None and novo_estado == "PLANEADA":
             # Só o início real foi registado (ainda sem fim) — a visita passa a
             # EM_CURSO; ck_participacao_minima só se aplica a CONCLUIDA, por
@@ -969,6 +940,8 @@ def registar_horarios_reais_visita(
                 (ajuste.novo_regresso_previsto, volta_id),
             )
 
+        _auditar_horarios_reais(conn, "visita", visita_id, utilizador["id"],
+                               alvo.inicio_real, alvo.fim_real, novo_inicio_real, novo_fim_real)
         _commit_ou_erro(conn)
 
     return obter(volta_id, conn, utilizador)
@@ -986,6 +959,12 @@ def cancelar_visita(
     # obrigatório — não ajusta horários de outras visitas: uma visita
     # cancelada simplesmente deixa de contar para os cálculos do resumo
     # (ver calcular_resumo_volta, que ignora visitas CANCELADA).
+    ambito = "" if utilizador["vista_geral"] else f" AND {LEITURA_VOLTA_SQL}"
+    parametros = [volta_id]
+    if not utilizador["vista_geral"]:
+        parametros.extend([utilizador["id"], utilizador["id"]])
+    if conn.execute(f"SELECT id FROM volta v WHERE v.id = %s {ambito} FOR UPDATE OF v", parametros).fetchone() is None:
+        raise HTTPException(404, "Volta não encontrada.")
     visita = conn.execute(
         """
         SELECT vis.id, vis.estado

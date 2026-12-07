@@ -26,6 +26,8 @@ interface VoltaDTO {
   regresso_previsto: string | null;
   partida_real?: string | null;
   regresso_real?: string | null;
+  pode_registar_horarios?: boolean;
+  pode_concluir?: boolean;
 }
 
 // Forma real (snake_case) de uma linha da "agenda" de visitas — junta dados da visita,
@@ -39,6 +41,8 @@ interface VisitaAgendaDTO {
   utente_nome: string;
   utente_numero: string;
   visita_estado: string;
+  pode_registar_ocorrencias?: boolean;
+  pode_registar_horarios?: boolean;
   inicio_previsto: string | null;
   fim_previsto: string | null;
   inicio_real: string | null;
@@ -73,6 +77,8 @@ interface VisitaDetalheDTO {
   utente_id: number;
   utente_nome: string;
   visita_estado: string;
+  pode_registar_ocorrencias?: boolean;
+  pode_registar_horarios?: boolean;
   inicio_previsto: string | null;
   fim_previsto: string | null;
   duracao_estimada_min?: number | null;
@@ -119,6 +125,8 @@ function mapearVolta(dto: VoltaDTO): Volta {
     regressoPrevisto: dto.regresso_previsto,
     partidaReal: dto.partida_real ?? null,
     regressoReal: dto.regresso_real ?? null,
+    podeRegistarHorarios: dto.pode_registar_horarios === true,
+    podeConcluir: dto.pode_concluir === true,
   };
 }
 
@@ -161,6 +169,8 @@ function mapearVoltaDetalhe(dto: VoltaDetalheDTO): VoltaDetalhe {
         utenteId: v.utente_id,
         utenteNome: v.utente_nome,
         visitaEstado: v.visita_estado,
+        podeRegistarOcorrencias: v.pode_registar_ocorrencias === true,
+        podeRegistarHorarios: v.pode_registar_horarios === true,
         inicioPrevisto: v.inicio_previsto,
         fimPrevisto: v.fim_previsto,
         duracaoEstimadaMin: v.duracao_estimada_min ?? null,
@@ -186,6 +196,8 @@ function mapearVisitaAgenda(dto: VisitaAgendaDTO): VisitaAgenda {
     utenteNome: dto.utente_nome,
     utenteNumero: dto.utente_numero,
     visitaEstado: dto.visita_estado as EstadoVisita,
+    podeRegistarOcorrencias: dto.pode_registar_ocorrencias === true,
+    podeRegistarHorarios: dto.pode_registar_horarios === true,
     inicioPrevisto: dto.inicio_previsto,
     fimPrevisto: dto.fim_previsto,
     inicioReal: dto.inicio_real,
