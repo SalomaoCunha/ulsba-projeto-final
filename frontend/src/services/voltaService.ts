@@ -88,6 +88,8 @@ interface VisitaDetalheDTO {
   duracao_real_min?: number | null;
   urgencia_designacao: string | null;
   urgencia_cor: string | null;
+  urgencia_ordem?: number | null;
+  ultima_visita?: string | null;
 }
 
 // Forma real (snake_case) de uma paragem (local físico) dentro do detalhe de uma volta.
@@ -181,6 +183,8 @@ function mapearVoltaDetalhe(dto: VoltaDetalheDTO): VoltaDetalhe {
         duracaoRealMin: v.duracao_real_min ?? null,
         urgenciaDesignacao: v.urgencia_designacao,
         urgenciaCor: v.urgencia_cor,
+        urgenciaOrdem: v.urgencia_ordem ?? null,
+        ultimaVisita: v.ultima_visita ?? null,
       })),
     })),
     resumo: mapearResumo(dto.resumo),
@@ -340,6 +344,15 @@ export async function cancelarVisita(
   const dto = await apiFetch<VoltaDetalheDTO>(`/voltas/${voltaId}/visitas/${visitaId}/cancelar`, {
     method: 'PUT',
     body: JSON.stringify({ motivo }),
+  });
+  return mapearVoltaDetalhe(dto);
+}
+
+// Retira uma visita ainda não iniciada da volta para ajustar o regresso a Beja.
+// A visita volta a pendente (fica por agendar) e as seguintes avançam o tempo libertado.
+export async function retirarVisita(voltaId: number, visitaId: number): Promise<VoltaDetalhe> {
+  const dto = await apiFetch<VoltaDetalheDTO>(`/voltas/${voltaId}/visitas/${visitaId}/retirar`, {
+    method: 'POST',
   });
   return mapearVoltaDetalhe(dto);
 }

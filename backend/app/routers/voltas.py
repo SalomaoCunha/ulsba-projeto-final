@@ -22,6 +22,7 @@ from app.services.horarios_volta import (
     _garantir_tz,
     ajustar_por_atraso_saida,
     ajustar_por_atraso_visita,
+    ajustar_por_retirada_visita,
     calcular_resumo_volta,
     planear_horarios_volta,
 )
@@ -503,6 +504,27 @@ def criar(dados: VoltaCriar, conn=Depends(get_conn), utilizador: dict = Depends(
         ).fetchone()["id"]
 
         for utente_id, (inicio_visita, fim_visita) in zip(utente_ids, horarios[indice]):
+            # Se o utente tem uma visita PENDENTE (ex.: retirada de outra
+            # volta para ajustar o regresso a Beja), é essa que fica agendada
+            # aqui, em vez de se criar outra e deixar a pendente esquecida.
+            reaproveitada = conn.execute(
+                """
+                UPDATE visita
+                SET paragem_id = %s, equipa_executante_id = %s, estado = 'PLANEADA',
+                    inicio_previsto = %s, fim_previsto = %s
+                WHERE id = (
+                    SELECT id FROM visita
+                    WHERE utente_id = %s AND estado = 'PENDENTE'
+                    ORDER BY criada_em, id
+                    LIMIT 1
+                    FOR UPDATE
+                )
+                RETURNING id
+                """,
+                (paragem_id, dados.equipa_id, inicio_visita, fim_visita, utente_id),
+            ).fetchone()
+            if reaproveitada is not None:
+                continue
             conn.execute(
                 """
                 INSERT INTO visita (utente_id, paragem_id, equipa_executante_id, estado, inicio_previsto, fim_previsto, criada_por)
@@ -694,7 +716,7 @@ def obter(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_
                vis.duracao_estimada_min,
                vis.inicio_real, vis.fim_real,
                vis.duracao_real_min,
-               ficha.urgencia_designacao, ficha.urgencia_cor,
+               ficha.urgencia_designacao, ficha.urgencia_cor, ficha.urgencia_ordem, ficha.ultima_visita,
                COALESCE(perm.membro AND ({ESTADO_OCORRENCIA_SQL}), FALSE) AS pode_registar_ocorrencias,
                COALESCE(perm.membro AND ({ESTADO_HORARIOS_SQL}), FALSE) AS pode_registar_horarios
         FROM paragem p
@@ -753,6 +775,8 @@ def obter(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_
                 ),
                 "urgencia_designacao": linha["urgencia_designacao"],
                 "urgencia_cor": linha["urgencia_cor"],
+                "urgencia_ordem": linha.get("urgencia_ordem"),
+                "ultima_visita": linha.get("ultima_visita"),
             })
 
     lista_paragens = list(paragens.values())
@@ -1082,5 +1106,177 @@ def cancelar_visita(
     # — cancelar a última visita ativa dessas volta só é detetado aqui, no
     # commit, daí usar o mesmo _commit_ou_erro das outras transições de estado.
     _commit_ou_erro(conn)
+
+    return obter(volta_id, conn, utilizador)
+
+def _poupanca_deslocacao_ao_saltar(conn, anterior, removida, seguinte) -> Optional[dict]:
+    # Deixar de passar pela paragem `removida` (entre `anterior` e
+    # `seguinte`, pontos (lat, lng)) poupa: (anterior->removida + removida->
+    # seguinte) - (anterior->seguinte). Calculado por estrada (ORS), com o
+    # mesmo fator de correção do planeamento. None se o ORS falhar.
+    try:
+        com_paragem = calcular_rota([anterior, removida, seguinte])
+        sem_paragem = calcular_rota([anterior, seguinte])
+    except RotaIndisponivel:
+        return None
+    fator = _obter_fator_tempo_viagem(conn)
+    tempo_com = sum(round(t["duracao_min"] * fator) for t in com_paragem["trocos"])
+    tempo_sem = round(sem_paragem["trocos"][0]["duracao_min"] * fator)
+    return {
+        "tempo_min": max(tempo_com - tempo_sem, 0),
+        "distancia_km": max(com_paragem["distancia_km"] - sem_paragem["distancia_km"], 0),
+        "nova_distancia_troco_km": sem_paragem["trocos"][0]["distancia_km"],
+    }
+
+
+@router.post("/{volta_id}/visitas/{visita_id}/retirar")
+def retirar_visita(
+    volta_id: int,
+    visita_id: int,
+    conn=Depends(get_conn),
+    utilizador: dict = Depends(get_current_user),
+):
+    # Retira uma visita ainda por iniciar da volta, para ajustar o regresso
+    # a Beja (feedback da Prof. Teresa). Ao contrário de cancelar, a visita
+    # não fica como "não realizada": volta a PENDENTE (sem paragem nem
+    # equipa, RF23) e o utente fica de novo por agendar noutra volta/dia.
+    # As visitas seguintes e o regresso previsto avançam o tempo libertado.
+    ambito = "" if utilizador["vista_geral"] else f" AND {LEITURA_VOLTA_SQL}"
+    parametros = [volta_id]
+    if not utilizador["vista_geral"]:
+        parametros.extend([utilizador["id"], utilizador["id"]])
+    volta = conn.execute(
+        f"""
+        SELECT v.id, v.estado, v.regresso_previsto, v.metodo_distancia,
+               v.distancia_estimada_km, v.tempo_deslocacao_estimado_min
+        FROM volta v WHERE v.id = %s {ambito} FOR UPDATE OF v
+        """,
+        parametros,
+    ).fetchone()
+    if volta is None:
+        raise HTTPException(404, "Volta não encontrada.")
+    if volta["estado"] not in ("RASCUNHO", "CONFIRMADA", "EM_CURSO"):
+        raise HTTPException(409, "Só é possível retirar visitas de uma volta ainda não concluída nem cancelada.")
+
+    linhas = conn.execute(
+        """
+        SELECT vis.id, vis.estado, vis.inicio_previsto, vis.fim_previsto,
+               vis.inicio_real, vis.fim_real, vis.paragem_id,
+               p.ordem, p.local_id,
+               ST_Y(l.geom::geometry) AS lat, ST_X(l.geom::geometry) AS lng
+        FROM visita vis
+        JOIN paragem p ON p.id = vis.paragem_id
+        JOIN local l ON l.id = p.local_id
+        WHERE p.volta_id = %s
+        ORDER BY p.ordem, vis.inicio_previsto, vis.id
+        """,
+        (volta_id,),
+    ).fetchall()
+    alvo = next((l for l in linhas if l["id"] == visita_id), None)
+    if alvo is None:
+        raise HTTPException(404, "Visita não encontrada nesta volta.")
+    if alvo["estado"] != "PLANEADA" or alvo["inicio_real"] is not None:
+        raise HTTPException(409, "Só é possível retirar visitas planeadas que ainda não começaram.")
+    ativas = [l for l in linhas if l["estado"] != "CANCELADA"]
+    if len(ativas) <= 1:
+        raise HTTPException(409, "É a única visita da volta: cancele a volta em vez de retirar a visita.")
+
+    # A paragem só deixa de ser visitada se não tiver mais visitas ativas.
+    paragem_fica_vazia = not any(
+        l["paragem_id"] == alvo["paragem_id"] and l["id"] != visita_id for l in ativas
+    )
+
+    # Deslocação poupada: só se aplica quando o horário foi planeado com
+    # tempos de deslocação (voltas criadas com rota por estrada).
+    poupanca = None
+    if paragem_fica_vazia and volta["metodo_distancia"] == "ENCAMINHAMENTO_EXTERNO":
+        base = conn.execute(
+            """
+            SELECT ST_Y(geom::geometry) AS lat, ST_X(geom::geometry) AS lng
+            FROM local WHERE tipo = 'BASE' AND geom IS NOT NULL ORDER BY id LIMIT 1
+            """
+        ).fetchone()
+        # Paragens adjacentes que continuam a ser visitadas (ou a base).
+        paragens_ativas: dict[int, tuple] = {}
+        for l in ativas:
+            paragens_ativas.setdefault(l["ordem"], (l["lat"], l["lng"]))
+        ordens = sorted(paragens_ativas)
+        posicao = ordens.index(alvo["ordem"])
+        ponto_base = (base["lat"], base["lng"]) if base else None
+        anterior = paragens_ativas[ordens[posicao - 1]] if posicao > 0 else ponto_base
+        seguinte = paragens_ativas[ordens[posicao + 1]] if posicao + 1 < len(ordens) else ponto_base
+        removida = (alvo["lat"], alvo["lng"])
+        if anterior and seguinte and None not in (*anterior, *removida, *seguinte):
+            poupanca = _poupanca_deslocacao_ao_saltar(conn, anterior, removida, seguinte)
+            if poupanca is not None and posicao + 1 < len(ordens):
+                poupanca["ordem_seguinte"] = ordens[posicao + 1]
+
+    visitas = [
+        VisitaAgendaItem(
+            visita_id=l["id"], paragem_ordem=l["ordem"], estado=l["estado"],
+            inicio_previsto=l["inicio_previsto"], fim_previsto=l["fim_previsto"],
+            inicio_real=l["inicio_real"], fim_real=l["fim_real"],
+        )
+        for l in linhas
+    ]
+    ajustadas, libertado = ajustar_por_retirada_visita(
+        visitas=visitas,
+        visita_id=visita_id,
+        poupanca_deslocacao_min=poupanca["tempo_min"] if poupanca else 0,
+    )
+
+    with _tratar_erro_bd(conn):
+        conn.execute(
+            """
+            UPDATE visita
+            SET estado = 'PENDENTE', paragem_id = NULL, equipa_executante_id = NULL,
+                inicio_previsto = NULL, fim_previsto = NULL
+            WHERE id = %s
+            """,
+            (visita_id,),
+        )
+        conn.execute(
+            """
+            INSERT INTO auditoria (entidade, entidade_id, operacao, utilizador_id,
+                                   valores_anteriores, valores_novos, motivo)
+            VALUES ('visita', %s, 'UPDATE', %s,
+                    jsonb_build_object('estado', 'PLANEADA', 'volta_id', %s::integer, 'paragem_id', %s::integer,
+                                       'inicio_previsto', %s::timestamptz, 'fim_previsto', %s::timestamptz),
+                    jsonb_build_object('estado', 'PENDENTE'),
+                    'Retirada da volta para ajustar o regresso a Beja')
+            """,
+            (str(visita_id), utilizador["id"], volta_id, alvo["paragem_id"],
+             alvo["inicio_previsto"], alvo["fim_previsto"]),
+        )
+        if not any(l["paragem_id"] == alvo["paragem_id"] and l["id"] != visita_id for l in linhas):
+            # Paragem sem nenhuma visita (nem cancelada): deixa de existir.
+            conn.execute("DELETE FROM paragem WHERE id = %s", (alvo["paragem_id"],))
+        for v in ajustadas:
+            conn.execute(
+                "UPDATE visita SET inicio_previsto = %s, fim_previsto = %s WHERE id = %s",
+                (v.inicio_previsto, v.fim_previsto, v.visita_id),
+            )
+        if volta["regresso_previsto"] is not None:
+            conn.execute(
+                "UPDATE volta SET regresso_previsto = %s WHERE id = %s",
+                (volta["regresso_previsto"] - libertado, volta_id),
+            )
+        if poupanca is not None:
+            # A paragem seguinte passa a vir diretamente da anterior.
+            if "ordem_seguinte" in poupanca:
+                conn.execute(
+                    "UPDATE paragem SET distancia_desde_anterior_km = %s WHERE volta_id = %s AND ordem = %s",
+                    (poupanca["nova_distancia_troco_km"], volta_id, poupanca["ordem_seguinte"]),
+                )
+            conn.execute(
+                """
+                UPDATE volta
+                SET distancia_estimada_km = GREATEST(distancia_estimada_km - %s, 0),
+                    tempo_deslocacao_estimado_min = GREATEST(tempo_deslocacao_estimado_min - %s, 0)
+                WHERE id = %s
+                """,
+                (poupanca["distancia_km"], poupanca["tempo_min"], volta_id),
+            )
+        _commit_ou_erro(conn)
 
     return obter(volta_id, conn, utilizador)

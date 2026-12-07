@@ -94,6 +94,10 @@ export interface VisitaDetalhe {
   duracaoRealMin?: number | null;
   urgenciaDesignacao: string | null;
   urgenciaCor: string | null;
+  // Ordem clínica do nível de urgência (1 = mais urgente).
+  urgenciaOrdem?: number | null;
+  // Fim da última visita concluída ao utente; null = sem visitas.
+  ultimaVisita?: string | null;
 }
 
 // Paragem (local físico) do percurso de uma volta; pode ter mais do que uma visita

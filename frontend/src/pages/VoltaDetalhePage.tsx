@@ -14,6 +14,7 @@ import { LABEL_ESTADO_VISITA, COR_ESTADO_VISITA } from '../config/estadoVisita';
 import EcraCarregamento from '../components/EcraCarregamento';
 import MapaPercursoVolta from '../components/MapaPercursoVolta';
 import ModalConfirmacao from '../components/ModalConfirmacao';
+import ModalAjustarRegresso from '../components/ModalAjustarRegresso';
 import OcorrenciasVisita from '../components/OcorrenciasVisita';
 import { formatarHora } from '../utils/formatarHora';
 
@@ -91,6 +92,9 @@ const VoltaDetalhePage = () => {
   const [visitaParaCancelar, setVisitaParaCancelar] = useState<VisitaComLocal | null>(null);
   const [motivoCancelamento, setMotivoCancelamento] = useState('');
   const [aCancelarVisita, setACancelarVisita] = useState(false);
+
+  // Modal para retirar visitas quando o regresso a Beja fica comprometido.
+  const [ajustarRegressoAberto, setAjustarRegressoAberto] = useState(false);
 
   // Carrega o detalhe completo da volta pelo id da rota. Ao chegar, inicializa
   // os inputs de horário real da volta a partir dos valores já guardados e
@@ -388,9 +392,19 @@ const VoltaDetalhePage = () => {
           {resumo?.comprometeRegressoBeja && resumo.avisoRegressoBeja && (
             <div className="alert alert-warning d-flex align-items-center gap-2 py-2 px-3 small mb-3" role="alert">
               <i className="bi bi-exclamation-triangle-fill fs-6 flex-shrink-0"></i>
-              <div>
+              <div className="flex-grow-1">
                 <strong>Regresso a Beja comprometido:</strong> {resumo.avisoRegressoBeja}
               </div>
+              {['RASCUNHO', 'CONFIRMADA', 'EM_CURSO'].includes(volta.estado) && (
+                <button
+                  type="button"
+                  className="btn btn-warning btn-sm flex-shrink-0 d-print-none"
+                  onClick={() => setAjustarRegressoAberto(true)}
+                >
+                  <i className="bi bi-sliders me-1"></i>
+                  Ajustar visitas
+                </button>
+              )}
             </div>
           )}
 
@@ -767,6 +781,20 @@ const VoltaDetalhePage = () => {
           onChange={(e) => setMotivoCancelamento(e.target.value)}
         />
       </ModalConfirmacao>
+
+      <ModalAjustarRegresso
+        aberto={ajustarRegressoAberto}
+        volta={volta}
+        onFechar={() => setAjustarRegressoAberto(false)}
+        onAtualizada={(atualizada, utenteNome) => {
+          setVolta(atualizada);
+          setMensagemErro(null);
+          setMensagemSucesso(`Visita de ${utenteNome} retirada da volta; fica pendente para agendar.`);
+          if (visitaSelecionadaId !== null && !atualizada.paragens.some((p) => p.visitas.some((v) => v.visitaId === visitaSelecionadaId))) {
+            setVisitaSelecionadaId(null);
+          }
+        }}
+      />
     </div>
   );
 };

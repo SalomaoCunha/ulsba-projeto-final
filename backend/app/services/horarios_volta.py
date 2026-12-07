@@ -364,6 +364,54 @@ def ajustar_por_atraso_visita(
     )
 
 
+def ajustar_por_retirada_visita(
+    *,
+    visitas: Iterable[VisitaAgendaItem],
+    visita_id: int,
+    poupanca_deslocacao_min: float = 0,
+) -> tuple[list[VisitaAgendaItem], timedelta]:
+    """
+    Retirar uma visita da volta (para ajustar o regresso a Beja) liberta o
+    tempo dessa visita e, se a paragem ficar vazia, a deslocação poupada ao
+    deixar de passar por lá. As visitas seguintes ainda por iniciar avançam
+    esse tempo, mantendo os intervalos entre elas (deslocações).
+
+    Devolve (visitas seguintes com o novo horário, tempo libertado), que é
+    também quanto o regresso previsto avança.
+    """
+    ordenadas = _ordenar_visitas(visitas)
+    indice_alvo = next((i for i, v in enumerate(ordenadas) if v.visita_id == visita_id), None)
+    if indice_alvo is None:
+        raise ValueError("Visita não encontrada nesta volta.")
+    alvo = ordenadas[indice_alvo]
+    ini_alvo = _garantir_tz(alvo.inicio_previsto)
+    fim_alvo = _garantir_tz(alvo.fim_previsto)
+    if ini_alvo is None or fim_alvo is None:
+        raise ValueError("A visita não tem horário previsto.")
+
+    libertado = (fim_alvo - ini_alvo) + timedelta(minutes=max(poupanca_deslocacao_min, 0))
+
+    ajustadas: list[VisitaAgendaItem] = []
+    for v in ordenadas[indice_alvo + 1:]:
+        ini = _garantir_tz(v.inicio_previsto)
+        fim = _garantir_tz(v.fim_previsto)
+        # Visitas já iniciadas/fechadas mantêm o horário (já aconteceram).
+        if v.estado in ESTADOS_VISITA_TERMINAIS or v.inicio_real is not None or v.fim_real is not None:
+            continue
+        if ini is None or fim is None:
+            continue
+        ajustadas.append(
+            VisitaAgendaItem(
+                visita_id=v.visita_id,
+                paragem_ordem=v.paragem_ordem,
+                estado=v.estado,
+                inicio_previsto=ini - libertado,
+                fim_previsto=fim - libertado,
+            )
+        )
+    return ajustadas, libertado
+
+
 def planear_horarios_volta(
     *,
     partida: datetime,
