@@ -128,3 +128,148 @@ def test_criar_volta_continua_a_recusar_visitas_que_ultrapassam_hora_limite():
         )
     assert exc.value.status_code == 400
     assert not any(texto.startswith("INSERT INTO VOLTA (") for texto, _ in conn.queries)
+
+
+# --- Deslocações por estrada (OpenRouteService) ------------------------------
+# Feedback da Prof. Teresa: a duração prevista da volta tem de contar com o
+# tempo de deslocação, não só com as visitas encadeadas.
+
+from app.services.horarios_volta import planear_horarios_volta  # noqa: E402
+from app.services.rotas_ors import RotaIndisponivel  # noqa: E402
+
+
+class ConnComLocais(ConnFicticia):
+    """Acrescenta a base e as coordenadas dos locais, e um fator configurável."""
+
+    def __init__(self, *, utentes, locais, fator=None):
+        super().__init__(utentes=utentes)
+        self.locais = locais
+        self.fator = fator
+
+    def execute(self, query, params=None):
+        texto = " ".join(query.split()).upper()
+        if texto.startswith("SELECT ID, TIPO::TEXT AS TIPO"):
+            self.queries.append((texto, params))
+            return Cursor(self.locais)
+        if "FATOR_TEMPO_VIAGEM" in texto:
+            self.queries.append((texto, params))
+            return Cursor({"valor": self.fator} if self.fator is not None else None)
+        return super().execute(query, params)
+
+
+LOCAIS = [
+    {"id": 1, "tipo": "DOMICILIO", "lat": 37.944, "lng": -7.597},
+    {"id": 2, "tipo": "LAR", "lat": 37.65, "lng": -7.66},
+    {"id": 28, "tipo": "BASE", "lat": 38.016, "lng": -7.872},
+]
+
+
+def _rota(*trocos):
+    # trocos = [(km, min ORS), ...]
+    return {
+        "distancia_km": round(sum(km for km, _ in trocos), 2),
+        "duracao_min": sum(m for _, m in trocos),
+        "trocos": [{"distancia_km": km, "duracao_min": m} for km, m in trocos],
+        "geometria": [],
+    }
+
+
+def _insert(conn, prefixo):
+    return [params for texto, params in conn.queries if texto.startswith(prefixo)]
+
+
+def test_horarios_incluem_deslocacao_com_fator(monkeypatch):
+    # Base -> Serpa (33 min ORS) -> Mértola (40) -> Base (50); fator 0,7.
+    pontos_enviados = []
+
+    def rota_falsa(pontos):
+        pontos_enviados.extend(pontos)
+        return _rota((29.95, 33.0), (30.0, 40.0), (55.0, 50.0))
+
+    monkeypatch.setattr(voltas, "calcular_rota", rota_falsa)
+    conn = ConnComLocais(utentes=[{"id": 1, "local_id": 1}, {"id": 2, "local_id": 2}], locais=LOCAIS)
+
+    voltas.criar(VoltaCriar(data=DIA, equipa_id=1, viatura_id=1, utente_ids=[1, 2]), conn=conn, utilizador={"id": 7})
+
+    # Rota parte e regressa à base, pela ordem das paragens.
+    assert pontos_enviados == [(38.016, -7.872), (37.944, -7.597), (37.65, -7.66), (38.016, -7.872)]
+
+    volta = _insert(conn, "INSERT INTO VOLTA (")[0]
+    # 09:30 + 23 (33x0,7) + 30 visita + 28 (40x0,7) + 30 visita + 35 (50x0,7) = 11:56
+    assert volta[4] == _dt_lisboa(11, 56)
+    assert volta[6:] == (114.95, "ENCAMINHAMENTO_EXTERNO", 86)  # 23 + 28 + 35
+
+    visitas = _insert(conn, "INSERT INTO VISITA")
+    assert (visitas[0][3], visitas[0][4]) == (_dt_lisboa(9, 53), _dt_lisboa(10, 23))
+    assert (visitas[1][3], visitas[1][4]) == (_dt_lisboa(10, 51), _dt_lisboa(11, 21))
+
+    paragens = _insert(conn, "INSERT INTO PARAGEM")
+    assert [p[3] for p in paragens] == [29.95, 30.0]
+
+
+def test_fator_configurado_em_parametro_sistema(monkeypatch):
+    monkeypatch.setattr(voltas, "calcular_rota", lambda pontos: _rota((30.0, 30.0), (30.0, 30.0)))
+    conn = ConnComLocais(utentes=[{"id": 1, "local_id": 1}], locais=LOCAIS, fator="1")
+
+    voltas.criar(VoltaCriar(data=DIA, equipa_id=1, viatura_id=1, utente_ids=[1]), conn=conn, utilizador={"id": 7})
+
+    volta = _insert(conn, "INSERT INTO VOLTA (")[0]
+    assert volta[4] == _dt_lisboa(11, 0)  # 09:30 + 30 + 30 + 30, sem correção
+    assert volta[8] == 60
+
+
+def test_ors_indisponivel_cria_volta_sem_deslocacao(monkeypatch):
+    def rota_falha(pontos):
+        raise RotaIndisponivel("teste")
+
+    monkeypatch.setattr(voltas, "calcular_rota", rota_falha)
+    conn = ConnComLocais(utentes=[{"id": 1, "local_id": 1}], locais=LOCAIS)
+
+    voltas.criar(VoltaCriar(data=DIA, equipa_id=1, viatura_id=1, utente_ids=[1]), conn=conn, utilizador={"id": 7})
+
+    volta = _insert(conn, "INSERT INTO VOLTA (")[0]
+    assert volta[4] == _dt_lisboa(10, 0)
+    assert volta[6:] == (None, None, None)  # distância e método juntos (constraint)
+
+
+def test_local_sem_coordenadas_nao_chama_ors(monkeypatch):
+    chamadas = []
+    monkeypatch.setattr(voltas, "calcular_rota", lambda pontos: chamadas.append(pontos))
+    sem_coords = [l for l in LOCAIS if l["id"] != 2]
+    conn = ConnComLocais(utentes=[{"id": 1, "local_id": 1}, {"id": 2, "local_id": 2}], locais=sem_coords)
+
+    voltas.criar(VoltaCriar(data=DIA, equipa_id=1, viatura_id=1, utente_ids=[1, 2]), conn=conn, utilizador={"id": 7})
+
+    assert chamadas == []
+    assert _insert(conn, "INSERT INTO VOLTA (")[0][4] == _dt_lisboa(10, 30)
+
+
+def test_deslocacao_conta_para_a_hora_limite(monkeypatch):
+    # 10 visitas (5h) cabem sozinhas antes das 16:00 (acabam às 14:30), mas
+    # com 2h de deslocação já não.
+    utentes = [{"id": i, "local_id": 1} for i in range(1, 11)]
+    monkeypatch.setattr(voltas, "calcular_rota", lambda pontos: _rota((60.0, 90.0), (60.0, 90.0)))
+    conn = ConnComLocais(utentes=utentes, locais=LOCAIS)
+
+    with pytest.raises(HTTPException) as exc:
+        voltas.criar(VoltaCriar(data=DIA, equipa_id=1, viatura_id=1, utente_ids=list(range(1, 11))), conn=conn, utilizador={"id": 7})
+    assert exc.value.status_code == 400
+    assert "126 min de deslocação" in exc.value.detail  # 63 + 63
+    assert not _insert(conn, "INSERT INTO VOLTA (")
+
+
+def test_planear_horarios_visitas_no_mesmo_local_sem_deslocacao_entre_elas():
+    horarios, regresso = planear_horarios_volta(
+        partida=_dt_lisboa(9, 30), visitas_por_paragem=[2, 1],
+        duracao_visita_min=30, tempos_viagem_min=[10, 15, 20],
+    )
+    assert horarios == [
+        [(_dt_lisboa(9, 40), _dt_lisboa(10, 10)), (_dt_lisboa(10, 10), _dt_lisboa(10, 40))],
+        [(_dt_lisboa(10, 55), _dt_lisboa(11, 25))],
+    ]
+    assert regresso == _dt_lisboa(11, 45)
+
+
+def test_planear_horarios_exige_um_tempo_por_troco():
+    with pytest.raises(ValueError):
+        planear_horarios_volta(partida=_dt_lisboa(9, 30), visitas_por_paragem=[1], duracao_visita_min=30, tempos_viagem_min=[10])

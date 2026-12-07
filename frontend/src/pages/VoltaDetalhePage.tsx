@@ -463,9 +463,9 @@ const VoltaDetalhePage = () => {
               <DetalheItem
                 icon="bi-geo-alt"
                 label="Deslocação estimada"
-                // Por implementar: ainda não há cálculo real de rota/
-                // distância, por isso o backend nunca devolve este valor —
-                // mostra "Por calcular", tal como o campo Distância.
+                // Tempo por estrada (OpenRouteService) guardado ao criar a
+                // volta; "Por calcular" em voltas antigas ou se o ORS
+                // estava indisponível na criação.
                 valor={
                   resumo?.tempoDeslocacaoPrevistoMin != null
                     ? formatarDuracao(resumo.tempoDeslocacaoPrevistoMin)

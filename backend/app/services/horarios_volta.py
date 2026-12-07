@@ -364,6 +364,48 @@ def ajustar_por_atraso_visita(
     )
 
 
+def planear_horarios_volta(
+    *,
+    partida: datetime,
+    visitas_por_paragem: list[int],
+    duracao_visita_min: int,
+    tempos_viagem_min: Optional[list[int]] = None,
+) -> tuple[list[list[tuple[datetime, datetime]]], datetime]:
+    """
+    Gera o horário previsto de uma volta nova: Base -> paragem 1 -> ... ->
+    paragem N -> Base. As visitas da mesma paragem (mesmo local) seguem-se
+    sem deslocação entre elas.
+
+    `tempos_viagem_min` tem um valor por troço (N+1: Base->P1, P1->P2, ...,
+    PN->Base). Se for None (rota por estrada indisponível), não se soma
+    deslocação — comportamento anterior, as visitas ficam encadeadas.
+
+    Devolve (horários [(início, fim)] por paragem, regresso previsto).
+    """
+    numero_paragens = len(visitas_por_paragem)
+    if tempos_viagem_min is not None and len(tempos_viagem_min) != numero_paragens + 1:
+        raise ValueError("tempos_viagem_min tem de ter um valor por troço (nº de paragens + 1).")
+
+    def viagem(indice: int) -> timedelta:
+        if tempos_viagem_min is None:
+            return timedelta(0)
+        return timedelta(minutes=max(tempos_viagem_min[indice], 0))
+
+    horarios: list[list[tuple[datetime, datetime]]] = []
+    instante = partida
+    for indice, numero_visitas in enumerate(visitas_por_paragem):
+        instante += viagem(indice)  # deslocação até esta paragem
+        janelas = []
+        for _ in range(numero_visitas):
+            fim = instante + timedelta(minutes=duracao_visita_min)
+            janelas.append((instante, fim))
+            instante = fim
+        horarios.append(janelas)
+
+    regresso = instante + viagem(numero_paragens)  # última paragem -> Base
+    return horarios, regresso
+
+
 def calcular_resumo_volta(
     *,
     data_volta: date,
@@ -375,6 +417,7 @@ def calcular_resumo_volta(
     distancia_real_km: Any,
     paragens: list[dict[str, Any]],
     hora_limite_beja: time = HORA_LIMITE_BEJA_PADRAO,
+    tempo_deslocacao_estimado_min: Any = None,
 ) -> dict[str, Any]:
     """
     Calcula os totais da volta (durações e distâncias) e verifica coerência
@@ -550,11 +593,11 @@ def calcular_resumo_volta(
         "duracao_real_volta_min": duracao_real_volta_min,
         "duracao_prevista_visitas_min": duracao_prevista_visitas_min,
         "duracao_real_visitas_min": duracao_real_visitas_acum if tem_visita_real else None,
-        # Por implementar: ainda não há cálculo real de rota/distância.
-        # Devolver um valor aqui induzia em erro (ver comentário acima) —
-        # None faz o frontend mostrar "Por calcular", tal como já acontece
-        # com distanciaEstimadaKm/distanciaRealKm.
-        "tempo_deslocacao_previsto_min": None,
+        # Tempo de deslocação por estrada guardado no planeamento (ver
+        # voltas.criar()), não derivado do resto da janela (ver comentário
+        # acima). None (voltas antigas ou ORS indisponível na criação) faz o
+        # frontend mostrar "Por calcular".
+        "tempo_deslocacao_previsto_min": _para_float(tempo_deslocacao_estimado_min),
         "atraso_saida_min": atraso_saida_min,
         "distancia_paragens_soma_km": distancia_paragens_soma_km,
         "hora_limite_regresso_beja": hora_limite_beja.strftime("%H:%M"),

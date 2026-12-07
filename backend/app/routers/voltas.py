@@ -1,5 +1,5 @@
 from contextlib import contextmanager
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time
 from typing import Optional
 from zoneinfo import ZoneInfo
 
@@ -23,7 +23,9 @@ from app.services.horarios_volta import (
     ajustar_por_atraso_saida,
     ajustar_por_atraso_visita,
     calcular_resumo_volta,
+    planear_horarios_volta,
 )
+from app.services.rotas_ors import RotaIndisponivel, calcular_rota
 
 from app.services.permissoes_visitas import (
     MEMBRO_VISITA_SQL, MEMBRO_VOLTA_SQL, LEITURA_VISITA_SQL, LEITURA_VOLTA_SQL,
@@ -35,6 +37,11 @@ router = APIRouter(prefix="/voltas", tags=["voltas"])
 
 LISBOA = ZoneInfo("Europe/Lisbon")
 DURACAO_VISITA_PADRAO_MIN = 30
+# O ORS é conservador nas estradas nacionais (ex.: Beja -> Serpa, 33 min no
+# ORS contra ~22 min reais, por assumir ~60 km/h na IP8). Hipótese de
+# trabalho até validar com a ULSBA: multiplicar o tempo do ORS por 0,7.
+# Configurável em parametro_sistema (chave FATOR_TEMPO_VIAGEM).
+FATOR_TEMPO_VIAGEM_PADRAO = 0.7
 
 
 def _normalizar_dt(dt: Optional[datetime]) -> Optional[datetime]:
@@ -98,6 +105,56 @@ def _obter_hora_limite_beja(conn) -> time:
             pass
 
     return HORA_LIMITE_BEJA_PADRAO
+
+
+def _obter_fator_tempo_viagem(conn) -> float:
+    # Mesmo padrão da hora-limite: valor em vigor (o mais recente já válido),
+    # com o padrão se não existir ou estiver mal configurado.
+    row = conn.execute(
+        """
+        SELECT valor
+        FROM parametro_sistema
+        WHERE chave = 'FATOR_TEMPO_VIAGEM'
+          AND valido_desde <= now()
+        ORDER BY valido_desde DESC
+        LIMIT 1
+        """
+    ).fetchone()
+    if row and row.get("valor"):
+        try:
+            fator = float(str(row["valor"]).replace(",", "."))
+            if 0 < fator <= 2:
+                return fator
+        except ValueError:
+            pass
+    return FATOR_TEMPO_VIAGEM_PADRAO
+
+
+def _estimar_rota_volta(conn, local_ids: list[int]) -> Optional[dict]:
+    # Rota por estrada Base -> locais (pela ordem das paragens) -> Base.
+    # Devolve None (sem bloquear a criação da volta) se faltar a base ou as
+    # coordenadas de algum local, ou se o ORS estiver indisponível.
+    linhas = conn.execute(
+        """
+        SELECT id, tipo::text AS tipo,
+               ST_Y(geom::geometry) AS lat, ST_X(geom::geometry) AS lng
+        FROM local
+        WHERE (id = ANY(%s) OR tipo = 'BASE') AND geom IS NOT NULL
+        ORDER BY id
+        """,
+        (local_ids,),
+    ).fetchall()
+    base = next((l for l in linhas if l["tipo"] == "BASE"), None)
+    coordenadas = {l["id"]: (l["lat"], l["lng"]) for l in linhas}
+    if base is None or any(local_id not in coordenadas for local_id in local_ids):
+        return None
+
+    ponto_base = (base["lat"], base["lng"])
+    pontos = [ponto_base, *(coordenadas[local_id] for local_id in local_ids), ponto_base]
+    try:
+        return calcular_rota(pontos)
+    except RotaIndisponivel:
+        return None
 
 
 def _carregar_visitas_para_ajuste(volta_id: int, conn) -> list[VisitaAgendaItem]:
@@ -352,42 +409,64 @@ def criar(dados: VoltaCriar, conn=Depends(get_conn), utilizador: dict = Depends(
     if total_visitas == 0:
         raise HTTPException(status_code=400, detail="Seleciona pelo menos um utente para criar a volta.")
 
-    # Regresso previsto = logo após a última visita (ainda sem cálculo de
-    # rota/distância implementado, não há tempo de deslocação a somar entre
-    # paragens — ver "Em aberto" em docs/endpoints.md). Antes, isto ficava
-    # fixo às 16:00 independentemente do nº de visitas, o que tanto podia
-    # deixar uma folga de horas sem explicação depois da última visita
-    # (poucas visitas/paragens próximas) como esconder que o regresso real
-    # seria bem mais tarde do que as visitas sozinhas sugeriam.
+    # Deslocações por estrada (OpenRouteService): Base -> paragens -> Base,
+    # com o tempo corrigido por FATOR_TEMPO_VIAGEM. Se não for possível
+    # (ORS em baixo, local sem coordenadas, ...), a volta é criada na mesma
+    # sem tempo de deslocação, como antes, e a ficha mostra "Por calcular".
+    local_ids = list(agrupado.keys())
+    rota = _estimar_rota_volta(conn, local_ids)
+    tempos_viagem_min: Optional[list[int]] = None
+    if rota is not None:
+        fator = _obter_fator_tempo_viagem(conn)
+        tempos_viagem_min = [round(t["duracao_min"] * fator) for t in rota["trocos"]]
+
+    # Horário de cada visita (DURACAO_VISITA_PADRAO_MIN cada; ainda não há
+    # duração por utente, RF39/RF21) com a deslocação até cada paragem, e
+    # regresso previsto = fim da última visita + regresso à base.
+    horarios, regresso_previsto = planear_horarios_volta(
+        partida=partida,
+        visitas_por_paragem=[len(utente_ids) for utente_ids in agrupado.values()],
+        duracao_visita_min=DURACAO_VISITA_PADRAO_MIN,
+        tempos_viagem_min=tempos_viagem_min,
+    )
+
+    # Janela horária (RF19/RF39): rejeita criar uma volta cujas visitas e
+    # deslocações já ultrapassariam a hora-limite de regresso a Beja. Ao
+    # contrário do atraso registado numa volta já em curso (esse só avisa,
+    # nunca bloqueia — já aconteceu e tem de poder ser registado na mesma),
+    # aqui ainda há tempo de ajustar o plano antes de o confirmar.
     hora_limite = _obter_hora_limite_beja(conn)
     limite = datetime.combine(dados.data, hora_limite, tzinfo=LISBOA)
-    fim_previsto_total = partida + timedelta(minutes=total_visitas * DURACAO_VISITA_PADRAO_MIN)
-
-    # Janela horária (RF19/RF39): rejeita criar uma volta cujas visitas, a
-    # DURACAO_VISITA_PADRAO_MIN cada a partir da partida, já ultrapassariam a
-    # hora-limite de regresso a Beja. Ao contrário do atraso registado numa
-    # volta já em curso (esse só avisa, nunca bloqueia — já aconteceu e tem de
-    # poder ser registado na mesma), aqui ainda há tempo de ajustar o plano
-    # antes de o confirmar, por isso faz sentido recusar já.
-    if fim_previsto_total > limite:
+    if regresso_previsto > limite:
+        deslocacao = (
+            f" e {sum(tempos_viagem_min)} min de deslocação" if tempos_viagem_min is not None else ""
+        )
         raise HTTPException(
             status_code=400,
             detail=(
-                f"Com {total_visitas} visita(s) de {DURACAO_VISITA_PADRAO_MIN} min cada, esta volta só "
-                f"terminaria às {fim_previsto_total.strftime('%H:%M')}, depois da hora-limite de regresso "
-                f"a Beja ({hora_limite.strftime('%H:%M')}). Reduz o número de utentes ou cria mais do que "
-                f"uma volta."
+                f"Com {total_visitas} visita(s) de {DURACAO_VISITA_PADRAO_MIN} min cada{deslocacao}, "
+                f"esta volta só terminaria às {regresso_previsto.strftime('%H:%M')}, depois da hora-limite "
+                f"de regresso a Beja ({hora_limite.strftime('%H:%M')}). Reduz o número de utentes ou cria "
+                f"mais do que uma volta."
             ),
         )
+
+    # distancia_estimada_km e metodo_distancia têm de ir juntos (constraint
+    # ck_volta_distancia_estimada), tal como ficam ambos nulos sem rota.
+    distancia_estimada_km = rota["distancia_km"] if rota is not None else None
+    metodo_distancia = "ENCAMINHAMENTO_EXTERNO" if rota is not None else None
+    tempo_deslocacao_min = sum(tempos_viagem_min) if tempos_viagem_min is not None else None
 
     try:
         volta_id = conn.execute(
             """
-            INSERT INTO volta (data, equipa_id, viatura_id, partida_prevista, regresso_previsto, criada_por)
-            VALUES (%s, %s, %s, %s, %s, %s)
+            INSERT INTO volta (data, equipa_id, viatura_id, partida_prevista, regresso_previsto, criada_por,
+                               distancia_estimada_km, metodo_distancia, tempo_deslocacao_estimado_min)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s::metodo_distancia, %s)
             RETURNING id
             """,
-            (dados.data, dados.equipa_id, dados.viatura_id, partida, fim_previsto_total, utilizador["id"]),
+            (dados.data, dados.equipa_id, dados.viatura_id, partida, regresso_previsto, utilizador["id"],
+             distancia_estimada_km, metodo_distancia, tempo_deslocacao_min),
         ).fetchone()["id"]
     except psycopg.Error as erro:
         conn.rollback()
@@ -407,29 +486,23 @@ def criar(dados: VoltaCriar, conn=Depends(get_conn), utilizador: dict = Depends(
         (volta_id, dados.equipa_id),
     )
 
-    # Horário por visita: sequencial a partir da partida, DURACAO_VISITA_PADRAO_MIN
-    # cada uma (ainda não há seleção de duração por utente/paragem, RF39/RF21
-    # fora do âmbito essencial). Antes, todas as visitas ficavam com o
-    # horário da volta toda (9:30-16:00) repetido — parecia um erro a quem
-    # via a ficha ("como é que 3 visitas acontecem todas ao mesmo tempo?")
-    # e desencadeava alertas de sobreposição/soma sem sentido no resumo.
-    proximo_inicio = partida
-
-    for ordem, (local_id, utente_ids) in enumerate(agrupado.items(), start=1):
+    # Cada visita tem o seu horário próprio (calculado acima). Antes, todas as
+    # visitas ficavam com o horário da volta toda (9:30-16:00) repetido —
+    # parecia um erro a quem via a ficha e desencadeava alertas de
+    # sobreposição/soma sem sentido no resumo.
+    for indice, (local_id, utente_ids) in enumerate(agrupado.items()):
+        # Distância por estrada desde a paragem anterior (ou desde a Base).
+        distancia_troco = rota["trocos"][indice]["distancia_km"] if rota is not None else None
         paragem_id = conn.execute(
             """
-            INSERT INTO paragem (volta_id, ordem, local_id)
-            VALUES (%s, %s, %s)
+            INSERT INTO paragem (volta_id, ordem, local_id, distancia_desde_anterior_km)
+            VALUES (%s, %s, %s, %s)
             RETURNING id
             """,
-            (volta_id, ordem, local_id),
+            (volta_id, indice + 1, local_id, distancia_troco),
         ).fetchone()["id"]
 
-        for utente_id in utente_ids:
-            inicio_visita = proximo_inicio
-            fim_visita = inicio_visita + timedelta(minutes=DURACAO_VISITA_PADRAO_MIN)
-            proximo_inicio = fim_visita
-
+        for utente_id, (inicio_visita, fim_visita) in zip(utente_ids, horarios[indice]):
             conn.execute(
                 """
                 INSERT INTO visita (utente_id, paragem_id, equipa_executante_id, estado, inicio_previsto, fim_previsto, criada_por)
@@ -594,6 +667,7 @@ def obter(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_
                v.partida_real, v.regresso_real,
                v.distancia_estimada_km, v.metodo_distancia,
                v.distancia_real_km, v.fonte_distancia_real,
+               v.tempo_deslocacao_estimado_min,
                (%s AND {MEMBRO_VOLTA_SQL} AND v.estado IN ('CONFIRMADA','EM_CURSO')) AS pode_registar_horarios,
                -- Ocorrências gerais da volta: mesmos estados aceites em POST /ocorrencias.
                (%s AND {MEMBRO_VOLTA_SQL} AND v.estado IN ('CONFIRMADA','EM_CURSO','CONCLUIDA')) AS pode_registar_ocorrencias
@@ -698,6 +772,7 @@ def obter(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_
         distancia_real_km=volta.get("distancia_real_km"),
         paragens=lista_paragens,
         hora_limite_beja=hora_limite_beja,
+        tempo_deslocacao_estimado_min=volta.get("tempo_deslocacao_estimado_min"),
     )
     return volta
 
