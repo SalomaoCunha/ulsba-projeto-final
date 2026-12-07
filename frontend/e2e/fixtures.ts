@@ -213,8 +213,27 @@ const visitas = [
   },
 ];
 
+// Catálogos de níveis (iguais aos do seed), usados pelos filtros e fichas de utentes.
+const niveisUrgencia = [
+  { id: 5, codigo: 'U0', designacao: 'Urgente 0 dias', cor_hex: '#E0392B', ordem: 1 },
+  { id: 6, codigo: 'U1', designacao: 'Urgente 1 dia', cor_hex: '#EF8A1C', ordem: 2 },
+  { id: 7, codigo: 'U2', designacao: 'Urgente 2 dias', cor_hex: '#EEC11D', ordem: 3 },
+  { id: 8, codigo: 'NU1', designacao: 'Não urgente 1', cor_hex: '#E8D968', ordem: 4 },
+  { id: 9, codigo: 'NU2', designacao: 'Não urgente 2', cor_hex: '#38B89A', ordem: 5 },
+];
+
+const niveisComplexidade = [
+  { id: 1, codigo: 'ALTAMENTE_COMPLEXO', designacao: 'Altamente complexo', ordem: 1 },
+  { id: 2, codigo: 'COMPLEXO', designacao: 'Complexo', ordem: 2 },
+  { id: 3, codigo: 'NAO_COMPLEXO', designacao: 'Não complexo', ordem: 3 },
+];
+
 function respostaPara(caminho: string): unknown | null {
   switch (caminho) {
+    case '/niveis/urgencia':
+      return niveisUrgencia;
+    case '/niveis/complexidade':
+      return niveisComplexidade;
     case '/auth/me':
       return utilizadorAtual;
     case '/utentes':
