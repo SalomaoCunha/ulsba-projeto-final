@@ -27,6 +27,7 @@ interface VoltaDTO {
   partida_real?: string | null;
   regresso_real?: string | null;
   pode_registar_horarios?: boolean;
+  pode_registar_ocorrencias?: boolean;
   pode_concluir?: boolean;
 }
 
@@ -126,6 +127,7 @@ function mapearVolta(dto: VoltaDTO): Volta {
     partidaReal: dto.partida_real ?? null,
     regressoReal: dto.regresso_real ?? null,
     podeRegistarHorarios: dto.pode_registar_horarios === true,
+    podeRegistarOcorrencias: dto.pode_registar_ocorrencias === true,
     podeConcluir: dto.pode_concluir === true,
   };
 }

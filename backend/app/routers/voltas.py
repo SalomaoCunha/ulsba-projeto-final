@@ -582,7 +582,7 @@ def obter(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_
     # cancelar_visita() chamam-na diretamente no final para devolver a
     # ficha já atualizada, em vez de duplicar esta query de leitura.
     ambito = "" if utilizador["vista_geral"] else f" AND {LEITURA_VOLTA_SQL}"
-    parametros = [*parametros_permissao(utilizador), volta_id]
+    parametros = [*parametros_permissao(utilizador), *parametros_permissao(utilizador), volta_id]
     if not utilizador["vista_geral"]:
         parametros.extend([utilizador["id"], utilizador["id"]])
     volta = conn.execute(
@@ -594,7 +594,9 @@ def obter(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_
                v.partida_real, v.regresso_real,
                v.distancia_estimada_km, v.metodo_distancia,
                v.distancia_real_km, v.fonte_distancia_real,
-               (%s AND {MEMBRO_VOLTA_SQL} AND v.estado IN ('CONFIRMADA','EM_CURSO')) AS pode_registar_horarios
+               (%s AND {MEMBRO_VOLTA_SQL} AND v.estado IN ('CONFIRMADA','EM_CURSO')) AS pode_registar_horarios,
+               -- Ocorrências gerais da volta: mesmos estados aceites em POST /ocorrencias.
+               (%s AND {MEMBRO_VOLTA_SQL} AND v.estado IN ('CONFIRMADA','EM_CURSO','CONCLUIDA')) AS pode_registar_ocorrencias
         FROM volta v
         LEFT JOIN equipa e ON e.id = v.equipa_id
         LEFT JOIN viatura vi ON vi.id = v.viatura_id

@@ -463,7 +463,7 @@ class _FakeConn:
             return _FakeCursor([dict(self.volta)] if params[0] == self.volta["id"] else [])
 
         if q.startswith("SELECT V.ID, V.DATA, V.DESIGNACAO"):
-            return _FakeCursor([{**self.volta, "pode_registar_horarios": True}] if params[2] == self.volta["id"] else [])
+            return _FakeCursor([{**self.volta, "pode_registar_horarios": True, "pode_registar_ocorrencias": True}] if params[4] == self.volta["id"] else [])
 
         if "AS MEMBRO" in q and "AS ESTADO_PERMITE" in q:
             return _FakeCursor([{"membro": True, "estado_permite": True}])

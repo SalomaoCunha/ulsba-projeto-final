@@ -104,7 +104,7 @@ export default function VisitasPage() {
       {selecionada && <div className="col-12 col-xl-5"><article className="card border-0 shadow-sm p-3">
         <div className="d-flex justify-content-between align-items-start gap-2 mb-3"><div><h2 className="h6 fw-bold mb-1">{selecionada.utenteNome}</h2><p className="small text-muted mb-1">Equipa {selecionada.equipaCodigo ?? '—'} · {LABEL_ESTADO_VISITA[selecionada.visitaEstado]}</p><Link className="small" to={`/agenda/voltas/${selecionada.voltaId}`}>Consultar volta</Link></div><button type="button" className="btn-close" aria-label="Fechar detalhe" onClick={() => setSelecionadaId(null)} /></div>
         <HorariosVisita key={`${selecionada.visitaId}:${selecionada.inicioReal}:${selecionada.fimReal}`} visita={selecionada} onGuardado={() => { setSucesso('Horários reais guardados com sucesso.'); setRevisao((r) => r + 1); }} />
-        <OcorrenciasVisita key={selecionada.visitaId} visitaId={selecionada.visitaId} podeRegistar={selecionada.podeRegistarOcorrencias === true} />
+        <OcorrenciasVisita key={selecionada.visitaId} alvo={{ visitaId: selecionada.visitaId }} podeRegistar={selecionada.podeRegistarOcorrencias === true} />
       </article></div>}
     </div>
   </div>;

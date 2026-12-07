@@ -1,10 +1,23 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Ocorrencia } from '../types/ocorrencia';
-import { criarOcorrenciaVisita, getOcorrencias, getTiposOcorrencia, type TipoOcorrencia } from '../services/ocorrenciaService';
+import { criarOcorrencia, getOcorrencias, getTiposOcorrencia, type AlvoOcorrencia, type TipoOcorrencia } from '../services/ocorrenciaService';
 
-// Usado na página Visitas e no detalhe da volta. O servidor é a fonte de
-// verdade da autorização. A ausência da flag significa apenas consulta.
-export default function OcorrenciasVisita({ visitaId, podeRegistar }: { visitaId: number; podeRegistar: boolean }) {
+interface Props {
+  // Visita (ocorrências da visita) ou volta (ocorrências gerais da volta).
+  alvo: AlvoOcorrencia;
+  podeRegistar: boolean;
+  titulo?: string;
+  icone?: string;
+}
+
+// Usado na página Visitas e no detalhe da volta (visita selecionada e
+// ocorrências gerais). O servidor é a fonte de verdade da autorização.
+// A ausência da flag significa apenas consulta.
+export default function OcorrenciasVisita({ alvo, podeRegistar, titulo = 'Ocorrências da visita', icone = 'bi-chat-left-text' }: Props) {
+  const visitaId = 'visitaId' in alvo ? alvo.visitaId : undefined;
+  const voltaId = 'voltaId' in alvo ? alvo.voltaId : undefined;
+  // Prefixo único para os ids dos campos do formulário (pode haver dois na mesma página).
+  const prefixoId = visitaId !== undefined ? `visita-${visitaId}` : `volta-${voltaId}`;
   const [lista, setLista] = useState<Ocorrencia[]>([]);
   const [tipos, setTipos] = useState<TipoOcorrencia[]>([]);
   const [tipoId, setTipoId] = useState('');
@@ -19,13 +32,13 @@ export default function OcorrenciasVisita({ visitaId, podeRegistar }: { visitaId
 
   useEffect(() => {
     let ativo = true;
-    getOcorrencias({ visitaId }).then((dados) => {
+    getOcorrencias(visitaId !== undefined ? { visitaId } : { voltaId }).then((dados) => {
       if (ativo) { setLista(dados); setCarregando(false); }
     }).catch((e: unknown) => {
       if (ativo) { setErro(e instanceof Error ? e.message : 'Não foi possível consultar as ocorrências.'); setCarregando(false); }
     });
     return () => { ativo = false; };
-  }, [visitaId, revisao]);
+  }, [visitaId, voltaId, revisao]);
 
   useEffect(() => {
     if (!podeRegistar || !aberto) return;
@@ -50,7 +63,7 @@ export default function OcorrenciasVisita({ visitaId, podeRegistar }: { visitaId
     }
     setAGuardar(true);
     try {
-      await criarOcorrenciaVisita(visitaId, tipo, texto.trim(), atraso);
+      await criarOcorrencia(alvo, tipo, texto.trim(), atraso);
       setTexto(''); setTipoId(''); setMinutos(''); setAberto(false);
       setSucesso('Ocorrência registada com sucesso.');
       setRevisao((r) => r + 1);
@@ -62,22 +75,22 @@ export default function OcorrenciasVisita({ visitaId, podeRegistar }: { visitaId
   return (
     <section className="mt-3">
       <div className="d-flex align-items-center justify-content-between gap-2 flex-wrap mb-2">
-        <h6 className="fw-bold small text-uppercase text-muted mb-0"><i className="bi bi-chat-left-text me-1" /> Ocorrências da visita</h6>
+        <h6 className="fw-bold small text-uppercase text-muted mb-0"><i className={`bi ${icone} me-1`} /> {titulo}</h6>
         {podeRegistar && !aberto && <button type="button" className="btn btn-outline-success btn-sm d-print-none" onClick={() => { setAberto(true); setErro(''); setSucesso(''); }}><i className="bi bi-plus-lg me-1" /> Adicionar ocorrência</button>}
       </div>
       {erro && <div role="alert" className="alert alert-danger small py-2">{erro}</div>}
       {sucesso && <div role="status" className="alert alert-success small py-2">{sucesso}</div>}
       {podeRegistar && aberto && (
         <form className="bg-light rounded p-3 mb-3 d-print-none" onSubmit={guardar}>
-          <label className="form-label small fw-semibold" htmlFor={`tipo-ocorrencia-${visitaId}`}>Tipo de ocorrência</label>
-          <select id={`tipo-ocorrencia-${visitaId}`} className="form-select form-select-sm mb-2" value={tipoId} required disabled={aGuardar} onChange={(e) => { setTipoId(e.target.value); setMinutos(''); }}>
+          <label className="form-label small fw-semibold" htmlFor={`tipo-ocorrencia-${prefixoId}`}>Tipo de ocorrência</label>
+          <select id={`tipo-ocorrencia-${prefixoId}`} className="form-select form-select-sm mb-2" value={tipoId} required disabled={aGuardar} onChange={(e) => { setTipoId(e.target.value); setMinutos(''); }}>
             <option value="">{tipos.length ? 'Selecione um tipo' : 'Sem tipos carregados'}</option>
             {tipos.map((t) => <option key={t.id} value={t.id}>{t.designacao}</option>)}
           </select>
           {tipo && <p className="small text-muted mb-2">Visibilidade: {tipo.visibilidade_padrao === 'CLINICA' ? 'Clínica' : 'Operacional'}</p>}
-          {tipo?.codigo === 'ATRASO' && <><label className="form-label small" htmlFor={`atraso-${visitaId}`}>Minutos de atraso</label><input id={`atraso-${visitaId}`} type="number" min="1" max="32767" step="1" className="form-control form-control-sm mb-2" value={minutos} onChange={(e) => setMinutos(e.target.value)} required disabled={aGuardar} /></>}
-          <label className="form-label small fw-semibold" htmlFor={`texto-ocorrencia-${visitaId}`}>Descrição</label>
-          <textarea id={`texto-ocorrencia-${visitaId}`} className="form-control form-control-sm mb-2" rows={3} value={texto} onChange={(e) => setTexto(e.target.value)} required disabled={aGuardar} />
+          {tipo?.codigo === 'ATRASO' && <><label className="form-label small" htmlFor={`atraso-${prefixoId}`}>Minutos de atraso</label><input id={`atraso-${prefixoId}`} type="number" min="1" max="32767" step="1" className="form-control form-control-sm mb-2" value={minutos} onChange={(e) => setMinutos(e.target.value)} required disabled={aGuardar} /></>}
+          <label className="form-label small fw-semibold" htmlFor={`texto-ocorrencia-${prefixoId}`}>Descrição</label>
+          <textarea id={`texto-ocorrencia-${prefixoId}`} className="form-control form-control-sm mb-2" rows={3} value={texto} onChange={(e) => setTexto(e.target.value)} required disabled={aGuardar} />
           <div className="d-flex gap-2 justify-content-end">
             <button type="button" className="btn btn-light btn-sm" disabled={aGuardar} onClick={() => setAberto(false)}>Cancelar</button>
             <button type="submit" className="btn btn-success btn-sm" disabled={aGuardar || !tipo}>{aGuardar ? 'A guardar...' : 'Guardar ocorrência'}</button>

@@ -54,11 +54,19 @@ export function getTiposOcorrencia(): Promise<TipoOcorrencia[]> {
   return apiFetch<TipoOcorrencia[]>('/ocorrencias/tipos');
 }
 
+// Uma ocorrência pertence a uma visita OU à volta (ocorrência geral), nunca às duas.
+export type AlvoOcorrencia = { visitaId: number } | { voltaId: number };
+
 export function criarOcorrenciaVisita(visitaId: number, tipo: TipoOcorrencia, texto: string, minutosAtraso: number | null): Promise<{ id: number }> {
+  return criarOcorrencia({ visitaId }, tipo, texto, minutosAtraso);
+}
+
+export function criarOcorrencia(alvo: AlvoOcorrencia, tipo: TipoOcorrencia, texto: string, minutosAtraso: number | null): Promise<{ id: number }> {
+  const idAlvo = 'visitaId' in alvo ? { visita_id: alvo.visitaId } : { volta_id: alvo.voltaId };
   return apiFetch<{ id: number }>('/ocorrencias', {
     method: 'POST',
     body: JSON.stringify({
-      visita_id: visitaId,
+      ...idAlvo,
       tipo_ocorrencia_id: tipo.id,
       visibilidade: tipo.visibilidade_padrao,
       texto,

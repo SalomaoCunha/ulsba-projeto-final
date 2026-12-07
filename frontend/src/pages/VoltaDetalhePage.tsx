@@ -1,8 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import type { Ocorrencia } from '../types/ocorrencia';
 import type { VoltaDetalhe, VisitaDetalhe } from '../types/volta';
-import { getOcorrencias } from '../services/ocorrenciaService';
 import {
   getVoltaDetalhe,
   registarHorariosReaisVisita,
@@ -71,7 +69,6 @@ const VoltaDetalhePage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const [volta, setVolta] = useState<VoltaDetalhe | null>(null);
-  const [ocorrenciasGerais, setOcorrenciasGerais] = useState<Ocorrencia[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [erroCarregarVolta, setErroCarregarVolta] = useState<string | null>(null);
   const [visitaSelecionadaId, setVisitaSelecionadaId] = useState<number | null>(null);
@@ -124,24 +121,6 @@ const VoltaDetalhePage = () => {
       cancelado = true;
     };
   }, [id]);
-
-  // Depois de ter a volta carregada (ou sempre que ela é substituída, p.ex.
-  // depois de confirmar/concluir/registar horários), vai buscar tanto as
-  // ocorrências gerais da volta. As de cada visita são carregadas pelo painel.
-  useEffect(() => {
-    if (!volta) return;
-    let cancelado = false;
-
-    getOcorrencias({ voltaId: volta.id })
-      .then((lista) => {
-        if (!cancelado) setOcorrenciasGerais(lista);
-      })
-      .catch((erro) => console.error('Falha ao carregar ocorrências da volta:', erro));
-
-    return () => {
-      cancelado = true;
-    };
-  }, [volta]);
 
   // "Achata" a estrutura paragens → visitas numa lista única de visitas, cada
   // uma já com a informação da sua paragem anexada — mais simples de percorrer
@@ -703,7 +682,7 @@ const VoltaDetalhePage = () => {
                       </button>
                     )}
 
-                  <OcorrenciasVisita key={visitaSelecionada.visitaId} visitaId={visitaSelecionada.visitaId} podeRegistar={visitaSelecionada.podeRegistarOcorrencias === true} />
+                  <OcorrenciasVisita key={visitaSelecionada.visitaId} alvo={{ visitaId: visitaSelecionada.visitaId }} podeRegistar={visitaSelecionada.podeRegistarOcorrencias === true} />
                 </div>
               )}
             </div>
@@ -736,27 +715,16 @@ const VoltaDetalhePage = () => {
           </div>
 
           {/* Ocorrências gerais da volta (não associadas a uma visita em
-              concreto) — largura toda, por baixo das 3 colunas */}
+              concreto, ex.: avaria da viatura) — largura toda, por baixo das
+              3 colunas. Lista e formulário vêm do mesmo componente das visitas. */}
           <hr className="my-3" />
-          <h6 className="fw-bold small text-uppercase text-muted mb-2">
-            <i className="bi bi-exclamation-circle me-1"></i> Ocorrências gerais da volta
-          </h6>
-          {ocorrenciasGerais.length === 0 ? (
-            <p className="text-muted small mb-0">Sem ocorrências registadas.</p>
-          ) : (
-            <div className="row g-2">
-              {ocorrenciasGerais.map((ocorrencia) => (
-                <div key={ocorrencia.id} className="col-12 col-md-6">
-                  <div className="ulsba-nota h-100">
-                    <p className="small mb-1">{ocorrencia.texto}</p>
-                    <p className="text-muted mb-0" style={{ fontSize: '0.7rem' }}>
-                      {ocorrencia.tipoDesignacao} · {ocorrencia.autorNome}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+          <OcorrenciasVisita
+            key={`volta-${volta.id}`}
+            alvo={{ voltaId: volta.id }}
+            podeRegistar={volta.podeRegistarOcorrencias === true}
+            titulo="Ocorrências gerais da volta"
+            icone="bi-exclamation-circle"
+          />
         </div>
 
         {/* Rodapé */}

@@ -22,6 +22,7 @@ export interface Volta {
   partidaReal?: string | null;
   regressoReal?: string | null;
   podeRegistarHorarios?: boolean;
+  podeRegistarOcorrencias?: boolean;
   podeConcluir?: boolean;
 }
 

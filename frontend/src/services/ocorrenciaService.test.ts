@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiFetch } from './apiClient';
-import { criarOcorrenciaVisita, getOcorrencias, getTiposOcorrencia, type TipoOcorrencia } from './ocorrenciaService';
+import { criarOcorrencia, criarOcorrenciaVisita, getOcorrencias, getTiposOcorrencia, type TipoOcorrencia } from './ocorrenciaService';
 import { getVisitasAgenda, registarHorariosReaisVisita } from './voltaService';
 
 vi.mock('./apiClient', () => ({ apiFetch: vi.fn() }));
@@ -21,6 +21,14 @@ describe('Visit execution API', () => {
     mock.mockResolvedValueOnce([tipo]);
     await expect(getTiposOcorrencia()).resolves.toEqual([tipo]);
     expect(mock).toHaveBeenCalledWith('/ocorrencias/tipos');
+  });
+
+  it('posts a general volta occurrence with volta_id only', async () => {
+    mock.mockResolvedValueOnce({ id: 12 });
+    await criarOcorrencia({ voltaId: 15 }, tipo, 'Carro com furo', null);
+    expect(mock).toHaveBeenCalledWith('/ocorrencias', {
+      method: 'POST', body: JSON.stringify({ volta_id: 15, tipo_ocorrencia_id: 4, visibilidade: 'CLINICA', texto: 'Carro com furo', minutos_atraso: null }),
+    });
   });
 
   it('posts the selected visit and type, without sending an author', async () => {
