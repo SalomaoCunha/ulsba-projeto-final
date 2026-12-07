@@ -67,6 +67,7 @@ def test_converte_coordenadas_e_unidades(ors):
 
     enviado = pedidos[0]
     assert enviado["json"]["coordinates"][0] == [-7.872, 38.016]  # ORS usa [lng, lat]
+    assert enviado["json"]["radiuses"] == [-1] * len(enviado["json"]["coordinates"])
     assert enviado["headers"] == {"Authorization": "chave-teste"}
     assert enviado["timeout"] == rotas_ors.TIMEOUT_SEGUNDOS
 
@@ -96,7 +97,7 @@ def test_numero_de_pontos_invalido_nao_chama_o_ors(ors, pontos):
 
 
 @pytest.mark.parametrize("resposta, mensagem", [
-    (_Resposta(429), "Limite diário"),
+    (_Resposta(429), "Limite de pedidos"),
     (_Resposta(500), "estado 500"),
     (httpx.ConnectTimeout("timeout"), "contactar o ORS"),
     (_Resposta(200, None), "formato inesperado"),          # corpo não é JSON
@@ -155,7 +156,7 @@ def test_endpoint_devolve_503_quando_ors_falha(ors, cliente):
     estado["resposta"] = _Resposta(429)
     resposta = cliente.post("/api/v1/rotas/estimativa", json=_corpo(BASE, UTENTE))
     assert resposta.status_code == 503
-    assert "Limite diário" in resposta.json()["detail"]
+    assert "Limite de pedidos" in resposta.json()["detail"]
 
 
 @pytest.mark.parametrize("corpo", [

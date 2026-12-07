@@ -478,8 +478,8 @@ const VoltaDetalhePage = () => {
                 icon="bi-geo-alt"
                 label="Deslocação estimada"
                 // Tempo por estrada (OpenRouteService) guardado ao criar a
-                // volta; "Por calcular" em voltas antigas ou se o ORS
-                // estava indisponível na criação.
+                // volta; "Por calcular" se o ORS estava indisponível na
+                // criação (preencher com scripts/recalcular_deslocacoes.py).
                 valor={
                   resumo?.tempoDeslocacaoPrevistoMin != null
                     ? formatarDuracao(resumo.tempoDeslocacaoPrevistoMin)

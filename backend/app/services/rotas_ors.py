@@ -20,7 +20,7 @@ MAX_PONTOS = 50
 
 
 class RotaIndisponivel(Exception):
-    """ORS em baixo, sem chave, limite diário excedido ou resposta inesperada.
+    """ORS em baixo, sem chave, limite de pedidos excedido ou resposta inesperada.
 
     Quem chama decide o fallback (ex.: manter a linha reta com aviso), em vez
     de bloquear a criação da volta.
@@ -48,7 +48,12 @@ def calcular_rota(pontos: list[tuple[float, float]]) -> dict:
     if len(pontos) > MAX_PONTOS:
         raise RotaIndisponivel(f"O ORS aceita no máximo {MAX_PONTOS} pontos por pedido.")
 
-    corpo = {"coordinates": [[lng, lat] for lat, lng in pontos]}
+    # radiuses -1: encaixa cada ponto na estrada mais próxima, sem o limite de
+    # 350 m por omissão (montes alentejanos ficam muitas vezes mais longe).
+    corpo = {
+        "coordinates": [[lng, lat] for lat, lng in pontos],
+        "radiuses": [-1] * len(pontos),
+    }
 
     try:
         resposta = httpx.post(
@@ -61,7 +66,7 @@ def calcular_rota(pontos: list[tuple[float, float]]) -> dict:
         raise RotaIndisponivel(f"Não foi possível contactar o ORS: {erro}") from erro
 
     if resposta.status_code == 429:
-        raise RotaIndisponivel("Limite diário de pedidos ao ORS excedido.")
+        raise RotaIndisponivel("Limite de pedidos ao ORS excedido (por minuto ou diário).")
     if resposta.status_code != 200:
         raise RotaIndisponivel(f"O ORS respondeu com o estado {resposta.status_code}.")
 
