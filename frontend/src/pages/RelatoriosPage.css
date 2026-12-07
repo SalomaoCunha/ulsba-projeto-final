@@ -1,0 +1,354 @@
+/* ===== Relatórios — gráficos em HTML/CSS ===== */
+
+.rel-pagina {
+  --rel-grelha: #eef1ef;
+  --rel-eixo-largura: 2rem;
+  --rel-area-altura: 200px;
+}
+
+.rel-cartao {
+  background-color: var(--ulsba-superficie);
+  border: 1px solid var(--ulsba-borda);
+  border-radius: var(--ulsba-card-radius);
+  box-shadow: var(--ulsba-card-shadow);
+  padding: var(--ulsba-card-padding);
+}
+
+.rel-conteudo-a-atualizar {
+  opacity: 0.55;
+  transition: opacity 0.15s ease;
+}
+
+/* --- Filtros --- */
+.rel-agrupamento .btn {
+  min-width: 4.5rem;
+}
+
+/* --- Indicadores --- */
+.rel-indicador {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.rel-indicador-topo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  color: var(--ulsba-texto-secundario);
+  font-size: 0.8125rem;
+  line-height: 1.2;
+}
+
+.rel-indicador-icone {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.rel-indicador-valor {
+  font-size: 1.875rem;
+  font-weight: 600;
+  line-height: 1.1;
+  color: var(--ulsba-texto);
+}
+
+.rel-indicador-nota {
+  font-size: 0.75rem;
+  color: var(--ulsba-texto-secundario);
+}
+
+/* --- Cabeçalho dos cartões de gráfico --- */
+.rel-grafico-cabecalho {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.rel-grafico-cabecalho h2 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 0 0 0.125rem;
+}
+
+.rel-grafico-cabecalho p {
+  font-size: 0.8125rem;
+  color: var(--ulsba-texto-secundario);
+  margin: 0;
+}
+
+.rel-total {
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.rel-total strong {
+  display: block;
+  font-size: 1.375rem;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.rel-total span {
+  font-size: 0.75rem;
+  color: var(--ulsba-texto-secundario);
+}
+
+/* --- Leitura do valor selecionado --- */
+.rel-leitura {
+  min-height: 1.5rem;
+  font-size: 0.8125rem;
+  color: var(--ulsba-texto-secundario);
+  margin-bottom: 0.5rem;
+}
+
+.rel-leitura strong {
+  color: var(--ulsba-texto);
+  font-weight: 600;
+}
+
+/* --- Gráfico de colunas --- */
+.rel-colunas {
+  position: relative;
+  padding-left: var(--rel-eixo-largura);
+}
+
+.rel-eixo-y {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--rel-eixo-largura);
+  height: var(--rel-area-altura);
+  pointer-events: none;
+}
+
+.rel-eixo-y span {
+  position: absolute;
+  right: 0.5rem;
+  transform: translateY(50%);
+  font-size: 0.6875rem;
+  line-height: 1;
+  color: var(--ulsba-texto-secundario);
+  font-variant-numeric: tabular-nums;
+}
+
+.rel-colunas-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.rel-area {
+  position: relative;
+  height: var(--rel-area-altura);
+}
+
+.rel-grelha {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background-color: var(--rel-grelha);
+}
+
+.rel-grelha-base {
+  background-color: var(--ulsba-borda);
+}
+
+.rel-plot {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-items: stretch;
+}
+
+.rel-coluna {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0 1px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 6px 6px 0 0;
+}
+
+.rel-coluna:hover,
+.rel-coluna-ativa {
+  background-color: rgba(47, 158, 99, 0.07);
+}
+
+.rel-coluna:focus-visible {
+  outline: 2px solid var(--ulsba-verde-primario);
+  outline-offset: -2px;
+}
+
+.rel-coluna-barra {
+  display: block;
+  width: 100%;
+  max-width: 24px;
+  border-radius: 4px 4px 0 0;
+  background-color: var(--ulsba-verde-primario);
+  transition: background-color 0.12s ease;
+}
+
+.rel-coluna-ativa .rel-coluna-barra {
+  background-color: var(--ulsba-verde-escuro-hover);
+}
+
+.rel-eixo-x {
+  display: grid;
+  height: 1.5rem;
+  align-items: start;
+  padding-top: 0.375rem;
+}
+
+.rel-eixo-x span {
+  font-size: 0.6875rem;
+  line-height: 1;
+  color: var(--ulsba-texto-secundario);
+  text-align: center;
+  white-space: nowrap;
+  overflow: visible;
+  display: flex;
+  justify-content: center;
+}
+
+.rel-vazio {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-height: 160px;
+  color: var(--ulsba-texto-secundario);
+  font-size: 0.875rem;
+  text-align: center;
+}
+
+.rel-vazio .bi {
+  font-size: 1.5rem;
+  opacity: 0.6;
+}
+
+/* --- Tabela de dados --- */
+.rel-tabela {
+  margin-top: 0.75rem;
+  font-size: 0.8125rem;
+}
+
+.rel-tabela summary {
+  color: var(--ulsba-texto-secundario);
+  cursor: pointer;
+  width: fit-content;
+}
+
+.rel-tabela-corpo {
+  max-height: 240px;
+  overflow-y: auto;
+  margin-top: 0.5rem;
+}
+
+.rel-tabela-corpo table {
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Prioridades --- */
+.rel-segmentos {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  margin-bottom: 1.25rem;
+}
+
+.rel-segmentos span {
+  flex-basis: 0;
+  min-width: 4px;
+  border-radius: 4px;
+}
+
+.rel-prioridades {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+}
+
+.rel-prioridade-linha {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+  margin-bottom: 0.375rem;
+}
+
+.rel-prioridade-ponto {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.rel-prioridade-nome {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rel-prioridade-valor {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.rel-prioridade-percentagem {
+  width: 3rem;
+  text-align: right;
+  font-size: 0.75rem;
+  color: var(--ulsba-texto-secundario);
+  font-variant-numeric: tabular-nums;
+}
+
+.rel-prioridade-trilho {
+  height: 8px;
+  border-radius: 4px;
+  background-color: var(--rel-grelha);
+  overflow: hidden;
+}
+
+.rel-prioridade-trilho span {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+}
+
+/* --- Telemóvel --- */
+@media (max-width: 575.98px) {
+  .rel-pagina {
+    --rel-area-altura: 160px;
+    --ulsba-card-padding: 1rem;
+  }
+
+  .rel-indicador-valor {
+    font-size: 1.5rem;
+  }
+
+  .rel-agrupamento {
+    width: 100%;
+  }
+
+  .rel-agrupamento .btn {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+}

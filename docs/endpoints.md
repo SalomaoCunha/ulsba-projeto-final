@@ -109,7 +109,7 @@ sobreposição entre voltas continuam a ser impostas pela BD na confirmação.
 | Método | Rota | Descrição | Perfis |
 |---|---|---|---|
 | GET | /voltas | Voltas num intervalo `data_inicio`/`data_fim`, filtros opcionais `equipa_id`, `viatura_id`, `profissional_id`, `estado`. Sem `vista_geral`, mostra voltas das equipas atuais ou da escala histórica do profissional (RF49) | todos |
-| GET | /voltas/visitas | Visitas num intervalo `data_inicio`/`data_fim`, filtros opcionais `utente_id`, `profissional_id`, `estado`; inclui `pode_registar_ocorrencias` e `pode_registar_horarios` por visita | todos |
+| GET | /voltas/visitas | Visitas num intervalo `data_inicio`/`data_fim`, filtros opcionais `utente_id`, `equipa_id`, `viatura_id`, `profissional_id`, `estado`; inclui `pode_registar_ocorrencias` e `pode_registar_horarios` por visita | todos |
 | POST | /voltas | Cria uma volta (data + equipa + viatura + lista de `utente_ids`): agrupa os utentes por local em paragens e cria uma visita sequencial de 30 min por utente, já com estado `PLANEADA`. Recusa (400) se o número de visitas ultrapassar a hora-limite de regresso a Beja | coordenador |
 | GET | /voltas/{id} | Detalhe completo: dados da volta + paragens aninhadas, cada uma com a sua lista de visitas (horários previstos/reais, estado, prioridade do utente) + resumo calculado (durações, distância, avisos de coerência) e flags de permissão por volta/visita | utilizadores com âmbito de leitura |
 | PUT | /voltas/{id}/confirmar | Confirma uma volta em RASCUNHO (grava `confirmada_por`/`confirmada_em`, exigidos pela BD para qualquer estado seguinte). Recusa (409) se a viatura/equipa já estiver confirmada noutra volta com horário sobreposto | coordenador |
@@ -146,8 +146,9 @@ um botão placeholder "Gerar Rota Ótima" (`BarraAcoesDashboard.tsx`).
 
 ## Relatórios
 
-Ainda não implementado. A página `/relatorios` existe no frontend como
-placeholder.
+| Método | Rota | Descrição | Perfis |
+|---|---|---|---|
+| GET | /relatorios/resumo | Resumo agregado com total de utentes não inativos, visitas não canceladas de hoje e utentes ativos urgentes com visitas pendentes/planeadas; série de visitas não canceladas por `data_inicio`, `data_fim` e `agrupamento` (`dia`, `semana`, `mes`); distribuição dos utentes não inativos por prioridade atual. As contagens de visitas respeitam o âmbito de leitura do utilizador | utilizadores autenticados |
 
 ## Utilizadores
 
@@ -164,8 +165,7 @@ Ainda não implementado (gestão de contas/perfis por um admin).
 - Autorização por perfil nos endpoints (hoje qualquer utilizador autenticado acede a tudo).
 - Paginação em `GET /utentes` e `GET /voltas`.
 - Editar uma volta depois de criada (mudar equipa/viatura, adicionar visita); cálculo real de distância da volta (hoje fica a `NULL`).
-- Filtro por `equipa_id`/`viatura_id` em `GET /voltas/visitas`.
 - Geocodificação automática a partir da morada ao criar um local (hoje as coordenadas são só marcadas manualmente no mapa).
 - Vista de calendário por dia/semana (hoje `GET /voltas` já suporta os filtros, falta só o componente de calendário no frontend).
-- Rotas (algoritmo), relatórios e gestão de utilizadores: por implementar.
+- Rotas (algoritmo) e gestão de utilizadores: por implementar.
 - Mensagens e notificações (menu "Mensagens" e sino do mockup): fazem parte desta fase?

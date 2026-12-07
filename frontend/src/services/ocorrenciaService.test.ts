@@ -52,6 +52,22 @@ describe('Visit execution API', () => {
     expect(lista[1]).toMatchObject({ podeRegistarOcorrencias: true, podeRegistarHorarios: false });
   });
 
+  it('passes team and vehicle filters to the visits endpoint', async () => {
+    mock.mockResolvedValueOnce([]);
+    await getVisitasAgenda({
+      dataInicio: '2026-12-01',
+      dataFim: '2026-12-31',
+      utenteId: 5,
+      equipaId: 7,
+      viaturaId: 12,
+      estado: 'CONCLUIDA',
+    });
+
+    expect(mock).toHaveBeenCalledWith(
+      '/voltas/visitas?data_inicio=2026-12-01&data_fim=2026-12-31&utente_id=5&equipa_id=7&viatura_id=12&estado=CONCLUIDA',
+    );
+  });
+
   it('does not swallow API authorization errors', async () => {
     mock.mockRejectedValueOnce(new Error('Não pertence à equipa'));
     await expect(registarHorariosReaisVisita(10,100,{ inicioReal:'2026-12-02T09:30:00Z' })).rejects.toThrow('Não pertence à equipa');

@@ -1,0 +1,264 @@
+"""Funções partilhadas pelos routers de voltas (voltas.py e voltas_execucao.py).
+
+Parâmetros de sistema (hora-limite de Beja, fator do tempo de viagem), rota por
+estrada, carregamento das visitas para os ajustes de horário, validação da
+viatura, mensagens de conflito e o commit explícito com erro devolvido ao cliente.
+"""
+from contextlib import contextmanager
+from datetime import date, datetime, time
+from typing import Optional
+from zoneinfo import ZoneInfo
+
+import psycopg
+from fastapi import HTTPException
+
+from app.services.horarios_volta import HORA_LIMITE_BEJA_PADRAO, VisitaAgendaItem, _garantir_tz
+from app.services.rotas_ors import RotaIndisponivel, calcular_rota
+
+LISBOA = ZoneInfo("Europe/Lisbon")
+DURACAO_VISITA_PADRAO_MIN = 30
+# O ORS é conservador nas estradas nacionais (ex.: Beja -> Serpa, 33 min no
+# ORS contra ~22 min reais, por assumir ~60 km/h na IP8). Hipótese de
+# trabalho até validar com a ULSBA: multiplicar o tempo do ORS por 0,7.
+# Configurável em parametro_sistema (chave FATOR_TEMPO_VIAGEM).
+FATOR_TEMPO_VIAGEM_PADRAO = 0.7
+
+
+def normalizar_dt(dt: Optional[datetime]) -> Optional[datetime]:
+    return _garantir_tz(dt) if dt is not None else None
+
+
+@contextmanager
+def tratar_erro_bd(conn):
+    try:
+        yield
+    except psycopg.Error as erro:
+        conn.rollback()
+        mensagem = str(erro).split("\n", 1)[0]
+        raise HTTPException(status_code=400, detail=mensagem) from erro
+
+
+def auditar_horarios_reais(conn, entidade, entidade_id, utilizador_id, inicio_anterior, fim_anterior, inicio_novo, fim_novo):
+    campos = ("partida_real", "regresso_real") if entidade == "volta" else ("inicio_real", "fim_real")
+    conn.execute("""
+        INSERT INTO auditoria (entidade, entidade_id, operacao, utilizador_id,
+                               valores_anteriores, valores_novos, motivo)
+        VALUES (%s, %s, 'UPDATE', %s,
+                jsonb_build_object(%s::text, %s::timestamptz, %s::text, %s::timestamptz),
+                jsonb_build_object(%s::text, %s::timestamptz, %s::text, %s::timestamptz),
+                'Registo de horários reais')
+    """, (entidade, str(entidade_id), utilizador_id,
+          campos[0], inicio_anterior, campos[1], fim_anterior,
+          campos[0], inicio_novo, campos[1], fim_novo))
+
+
+def obter_hora_limite_beja(conn) -> time:
+    # Hora-limite de regresso a Beja (RF19/RF39) é um parâmetro de sistema
+    # configurável, não uma constante fixa no código. parametro_sistema
+    # guarda histórico de valores (várias linhas com valido_desde
+    # diferentes); por isso filtra-se por "valido_desde <= now()" e
+    # escolhe-se o mais recente (valido_desde DESC) — o valor em vigor
+    # agora, não todo o histórico. 'HORARIO_FIM_VISITAS' é um nome de chave
+    # legado que ainda pode existir em bases de dados mais antigas; a
+    # ordenação por CASE garante que, se ambas as chaves existirem,
+    # 'HORA_LIMITE_REGRESSO_BEJA' (o nome atual) tem sempre prioridade.
+    row = conn.execute(
+        """
+        SELECT valor
+        FROM parametro_sistema
+        WHERE chave IN ('HORA_LIMITE_REGRESSO_BEJA', 'HORARIO_FIM_VISITAS')
+          AND valido_desde <= now()
+        ORDER BY CASE WHEN chave = 'HORA_LIMITE_REGRESSO_BEJA' THEN 0 ELSE 1 END,
+                 valido_desde DESC
+        LIMIT 1
+        """
+    ).fetchone()
+
+    if row and row.get("valor"):
+        try:
+            partes = str(row["valor"]).strip().split(":")
+            return time(int(partes[0]), int(partes[1]))
+        except (ValueError, IndexError):
+            # Valor gravado em formato inesperado (não "HH:MM") — cai para o
+            # padrão em vez de rebentar o pedido inteiro por um parâmetro
+            # mal configurado.
+            pass
+
+    return HORA_LIMITE_BEJA_PADRAO
+
+
+def obter_fator_tempo_viagem(conn) -> float:
+    # Mesmo padrão da hora-limite: valor em vigor (o mais recente já válido),
+    # com o padrão se não existir ou estiver mal configurado.
+    row = conn.execute(
+        """
+        SELECT valor
+        FROM parametro_sistema
+        WHERE chave = 'FATOR_TEMPO_VIAGEM'
+          AND valido_desde <= now()
+        ORDER BY valido_desde DESC
+        LIMIT 1
+        """
+    ).fetchone()
+    if row and row.get("valor"):
+        try:
+            fator = float(str(row["valor"]).replace(",", "."))
+            if 0 < fator <= 2:
+                return fator
+        except ValueError:
+            pass
+    return FATOR_TEMPO_VIAGEM_PADRAO
+
+
+def estimar_rota_volta(conn, local_ids: list[int]) -> Optional[dict]:
+    # Rota por estrada Base -> locais (pela ordem das paragens) -> Base.
+    # Devolve None (sem bloquear a criação da volta) se faltar a base ou as
+    # coordenadas de algum local, ou se o ORS estiver indisponível.
+    linhas = conn.execute(
+        """
+        SELECT id, tipo::text AS tipo,
+               ST_Y(geom::geometry) AS lat, ST_X(geom::geometry) AS lng
+        FROM local
+        WHERE (id = ANY(%s) OR tipo = 'BASE') AND geom IS NOT NULL
+        ORDER BY id
+        """,
+        (local_ids,),
+    ).fetchall()
+    base = next((l for l in linhas if l["tipo"] == "BASE"), None)
+    coordenadas = {l["id"]: (l["lat"], l["lng"]) for l in linhas}
+    if base is None or any(local_id not in coordenadas for local_id in local_ids):
+        return None
+
+    ponto_base = (base["lat"], base["lng"])
+    pontos = [ponto_base, *(coordenadas[local_id] for local_id in local_ids), ponto_base]
+    try:
+        return calcular_rota(pontos)
+    except RotaIndisponivel:
+        return None
+
+
+def carregar_visitas_para_ajuste(volta_id: int, conn) -> list[VisitaAgendaItem]:
+    # Carrega todas as visitas da volta (de todas as paragens) no formato
+    # VisitaAgendaItem esperado pelas funções de ajuste de horário do
+    # serviço horarios_volta — a conversão linha SQL -> dataclass fica aqui
+    # para o serviço continuar sem depender do formato das queries.
+    linhas = conn.execute(
+        """
+        SELECT vis.id AS visita_id,
+               p.ordem AS paragem_ordem,
+               vis.estado,
+               vis.inicio_previsto,
+               vis.fim_previsto,
+               vis.inicio_real,
+               vis.fim_real
+        FROM paragem p
+        JOIN visita vis ON vis.paragem_id = p.id
+        WHERE p.volta_id = %s
+        ORDER BY p.ordem, vis.inicio_previsto NULLS LAST, vis.id
+        """,
+        (volta_id,),
+    ).fetchall()
+
+    return [
+        VisitaAgendaItem(
+            visita_id=linha["visita_id"],
+            paragem_ordem=linha["paragem_ordem"],
+            estado=linha["estado"],
+            inicio_previsto=linha["inicio_previsto"],
+            fim_previsto=linha["fim_previsto"],
+            inicio_real=linha["inicio_real"],
+            fim_real=linha["fim_real"],
+        )
+        for linha in linhas
+    ]
+
+
+def validar_viatura_para_data(viatura_id: int, data: date, conn) -> None:
+    """Valida a viatura da frota para a volta, sem consultar a equipa.
+
+    A viatura é um recurso da volta; as visitas dessa volta partilham-na
+    através de paragem.volta_id. A validação não depende de equipa_id.
+    """
+    viatura = conn.execute(
+        "SELECT estado FROM viatura WHERE id = %s",
+        (viatura_id,),
+    ).fetchone()
+    if viatura is None:
+        raise HTTPException(status_code=404, detail="Viatura não encontrada.")
+    if viatura["estado"] != "OPERACIONAL":
+        raise HTTPException(status_code=409, detail="A viatura não está operacional.")
+
+    bloqueio = conn.execute(
+        """
+        SELECT 1 FROM viatura_bloqueio
+        WHERE viatura_id = %s AND data_inicio <= %s AND data_fim >= %s
+        LIMIT 1
+        """,
+        (viatura_id, data, data),
+    ).fetchone()
+    if bloqueio:
+        raise HTTPException(status_code=409, detail="A viatura está bloqueada na data selecionada.")
+
+
+def _procurar_volta_em_conflito(volta_id: int, campo: str, conn):
+    # Devolve a outra volta (CONFIRMADA/EM_CURSO) que partilha a mesma
+    # viatura/equipa desta e cujo horário se sobrepõe — para a mensagem de
+    # erro poder dizer exatamente qual é o conflito, em vez de só recusar.
+    coluna = "viatura_id" if campo == "viatura" else "equipa_id"
+    return conn.execute(
+        f"""
+        SELECT v2.id, v2.partida_prevista, v2.regresso_previsto
+        FROM volta v1
+        JOIN volta v2
+            ON v2.{coluna} = v1.{coluna}
+           AND v2.id != v1.id
+           AND v2.estado IN ('CONFIRMADA', 'EM_CURSO')
+           AND tstzrange(v2.partida_prevista, v2.regresso_previsto)
+               && tstzrange(v1.partida_prevista, v1.regresso_previsto)
+        WHERE v1.id = %s
+        LIMIT 1
+        """,  # nosec: `coluna` vem só de uma constante interna, nunca de input do pedido
+        (volta_id,),
+    ).fetchone()
+
+
+def mensagem_conflito_confirmacao(erro: psycopg.Error, volta_id: int, conn) -> str:
+    # ex_volta_viatura_sem_sobreposicao / ex_volta_equipa_sem_sobreposicao
+    # (migração 0001) só se aplicam a voltas CONFIRMADA/EM_CURSO — por isso
+    # só disparam agora, ao confirmar, não na criação em RASCUNHO. Ao
+    # contrário dos triggers DEFERRABLE INITIALLY DEFERRED, uma violação de
+    # EXCLUDE dá erro imediato no próprio INSERT/UPDATE, não só no commit.
+    texto = str(erro)
+    if "ex_volta_viatura_sem_sobreposicao" in texto:
+        campo = "viatura"
+    elif "ex_volta_equipa_sem_sobreposicao" in texto:
+        campo = "equipa"
+    else:
+        return texto.split("\n", 1)[0]
+
+    conflito = _procurar_volta_em_conflito(volta_id, campo, conn)
+    if conflito is None:
+        return f"Esta {campo} já está confirmada noutra volta com horário sobreposto nesta data."
+
+    inicio = conflito["partida_prevista"].astimezone(LISBOA).strftime("%H:%M")
+    fim = conflito["regresso_previsto"].astimezone(LISBOA).strftime("%H:%M")
+    return (
+        f"Esta {campo} já está confirmada na Volta #{conflito['id']}, das {inicio} às {fim}. "
+        f"Ajusta o horário ou escolhe outra {campo} antes de confirmar."
+    )
+
+
+def commit_ou_erro(conn):
+    # get_conn() só faz commit quando a dependência do FastAPI é fechada, o
+    # que acontece DEPOIS da resposta HTTP já ter sido enviada ao cliente —
+    # uma falha nesse commit (p.ex. um trigger DEFERRABLE INITIALLY DEFERRED
+    # como trg_volta_validar_confirmacao, que só corre no COMMIT) fica
+    # invisível ao cliente, que recebe sempre 200 mesmo sem nada ter sido
+    # gravado. Ao comitar aqui dentro do próprio handler, uma falha é
+    # apanhada antes da resposta ser construída e devolvida como erro real.
+    try:
+        conn.commit()
+    except psycopg.Error as erro:
+        conn.rollback()
+        mensagem = str(erro).split("\n", 1)[0]
+        raise HTTPException(status_code=400, detail=mensagem) from erro

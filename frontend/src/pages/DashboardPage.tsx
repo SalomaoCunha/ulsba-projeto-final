@@ -8,6 +8,7 @@ import { getUtentes } from '../services/utenteService';
 import EditarUtenteModal from '../components/EditarUtenteModal';
 import EcraCarregamento from '../components/EcraCarregamento';
 import { comAtrasoMinimo } from '../utils/comAtrasoMinimo';
+import { calcularResumoUtentes } from '../utils/calcularResumoUtentes';
 import type { Utente } from '../types/utente';
 
 
@@ -59,6 +60,7 @@ const DashboardPage: React.FC = () => {
 
   // Utentes inativos não entram no planeamento nem no mapa (RF03)
   const utentesNoMapa = utentes.filter(u => u.estado === 'Ativo');
+  const resumoUtentes = calcularResumoUtentes(utentes);
 
   // Abre o modal de edição da ficha do utente atualmente selecionado.
   const abrirEdicao = () => {
@@ -105,7 +107,7 @@ const DashboardPage: React.FC = () => {
       {/* flex-shrink-0: esta barra tem altura fixa e nunca deve encolher para
           dar espaço à grelha acima (flex-grow-1), mesmo que o ecrã seja baixo */}
       <div className="pt-2 flex-shrink-0">
-        <BarraAcoesDashboard />
+        <BarraAcoesDashboard resumo={resumoUtentes} />
       </div>
       <EditarUtenteModal
         // Mudar a key quando o utente selecionado muda força o React a

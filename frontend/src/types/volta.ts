@@ -64,6 +64,8 @@ export interface FiltrosVisitasAgenda {
   dataInicio: string;
   dataFim: string;
   utenteId?: number;
+  equipaId?: number;
+  viaturaId?: number;
   profissionalId?: number;
   estado?: EstadoVisita;
 }

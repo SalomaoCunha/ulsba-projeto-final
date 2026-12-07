@@ -1,113 +1,246 @@
 import React, { useEffect, useState } from 'react';
-import { getUtentes } from '../services/utenteService';
-import type { Utente } from '../types/utente';
 import EcraCarregamento from '../components/EcraCarregamento';
-import { comAtrasoMinimo } from '../utils/comAtrasoMinimo';
+import GraficoPrioridades from '../components/relatorios/GraficoPrioridades';
+import GraficoVisitas from '../components/relatorios/GraficoVisitas';
+import { getRelatorioDashboard } from '../services/relatorioService';
+import type { AgrupamentoRelatorio, RelatorioDashboard } from '../types/relatorio';
+import './RelatoriosPage.css';
 
-// Níveis de prioridade "Urgente X dias" (vs. "Não urgente X") — mesma
-// distinção usada no painel de prioridades do Dashboard (config/niveis.ts),
-// repetida aqui em vez de importada porque só precisamos do prefixo, não da
-// cor/ícone de cada nível.
-function ehUrgente(prioridade: string): boolean {
-  return prioridade.startsWith('Urgente');
+const AGRUPAMENTOS: Array<{ valor: AgrupamentoRelatorio; rotulo: string; nome: string }> = [
+  { valor: 'dia', rotulo: 'Dia', nome: 'dia' },
+  { valor: 'semana', rotulo: 'Semana', nome: 'semana' },
+  { valor: 'mes', rotulo: 'Mês', nome: 'mês' },
+];
+
+function dataIsoLocal(data: Date): string {
+  const ano = data.getFullYear();
+  const mes = String(data.getMonth() + 1).padStart(2, '0');
+  const dia = String(data.getDate()).padStart(2, '0');
+  return `${ano}-${mes}-${dia}`;
 }
 
-// Página de métricas e relatórios: resumo do estado atual dos utentes.
-// Calculado a partir dos dados já existentes (GET /utentes), sem endpoint de
-// agregação próprio — só estes 3 indicadores precisam disto; o resto do
-// módulo (gráficos de visitas por período, atividade de profissionais,
-// alerta de utentes sem visita há X dias) ainda está por implementar.
+function intervaloInicial(): { dataInicio: string; dataFim: string } {
+  const hoje = new Date();
+  const inicio = new Date(hoje);
+  inicio.setDate(inicio.getDate() - 29);
+  return { dataInicio: dataIsoLocal(inicio), dataFim: dataIsoLocal(hoje) };
+}
+
+interface IndicadorProps {
+  rotulo: string;
+  valor: number;
+  icone: string;
+  corIcone: string;
+  nota?: string;
+}
+
+const Indicador: React.FC<IndicadorProps> = ({ rotulo, valor, icone, corIcone, nota }) => (
+  <div className="rel-cartao rel-indicador">
+    <div className="rel-indicador-topo">
+      <span>{rotulo}</span>
+      <span className={`rel-indicador-icone d-none d-sm-inline-flex ${corIcone}`} aria-hidden="true">
+        <i className={`bi ${icone}`}></i>
+      </span>
+    </div>
+    <div className="rel-indicador-valor">{valor}</div>
+    {nota && <div className="rel-indicador-nota d-none d-md-block">{nota}</div>}
+  </div>
+);
+
 const RelatoriosPage: React.FC = () => {
-  const [utentes, setUtentes] = useState<Utente[]>([]);
+  const [intervalo] = useState(intervaloInicial);
+  const [dataInicio, setDataInicio] = useState(intervalo.dataInicio);
+  const [dataFim, setDataFim] = useState(intervalo.dataFim);
+  const [agrupamento, setAgrupamento] = useState<AgrupamentoRelatorio>('dia');
+  const [relatorio, setRelatorio] = useState<RelatorioDashboard | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
 
-  useEffect(() => {
-    comAtrasoMinimo(getUtentes())
-      .then(setUtentes)
-      .catch((e) => {
-        console.error('Falha ao carregar utentes para os relatórios:', e);
-        setErro('Não foi possível carregar os dados dos utentes.');
-      })
-      .finally(() => setCarregando(false));
-  }, []);
+  const intervaloValido = Boolean(dataInicio && dataFim && dataInicio <= dataFim);
 
-  if (carregando) {
-    return (
-      <EcraCarregamento mensagem="A ligar ao servidor. Na primeira vez pode demorar um pouco mais (o servidor estava a dormir)." />
-    );
+  useEffect(() => {
+    if (!intervaloValido) return;
+    let ativo = true;
+
+    getRelatorioDashboard({ dataInicio, dataFim, agrupamento })
+      .then((dados) => {
+        if (!ativo) return;
+        setRelatorio(dados);
+        setErro(null);
+      })
+      .catch((erroCarga: unknown) => {
+        if (!ativo) return;
+        console.error('Falha ao carregar os relatórios:', erroCarga);
+        setRelatorio(null);
+        setErro(erroCarga instanceof Error ? erroCarga.message : 'Não foi possível carregar os relatórios.');
+      })
+      .finally(() => {
+        if (ativo) setCarregando(false);
+      });
+
+    return () => {
+      ativo = false;
+    };
+  }, [agrupamento, dataFim, dataInicio, intervaloValido]);
+
+  // Ao mudar um filtro, os dados anteriores ficam visíveis (esbatidos) até chegarem os novos.
+  const alterarDataInicio = (valor: string) => {
+    setDataInicio(valor);
+    setErro(null);
+    setCarregando(Boolean(valor && dataFim && valor <= dataFim));
+  };
+
+  const alterarDataFim = (valor: string) => {
+    setDataFim(valor);
+    setErro(null);
+    setCarregando(Boolean(dataInicio && valor && dataInicio <= valor));
+  };
+
+  const alterarAgrupamento = (valor: AgrupamentoRelatorio) => {
+    if (valor === agrupamento) return;
+    setAgrupamento(valor);
+    setErro(null);
+    setCarregando(intervaloValido);
+  };
+
+  if (carregando && !relatorio) {
+    return <EcraCarregamento mensagem="A carregar métricas e relatórios." />;
   }
 
-  const utentesAtivos = utentes.filter((u) => u.estado === 'Ativo');
-  const totalUrgentes = utentesAtivos.filter((u) => ehUrgente(u.prioridade)).length;
-  const totalNaoUrgentes = utentesAtivos.length - totalUrgentes;
-
-  const cartoes = [
-    {
-      icone: 'bi-people-fill',
-      cor: 'info',
-      label: 'Utentes ativos',
-      valor: utentesAtivos.length,
-    },
-    {
-      icone: 'bi-exclamation-triangle-fill',
-      cor: 'danger',
-      label: 'Urgentes (0-2 dias)',
-      valor: totalUrgentes,
-    },
-    {
-      icone: 'bi-clock-fill',
-      cor: 'success',
-      label: 'Não urgentes',
-      valor: totalNaoUrgentes,
-    },
-  ];
+  const nomeAgrupamento = AGRUPAMENTOS.find((item) => item.valor === agrupamento)?.nome ?? agrupamento;
+  const totalVisitas = (relatorio?.visitasPorPeriodo ?? []).reduce((soma, item) => soma + item.total, 0);
+  const totalPrioridades = (relatorio?.utentesPorPrioridade ?? []).reduce((soma, item) => soma + item.total, 0);
 
   return (
-    <div className="h-100 d-flex flex-column">
-      <div className="mb-4">
+    <div className="h-100 overflow-auto rel-pagina">
+      <header className="mb-3">
         <h1 className="h4 fw-bold text-dark mb-1">Relatórios</h1>
-        <p className="text-muted mb-0 small">Resumo do estado atual dos utentes</p>
-      </div>
+        <p className="text-muted mb-0 small">Métricas de utentes e visitas</p>
+      </header>
 
-      {erro && <div className="alert alert-danger">{erro}</div>}
-
-      <div className="row g-3">
-        {cartoes.map((cartao) => (
-          <div key={cartao.label} className="col-12 col-md-4">
-            <div className="card shadow-sm border-0 h-100">
-              <div className="card-body d-flex align-items-center gap-3">
-                <div
-                  className={`bg-${cartao.cor} bg-opacity-10 text-${cartao.cor} rounded-circle d-flex align-items-center justify-content-center flex-shrink-0`}
-                  style={{ width: '56px', height: '56px' }}
+      <section className="rel-cartao mb-3" aria-label="Filtros do relatório">
+        <div className="row g-2 align-items-end">
+          <div className="col-6 col-md-auto">
+            <label htmlFor="relatorio-data-inicio" className="form-label small mb-1">Data inicial</label>
+            <input
+              id="relatorio-data-inicio"
+              className="form-control form-control-sm"
+              type="date"
+              value={dataInicio}
+              max={dataFim || undefined}
+              onChange={(event) => alterarDataInicio(event.target.value)}
+            />
+          </div>
+          <div className="col-6 col-md-auto">
+            <label htmlFor="relatorio-data-fim" className="form-label small mb-1">Data final</label>
+            <input
+              id="relatorio-data-fim"
+              className="form-control form-control-sm"
+              type="date"
+              value={dataFim}
+              min={dataInicio || undefined}
+              onChange={(event) => alterarDataFim(event.target.value)}
+            />
+          </div>
+          <div className="col-12 col-md-auto">
+            <span className="form-label small mb-1 d-block" id="relatorio-agrupamento">Agrupar visitas por</span>
+            <div className="btn-group btn-group-sm rel-agrupamento" role="group" aria-labelledby="relatorio-agrupamento">
+              {AGRUPAMENTOS.map((item) => (
+                <button
+                  key={item.valor}
+                  type="button"
+                  className={`btn ${agrupamento === item.valor ? 'btn-primary' : 'btn-outline-secondary'}`}
+                  aria-pressed={agrupamento === item.valor}
+                  onClick={() => alterarAgrupamento(item.valor)}
                 >
-                  <i className={`bi ${cartao.icone} fs-4`}></i>
-                </div>
-                <div>
-                  <div className="text-muted small">{cartao.label}</div>
-                  <div className="fw-bold fs-3 text-dark lh-1">{cartao.valor}</div>
-                </div>
-              </div>
+                  {item.rotulo}
+                </button>
+              ))}
             </div>
           </div>
-        ))}
-      </div>
-
-      <div className="card shadow-sm border-0 flex-grow-1 mt-3 d-flex align-items-center justify-content-center bg-white">
-        <div className="text-center text-muted p-5">
-          <div
-            className="bg-success bg-opacity-10 text-success rounded-circle d-inline-flex align-items-center justify-content-center mb-4"
-            style={{ width: '100px', height: '100px' }}
-          >
-            <i className="bi bi-bar-chart" style={{ fontSize: '3rem' }}></i>
-          </div>
-          <h5 className="fw-bold text-dark mb-2">Mais indicadores em construção</h5>
-          <p className="mb-0 mx-auto" style={{ maxWidth: '420px' }}>
-            Gráfico de visitas por dia/semana/mês, atividade de profissionais e alerta de
-            utentes sem visita há mais de X dias ainda não estão implementados.
-          </p>
+          {carregando && relatorio && (
+            <div className="col-12 col-md-auto ms-md-auto small text-muted" role="status">
+              <span className="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>
+              A atualizar…
+            </div>
+          )}
         </div>
-      </div>
+      </section>
+
+      {!intervaloValido && (
+        <div className="alert alert-warning py-2" role="alert">
+          A data inicial tem de ser anterior ou igual à data final.
+        </div>
+      )}
+      {erro && <div className="alert alert-danger py-2" role="alert">{erro}</div>}
+
+      {relatorio && intervaloValido && (
+        <div className={carregando ? 'rel-conteudo-a-atualizar' : undefined} aria-busy={carregando}>
+          <section className="row g-2 g-md-3 mb-3" aria-label="Resumo">
+            <div className="col-4">
+              <Indicador
+                rotulo="Utentes"
+                valor={relatorio.resumo.totalUtentes}
+                icone="bi-people-fill"
+                corIcone="bg-info bg-opacity-10 text-info"
+                nota="Utentes não inativos"
+              />
+            </div>
+            <div className="col-4">
+              <Indicador
+                rotulo="Visitas hoje"
+                valor={relatorio.resumo.visitasHoje}
+                icone="bi-calendar-check"
+                corIcone="bg-primary bg-opacity-10 text-primary"
+                nota="Visitas não canceladas"
+              />
+            </div>
+            <div className="col-4">
+              <Indicador
+                rotulo="Urgentes pendentes"
+                valor={relatorio.resumo.urgentesPendentes}
+                icone="bi-exclamation-triangle-fill"
+                corIcone="bg-danger bg-opacity-10 text-danger"
+                nota="Ativos com visita pendente ou planeada"
+              />
+            </div>
+          </section>
+
+          <section className="row g-3 pb-3">
+            <div className="col-12 col-xl-7">
+              <article className="rel-cartao h-100">
+                <div className="rel-grafico-cabecalho">
+                  <div>
+                    <h2>Visitas por {nomeAgrupamento}</h2>
+                    <p>Visitas não canceladas, pela data da volta</p>
+                  </div>
+                  <div className="rel-total">
+                    <strong>{totalVisitas}</strong>
+                    <span>no período</span>
+                  </div>
+                </div>
+                <GraficoVisitas serie={relatorio.visitasPorPeriodo} agrupamento={relatorio.agrupamento} />
+              </article>
+            </div>
+
+            <div className="col-12 col-xl-5">
+              <article className="rel-cartao h-100">
+                <div className="rel-grafico-cabecalho">
+                  <div>
+                    <h2>Utentes por prioridade</h2>
+                    <p>Utentes não inativos, segundo a prioridade atual</p>
+                  </div>
+                  <div className="rel-total">
+                    <strong>{totalPrioridades}</strong>
+                    <span>utentes</span>
+                  </div>
+                </div>
+                <GraficoPrioridades prioridades={relatorio.utentesPorPrioridade} />
+              </article>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 };

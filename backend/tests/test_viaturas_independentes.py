@@ -6,7 +6,8 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from app.routers import viaturas, voltas
+from app.routers import viaturas
+from app.services import voltas_comum
 from app.schemas import ViaturaCriarEditar, ViaturaResumo
 
 
@@ -85,7 +86,7 @@ def test_editar_viatura_nao_altera_equipa():
 
 def test_viatura_pode_ser_usada_por_qualquer_equipa():
     conn = ConnFicticia()
-    voltas._validar_viatura_para_data(88, date(2026, 12, 3), conn)
+    voltas_comum.validar_viatura_para_data(88, date(2026, 12, 3), conn)
     assert all("equipa" not in sql.lower() for sql, _ in conn.queries)
 
 
@@ -93,12 +94,12 @@ def test_viatura_pode_ser_usada_por_qualquer_equipa():
 def test_viatura_nao_operacional_ou_inexistente_rejeitada(estado):
     conn = ConnFicticia(estado=estado)
     with pytest.raises(HTTPException) as exc:
-        voltas._validar_viatura_para_data(88, date(2026, 12, 3), conn)
+        voltas_comum.validar_viatura_para_data(88, date(2026, 12, 3), conn)
     assert exc.value.status_code == (404 if estado == "INEXISTENTE" else 409)
 
 
 def test_viatura_bloqueada_rejeitada_independentemente_da_equipa():
     conn = ConnFicticia(bloqueada=True)
     with pytest.raises(HTTPException) as exc:
-        voltas._validar_viatura_para_data(88, date(2026, 12, 3), conn)
+        voltas_comum.validar_viatura_para_data(88, date(2026, 12, 3), conn)
     assert exc.value.status_code == 409

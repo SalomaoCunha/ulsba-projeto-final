@@ -10,7 +10,7 @@ from datetime import date, datetime, timezone
 import pytest
 from fastapi import HTTPException
 
-from app.routers import ocorrencias, voltas
+from app.routers import ocorrencias, voltas, voltas_execucao
 from app.schemas import OcorrenciaCriar, VisitaHorariosReaisAtualizar, VoltaHorariosReaisAtualizar
 from app.services.horarios_volta import VisitaAgendaItem
 from app.services.permissoes_visitas import (
@@ -134,8 +134,8 @@ def test_perfil_recusado_sem_escritas(perfil, operacao):
     u = user(perfil, geral=True)
     with pytest.raises(HTTPException) as e:
         if operacao == "ocorrencia": ocorrencias.criar(nota(), conn=conn, utilizador=u)
-        elif operacao == "horas_visita": voltas.registar_horarios_reais_visita(10,100,VisitaHorariosReaisAtualizar(inicio_real=DT0),conn=conn,utilizador=u)
-        else: voltas.registar_horarios_reais_volta(10,VoltaHorariosReaisAtualizar(partida_real=DT0),conn=conn,utilizador=u)
+        elif operacao == "horas_visita": voltas_execucao.registar_horarios_reais_visita(10,100,VisitaHorariosReaisAtualizar(inicio_real=DT0),conn=conn,utilizador=u)
+        else: voltas_execucao.registar_horarios_reais_volta(10,VoltaHorariosReaisAtualizar(partida_real=DT0),conn=conn,utilizador=u)
     assert e.value.status_code == 403
     assert not conn.queries and conn.commits == 0
 
@@ -145,8 +145,8 @@ def test_outra_equipa_recusada(operacao):
     conn = Conn(membro=False)
     with pytest.raises(HTTPException) as e:
         if operacao == "ocorrencia": ocorrencias.criar(nota(),conn=conn,utilizador=user(uid=13))
-        elif operacao == "horas_visita": voltas.registar_horarios_reais_visita(10,100,VisitaHorariosReaisAtualizar(inicio_real=DT0),conn=conn,utilizador=user(uid=13))
-        else: voltas.registar_horarios_reais_volta(10,VoltaHorariosReaisAtualizar(partida_real=DT0),conn=conn,utilizador=user(uid=13))
+        elif operacao == "horas_visita": voltas_execucao.registar_horarios_reais_visita(10,100,VisitaHorariosReaisAtualizar(inicio_real=DT0),conn=conn,utilizador=user(uid=13))
+        else: voltas_execucao.registar_horarios_reais_volta(10,VoltaHorariosReaisAtualizar(partida_real=DT0),conn=conn,utilizador=user(uid=13))
     assert e.value.status_code == 403
     assert not any(q.startswith(("INSERT", "UPDATE")) for q,_ in conn.queries)
     assert conn.commits == 0
@@ -201,9 +201,9 @@ def test_concluir_so_atualiza_estado(monkeypatch):
 
 def test_horas_visita_autorizadas_e_auditadas(monkeypatch):
     conn=Conn()
-    monkeypatch.setattr(voltas,"obter",lambda *args:{"id":10})
-    monkeypatch.setattr(voltas,"_carregar_visitas_para_ajuste",lambda *args:[VisitaAgendaItem(visita_id=100,paragem_ordem=1,estado="PLANEADA",inicio_previsto=DT0,fim_previsto=DT2)])
-    assert voltas.registar_horarios_reais_visita(10,100,VisitaHorariosReaisAtualizar(inicio_real=DT0,fim_real=DT2),conn=conn,utilizador=user()) == {"id":10}
+    monkeypatch.setattr(voltas_execucao,"obter",lambda *args:{"id":10})
+    monkeypatch.setattr(voltas_execucao,"carregar_visitas_para_ajuste",lambda *args:[VisitaAgendaItem(visita_id=100,paragem_ordem=1,estado="PLANEADA",inicio_previsto=DT0,fim_previsto=DT2)])
+    assert voltas_execucao.registar_horarios_reais_visita(10,100,VisitaHorariosReaisAtualizar(inicio_real=DT0,fim_real=DT2),conn=conn,utilizador=user()) == {"id":10}
     assert any(q.startswith("UPDATE visita SET inicio_real") and p[2] == "CONCLUIDA" for q,p in conn.queries)
     assert any(q.startswith("INSERT INTO auditoria") and p[:3] == ("visita","100",11) for q,p in conn.queries)
     assert conn.commits == 1
@@ -211,18 +211,18 @@ def test_horas_visita_autorizadas_e_auditadas(monkeypatch):
 
 def test_concluir_visita_sem_escala_devolve_409_sem_commit(monkeypatch):
     conn=Conn(escalados=0)
-    monkeypatch.setattr(voltas,"_carregar_visitas_para_ajuste",lambda *args:[VisitaAgendaItem(visita_id=100,paragem_ordem=1,estado="PLANEADA",inicio_previsto=DT0,fim_previsto=DT2)])
+    monkeypatch.setattr(voltas_execucao,"carregar_visitas_para_ajuste",lambda *args:[VisitaAgendaItem(visita_id=100,paragem_ordem=1,estado="PLANEADA",inicio_previsto=DT0,fim_previsto=DT2)])
     with pytest.raises(HTTPException) as e:
-        voltas.registar_horarios_reais_visita(10,100,VisitaHorariosReaisAtualizar(inicio_real=DT0,fim_real=DT2),conn=conn,utilizador=user())
+        voltas_execucao.registar_horarios_reais_visita(10,100,VisitaHorariosReaisAtualizar(inicio_real=DT0,fim_real=DT2),conn=conn,utilizador=user())
     assert e.value.status_code == 409
     assert conn.commits == 0
 
 
 def test_horas_volta_autorizadas_e_auditadas(monkeypatch):
     conn=Conn()
-    monkeypatch.setattr(voltas,"obter",lambda *args:{"id":10})
-    monkeypatch.setattr(voltas,"_carregar_visitas_para_ajuste",lambda *args:[])
-    assert voltas.registar_horarios_reais_volta(10,VoltaHorariosReaisAtualizar(partida_real=DT0,regresso_real=DT2),conn=conn,utilizador=user()) == {"id":10}
+    monkeypatch.setattr(voltas_execucao,"obter",lambda *args:{"id":10})
+    monkeypatch.setattr(voltas_execucao,"carregar_visitas_para_ajuste",lambda *args:[])
+    assert voltas_execucao.registar_horarios_reais_volta(10,VoltaHorariosReaisAtualizar(partida_real=DT0,regresso_real=DT2),conn=conn,utilizador=user()) == {"id":10}
     assert any(q.startswith("INSERT INTO auditoria") and p[:3] == ("volta","10",11) for q,p in conn.queries)
     assert conn.commits == 1
 
@@ -236,6 +236,7 @@ def test_rotas_http_negam_coordenador_e_perfil_sem_escala():
     app = FastAPI()
     app.include_router(ocorrencias.router, prefix="/api/v1")
     app.include_router(voltas.router, prefix="/api/v1")
+    app.include_router(voltas_execucao.router, prefix="/api/v1")
     conn = Conn(membro=False)
     app.dependency_overrides[get_conn] = lambda: conn
     for u in (user("COORDENADOR",geral=True), user(uid=13)):

@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import { Offcanvas } from 'react-bootstrap';
 import { format, startOfMonth, endOfMonth } from 'date-fns';
 import type { EstadoVisita, VisitaAgenda } from '../types/volta';
 import { LABEL_ESTADO_VISITA, COR_ESTADO_VISITA } from '../config/estadoVisita';
@@ -80,6 +81,7 @@ export default function VisitasPage() {
   const termo = pesquisa.trim().toLocaleLowerCase('pt-PT');
   const filtradas = invalidas || carregando ? [] : lista.filter((v) => `${v.utenteNome} ${v.utenteNumero} ${v.equipaCodigo ?? ''}`.toLocaleLowerCase('pt-PT').includes(termo));
   const selecionada = filtradas.find((v) => v.visitaId === selecionadaId);
+  function abrirVisita(id: number) { setSelecionadaId(id); setSucesso(''); }
   function alterarFiltro(acao: () => void) { setCarregando(true); setSelecionadaId(null); setSucesso(''); setErro(''); acao(); }
 
   return <div className="h-100 d-flex flex-column">
@@ -92,20 +94,39 @@ export default function VisitasPage() {
     </div></div>
     {invalidas && <div className="alert alert-warning small">Indique um intervalo de datas válido.</div>}
     {erro && <div role="alert" className="alert alert-danger small">{erro}</div>}
-    {sucesso && <div role="status" className="alert alert-success small">{sucesso}</div>}
     <div className="row g-3">
       <div className={selecionada ? 'col-12 col-xl-7' : 'col-12'}><div className="card shadow-sm border-0 p-3">
         <h2 className="h6 fw-bold mb-3">Lista de visitas {!carregando && !invalidas && `(${filtradas.length})`}</h2>
-        {carregando && !invalidas ? <p className="text-muted small">A carregar visitas...</p> : filtradas.length === 0 ? <p className="text-muted small mb-0">Sem visitas agendadas neste período.</p> :
-          <div className="table-responsive"><table className="table align-middle table-hover small mb-0"><thead><tr><th>Utente</th><th>Data / hora prevista</th><th>Equipa</th><th>Estado</th><th><span className="visually-hidden">Ações</span></th></tr></thead><tbody>
-            {filtradas.map((v) => <tr key={v.visitaId} className={v.visitaId === selecionadaId ? 'table-active' : ''}><td><div className="fw-semibold">{v.utenteNome}</div><span className="text-muted">{v.utenteNumero}</span></td><td>{v.dataVolta}<br />{formatarHora(v.inicioPrevisto)} – {formatarHora(v.fimPrevisto)}</td><td>{v.equipaCodigo ?? '—'}</td><td><span className="badge text-white" style={{ backgroundColor: COR_ESTADO_VISITA[v.visitaEstado] }}>{LABEL_ESTADO_VISITA[v.visitaEstado]}</span></td><td><button className="btn btn-outline-success btn-sm" onClick={() => { setSelecionadaId(v.visitaId); setSucesso(''); }} aria-label={`Abrir visita de ${v.utenteNome}`}>Detalhe</button></td></tr>)}
-          </tbody></table></div>}
+        {carregando && !invalidas ? <p className="text-muted small">A carregar visitas...</p> : filtradas.length === 0 ? <p className="text-muted small mb-0">Sem visitas agendadas neste período.</p> : <>
+          {/* Ecrãs médios e grandes: tabela */}
+          <div className="table-responsive d-none d-md-block"><table className="table align-middle table-hover small mb-0"><thead><tr><th>Utente</th><th>Data / hora prevista</th><th>Equipa</th><th>Estado</th><th><span className="visually-hidden">Ações</span></th></tr></thead><tbody>
+            {filtradas.map((v) => <tr key={v.visitaId} className={v.visitaId === selecionadaId ? 'table-active' : ''}><td><div className="fw-semibold">{v.utenteNome}</div><span className="text-muted">{v.utenteNumero}</span></td><td>{v.dataVolta}<br />{formatarHora(v.inicioPrevisto)} – {formatarHora(v.fimPrevisto)}</td><td>{v.equipaCodigo ?? '—'}</td><td><span className="badge text-white" style={{ backgroundColor: COR_ESTADO_VISITA[v.visitaEstado] }}>{LABEL_ESTADO_VISITA[v.visitaEstado]}</span></td><td><button className="btn btn-outline-success btn-sm" onClick={() => abrirVisita(v.visitaId)} aria-label={`Abrir visita de ${v.utenteNome}`}>Detalhe</button></td></tr>)}
+          </tbody></table></div>
+          {/* Telemóvel: lista de cartões tocáveis */}
+          <div className="list-group list-group-flush d-md-none" style={{ marginInline: "-1rem" }}>
+            {filtradas.map((v) => <button key={v.visitaId} type="button" className={`list-group-item list-group-item-action px-3 py-2 ${v.visitaId === selecionadaId ? 'list-group-item-secondary' : ''}`} onClick={() => abrirVisita(v.visitaId)} aria-label={`Abrir visita de ${v.utenteNome}`}>
+                <div className="d-flex justify-content-between align-items-start gap-2">
+                  <div style={{ minWidth: 0 }}><div className="fw-semibold text-truncate">{v.utenteNome}</div><div className="small text-muted">{v.utenteNumero}</div></div>
+                  <span className="badge text-white flex-shrink-0" style={{ backgroundColor: COR_ESTADO_VISITA[v.visitaEstado] }}>{LABEL_ESTADO_VISITA[v.visitaEstado]}</span>
+                </div>
+                <div className="small text-muted mt-1 d-flex flex-wrap column-gap-3">
+                  <span><i className="bi bi-calendar3 me-1" aria-hidden="true" />{v.dataVolta}</span>
+                  <span><i className="bi bi-clock me-1" aria-hidden="true" />{formatarHora(v.inicioPrevisto)} – {formatarHora(v.fimPrevisto)}</span>
+                  <span><i className="bi bi-people me-1" aria-hidden="true" />{v.equipaCodigo ?? '—'}</span>
+                </div>
+              </button>)}
+          </div>
+        </>}
       </div></div>
-      {selecionada && <div className="col-12 col-xl-5"><article className="card border-0 shadow-sm p-3">
-        <div className="d-flex justify-content-between align-items-start gap-2 mb-3"><div><h2 className="h6 fw-bold mb-1">{selecionada.utenteNome}</h2><p className="small text-muted mb-1">Equipa {selecionada.equipaCodigo ?? '—'} · {LABEL_ESTADO_VISITA[selecionada.visitaEstado]}</p><Link className="small" to={`/agenda/voltas/${selecionada.voltaId}`}>Consultar volta</Link></div><button type="button" className="btn-close" aria-label="Fechar detalhe" onClick={() => setSelecionadaId(null)} /></div>
-        <HorariosVisita key={`${selecionada.visitaId}:${selecionada.inicioReal}:${selecionada.fimReal}`} visita={selecionada} onGuardado={() => { setSucesso('Horários reais guardados com sucesso.'); setRevisao((r) => r + 1); }} />
-        <OcorrenciasVisita key={selecionada.visitaId} alvo={{ visitaId: selecionada.visitaId }} podeRegistar={selecionada.podeRegistarOcorrencias === true} />
-      </article></div>}
+      {/* Em ecrãs xl o detalhe fica ao lado da lista; abaixo disso abre num painel lateral. */}
+      {selecionada && <div className="col-12 col-xl-5"><Offcanvas show responsive="xl" placement="end" onHide={() => setSelecionadaId(null)} aria-label={`Visita de ${selecionada.utenteNome}`}>
+        <Offcanvas.Body className="p-0 p-xl-0 d-block"><article className="card border-0 shadow-sm p-3 w-100 visitas-detalhe">
+          <div className="d-flex justify-content-between align-items-start gap-2 mb-3"><div><h2 className="h6 fw-bold mb-1">{selecionada.utenteNome}</h2><p className="small text-muted mb-1">Equipa {selecionada.equipaCodigo ?? '—'} · {LABEL_ESTADO_VISITA[selecionada.visitaEstado]}</p><Link className="small" to={`/agenda/voltas/${selecionada.voltaId}`}>Consultar volta</Link></div><button type="button" className="btn-close" aria-label="Fechar detalhe" onClick={() => setSelecionadaId(null)} /></div>
+          {sucesso && <div role="status" className="alert alert-success small py-2">{sucesso}</div>}
+          <HorariosVisita key={`${selecionada.visitaId}:${selecionada.inicioReal}:${selecionada.fimReal}`} visita={selecionada} onGuardado={() => { setSucesso('Horários reais guardados com sucesso.'); setRevisao((r) => r + 1); }} />
+          <OcorrenciasVisita key={selecionada.visitaId} alvo={{ visitaId: selecionada.visitaId }} podeRegistar={selecionada.podeRegistarOcorrencias === true} />
+        </article></Offcanvas.Body>
+      </Offcanvas></div>}
     </div>
   </div>;
 }
