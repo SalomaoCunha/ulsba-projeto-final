@@ -1,58 +1,194 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getViaturas } from '../services/viaturaService';
-import type { Viatura, EstadoViatura } from '../types/viatura';
+import { format } from 'date-fns';
+import {
+  getViaturas,
+  createViatura,
+  updateViatura,
+  deleteViatura,
+  getBloqueiosViaturas,
+  removerBloqueioViatura,
+  viaturaBloqueadaNoDia,
+} from '../services/viaturaService';
+import type { BloqueioViatura, EstadoViatura, Viatura } from '../types/viatura';
 import EcraCarregamento from '../components/EcraCarregamento';
+import ModalConfirmacao from '../components/ModalConfirmacao';
+import ListaViaturas from '../components/viaturas/ListaViaturas';
+import ModalBloqueios from '../components/viaturas/ModalBloqueios';
+import ModalViatura from '../components/viaturas/ModalViatura';
+import { formatarDataPt } from '../components/viaturas/formatoViatura';
 import { comAtrasoMinimo } from '../utils/comAtrasoMinimo';
 
-const LABEL_MOTORIZACAO: Record<string, string> = {
-  GASOLINA: 'Gasolina',
-  GASOLEO: 'Gasóleo',
-  HIBRIDO: 'Híbrido',
-  ELETRICO: 'Elétrico',
-  OUTRO: 'Outro',
+const FILTROS_ESTADO = [
+  ['TODAS', 'Todas'],
+  ['OPERACIONAL', 'Ativas'],
+  ['EM_MANUTENCAO', 'Em revisão'],
+  ['INATIVA', 'Inativas'],
+] as const;
+
+// Valores por omissão de uma viatura nova (id 0 é só um marcador — nunca é
+// enviado ao backend).
+const VIATURA_NOVA: Viatura = {
+  id: 0,
+  matricula: '',
+  designacao: '',
+  tipo_motorizacao: 'GASOLEO',
+  capacidade_deposito: '50 L',
+  autonomia: 600,
+  unidade_autonomia: 'KM',
+  lugares: 5,
+  data_ultima_revisao: null,
+  periodicidade_revisao_meses: 12,
+  estado: 'OPERACIONAL',
 };
 
-const LABEL_ESTADO: Record<EstadoViatura, string> = {
-  OPERACIONAL: 'Ativa',
-  EM_MANUTENCAO: 'Em manutenção',
-  INATIVA: 'Inativa',
-};
-
-const calcularProximaRevisao = (viatura: Viatura) => {
-  if (!viatura.data_ultima_revisao || !viatura.periodicidade_revisao_meses) {
-    return '—';
-  }
-  const data = new Date(viatura.data_ultima_revisao);
-  data.setMonth(data.getMonth() + viatura.periodicidade_revisao_meses);
-  return data.toLocaleDateString('pt-PT');
-};
-
+// Gestão de frota: lista de viaturas com os respetivos dados (combustível,
+// autonomia e revisões) e dois modais — um para criar/editar
+// uma viatura, outro para gerir os bloqueios/impedimentos por dia de cada viatura.
 const ViaturasPage: React.FC = () => {
   const [viaturas, setViaturas] = useState<Viatura[]>([]);
+  const [bloqueios, setBloqueios] = useState<BloqueioViatura[]>([]);
   const [carregando, setCarregando] = useState(true);
+  const [filtroEstado, setFiltroEstado] = useState<'TODAS' | EstadoViatura>('TODAS');
+
+  // Modal de edição/criação de viatura
+  const [viaturaEmEdicao, setViaturaEmEdicao] = useState<Viatura | null>(null);
+  const [modoCriacao, setModoCriacao] = useState(false);
+  const [aGuardar, setAGuardar] = useState(false);
+  const [aApagarId, setAApagarId] = useState<number | null>(null);
+  const [avisoApagar, setAvisoApagar] = useState<string | null>(null);
+  const [erroApi, setErroApi] = useState<string | null>(null);
+  const [viaturaParaApagar, setViaturaParaApagar] = useState<Viatura | null>(null);
+
+  // Modal de bloqueios por dia (impedimentos); o formulário vive no modal.
+  const [viaturaBloqueiosModal, setViaturaBloqueiosModal] = useState<Viatura | null>(null);
+  const [bloqueioParaRemover, setBloqueioParaRemover] = useState<BloqueioViatura | null>(null);
+  const [aRemoverBloqueio, setARemoverBloqueio] = useState(false);
+  const hojeIso = format(new Date(), 'yyyy-MM-dd');
+
   const navigate = useNavigate();
 
+  // Carrega viaturas e bloqueios; a frota não tem equipa associada.
   useEffect(() => {
-    comAtrasoMinimo(getViaturas()).then(setViaturas).catch((erro) => console.error('Falha ao carregar viaturas:', erro)).finally(() => setCarregando(false));
+    comAtrasoMinimo(Promise.allSettled([getViaturas(), getBloqueiosViaturas()]))
+      .then(([resultadoViaturas, resultadoBloqueios]) => {
+        if (resultadoViaturas.status === 'fulfilled') setViaturas(resultadoViaturas.value);
+        else setErroApi('Não foi possível carregar as viaturas da API. Verifica a ligação ao servidor.');
+        if (resultadoBloqueios.status === 'fulfilled') setBloqueios(resultadoBloqueios.value);
+        else setErroApi('Não foi possível carregar os bloqueios de viaturas da API.');
+      })
+      .finally(() => setCarregando(false));
   }, []);
 
-  const nomeDaEquipa = (equipaCodigo: string | null) => {
-    return equipaCodigo ? `Equipa ${equipaCodigo}` : 'Sem equipa atribuída';
+  // Conta bloqueios ainda em vigor ou futuros (ignora os que já terminaram),
+  // usado para mostrar o indicador "N bloqueios" junto ao estado da viatura.
+  const contarBloqueiosFuturos = (viaturaId: number) =>
+    bloqueios.filter((b) => b.viatura_id === viaturaId && b.data_fim >= hojeIso).length;
+
+  const abrirModalNova = () => {
+    setModoCriacao(true);
+    setViaturaEmEdicao({ ...VIATURA_NOVA });
   };
 
-  const getBadgeEstado = (estado: EstadoViatura) => {
-    const estilos: Record<EstadoViatura, string> = {
-      'OPERACIONAL': 'bg-success-subtle text-success border-success-subtle',
-      'INATIVA': 'bg-secondary-subtle text-secondary border-secondary-subtle',
-      'EM_MANUTENCAO': 'bg-warning-subtle text-warning-emphasis border-warning-subtle',
-    };
-    return (
-      <span className={`badge border px-2 py-1 rounded-pill ${estilos[estado]}`}>
-        {LABEL_ESTADO[estado]}
-      </span>
-    );
+  // Abre o modal de edição com uma cópia da viatura (para não mutar o estado
+  // da lista diretamente enquanto o utilizador edita os campos).
+  const abrirModalEdicao = (viatura: Viatura) => {
+    setModoCriacao(false);
+    setViaturaEmEdicao({ ...viatura });
   };
+
+  const fecharModalEdicao = () => {
+    setViaturaEmEdicao(null);
+    setModoCriacao(false);
+  };
+
+  // Apaga a viatura. Se o backend detetar que a viatura tem voltas associadas,
+  // não a apaga de facto — marca-a como Inativa em alternativa — por isso o
+  // resultado tem de ser inspecionado para decidir que atualização fazer à
+  // lista local e que aviso mostrar ao utilizador.
+  const apagarViatura = async (viatura: Viatura) => {
+    setAApagarId(viatura.id);
+    setAvisoApagar(null);
+    try {
+      const resultado = await deleteViatura(viatura.id);
+      if (resultado.apagada) {
+        setViaturas((atuais) => atuais.filter((v) => v.id !== viatura.id));
+      } else {
+        // Tem voltas associadas — o backend desativou-a em vez de apagar.
+        setViaturas((atuais) =>
+          atuais.map((v) => (v.id === viatura.id ? { ...v, estado: 'INATIVA' } : v)),
+        );
+        setAvisoApagar(
+          `A viatura ${viatura.matricula} tem voltas associadas e por isso foi marcada como Inativa em vez de apagada.`,
+        );
+      }
+    } catch (erro) {
+      console.error('Falha ao apagar viatura:', erro);
+      setAvisoApagar('Não foi possível apagar a viatura.');
+    } finally {
+      setAApagarId(null);
+      setViaturaParaApagar(null);
+    }
+  };
+
+  // Submete o formulário do modal de criação/edição de viatura. Em modo
+  // criação descarta o id (0, só um marcador local) antes de enviar o
+  // payload, porque o id real é atribuído pelo backend.
+  const handleGuardarViatura = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!viaturaEmEdicao) return;
+    setAGuardar(true);
+    setErroApi(null);
+
+    try {
+      if (modoCriacao) {
+        const { id: _id, ...payload } = viaturaEmEdicao;
+        const criada = await createViatura(payload);
+        setViaturas((prev) => [...prev, criada]);
+      } else {
+        const atualizada = await updateViatura(viaturaEmEdicao);
+        setViaturas((prev) => prev.map((v) => (v.id === atualizada.id ? atualizada : v)));
+      }
+      fecharModalEdicao();
+    } catch (erro) {
+      setErroApi(erro instanceof Error ? erro.message : 'Não foi possível guardar a viatura na API.');
+    } finally {
+      setAGuardar(false);
+    }
+  };
+
+  const handleRemoverBloqueio = async (bloqueio: BloqueioViatura) => {
+    setARemoverBloqueio(true);
+    try {
+      await removerBloqueioViatura(bloqueio.id);
+      setBloqueios((prev) => prev.filter((b) => b.id !== bloqueio.id));
+    } finally {
+      setARemoverBloqueio(false);
+      setBloqueioParaRemover(null);
+    }
+  };
+
+  const verNoCalendario = (viatura: Viatura) => navigate(`/agenda?viaturaId=${viatura.id}`);
+
+  // Lista filtrada pelo estado selecionado nos botões de filtro acima da tabela.
+  const viaturasFiltradas =
+    filtroEstado === 'TODAS' ? viaturas : viaturas.filter((v) => v.estado === filtroEstado);
+
+  // Estado de bloqueio resolvido uma única vez por viatura, para a tabela
+  // (desktop) e os cartões (mobile) partilharem os mesmos cálculos.
+  const viaturasComEstado = viaturasFiltradas.map((viatura) => ({
+    viatura,
+    bloqueadaHoje: !!viaturaBloqueadaNoDia(bloqueios, viatura.id, hojeIso),
+    totalBloqueios: contarBloqueiosFuturos(viatura.id),
+  }));
+
+  // Bloqueios da viatura atualmente aberta no modal de impedimentos,
+  // ordenados por data de início.
+  const bloqueiosDaViaturaModal = viaturaBloqueiosModal
+    ? bloqueios
+        .filter((b) => b.viatura_id === viaturaBloqueiosModal.id)
+        .sort((a, b) => a.data_inicio.localeCompare(b.data_inicio))
+    : [];
 
   if (carregando) {
     return (
@@ -62,96 +198,123 @@ const ViaturasPage: React.FC = () => {
 
   return (
     <div className="h-100 d-flex flex-column">
-
       {/* Cabeçalho da Página */}
-      <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+      <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <div>
           <h1 className="h4 fw-bold text-dark mb-1">Viaturas</h1>
-          <p className="text-muted mb-0 small">Gestão de viaturas, estado e disponibilidade</p>
+          <p className="text-muted mb-0 small">
+            Gestão de frota, combustível, autonomia, revisões e bloqueios por dia
+          </p>
         </div>
         <button
+          type="button"
           className="btn btn-success d-flex align-items-center gap-2 shadow-sm"
-          disabled
-          title="Em breve"
+          onClick={abrirModalNova}
         >
           <i className="bi bi-plus-lg"></i>
           Nova Viatura
         </button>
       </div>
 
-      {/* Cartão Branco Principal */}
-      <div className="card shadow-sm border-0 flex-grow-1 bg-white d-flex flex-column overflow-hidden ulsba-table-card-shell">
-
-        {/* Lista em cartões — só em mobile (<md) */}
-        <div className="d-md-none">
-          {viaturas.map((viatura) => (
-            <div key={viatura.id} className="d-flex align-items-center gap-2 p-3 border-bottom">
-              <div className="flex-grow-1" style={{ minWidth: 0 }}>
-                <div className="fw-medium text-dark text-truncate">{viatura.matricula} — {viatura.designacao}</div>
-                <div className="d-flex flex-wrap gap-1 mt-1">
-                  {getBadgeEstado(viatura.estado)}
-                </div>
-              </div>
-              <button
-                className="btn btn-sm btn-light text-secondary shadow-sm border flex-shrink-0"
-                title="Ver no calendário"
-                onClick={() => navigate(`/agenda?viaturaId=${viatura.id}`)}
-              >
-                <i className="bi bi-calendar3"></i>
-              </button>
-              <button className="btn btn-sm btn-light text-secondary shadow-sm border flex-shrink-0" disabled title="Em breve">
-                <i className="bi bi-pencil"></i>
-              </button>
-            </div>
-          ))}
+      {avisoApagar && (
+        <div className="alert alert-warning alert-dismissible" role="alert">
+          {avisoApagar}
+          <button type="button" className="btn-close" onClick={() => setAvisoApagar(null)} aria-label="Fechar"></button>
         </div>
+      )}
+      {erroApi && <div className="alert alert-danger alert-dismissible" role="alert">{erroApi}<button type="button" className="btn-close" onClick={() => setErroApi(null)} aria-label="Fechar" /></div>}
 
-        {/* Tabela de Dados — a partir de md */}
-        <div className="table-responsive flex-grow-1 d-none d-md-block">
-          <table className="table table-hover align-middle mb-0">
-            <thead className="table-light text-muted small">
-              <tr>
-                <th className="fw-medium border-bottom-0 ps-4 py-3">Matrícula</th>
-                <th className="fw-medium border-bottom-0 py-3">Modelo</th>
-                <th className="fw-medium border-bottom-0 py-3">Combustível</th>
-                <th className="fw-medium border-bottom-0 py-3">Autonomia</th>
-                <th className="fw-medium border-bottom-0 py-3">Lugares</th>
-                <th className="fw-medium border-bottom-0 py-3">Equipa</th>
-                <th className="fw-medium border-bottom-0 py-3">Próxima Revisão</th>
-                <th className="fw-medium border-bottom-0 py-3">Estado</th>
-                <th className="fw-medium border-bottom-0 pe-4 py-3 text-end">Ações</th>
-              </tr>
-            </thead>
-            <tbody className="border-top-0">
-              {viaturas.map((viatura) => (
-                <tr key={viatura.id}>
-                  <td className="ps-4 py-3 fw-medium text-dark">{viatura.matricula}</td>
-                  <td className="py-3 text-muted">{viatura.designacao}</td>
-                  <td className="py-3 text-muted">{LABEL_MOTORIZACAO[viatura.tipo_motorizacao] ?? viatura.tipo_motorizacao}</td>
-                  <td className="py-3 text-muted">{viatura.autonomia ?? '—'} {viatura.unidade_autonomia === 'KM' ? 'km' : viatura.unidade_autonomia === 'PERCENTAGEM' ? '%' : ''}</td>
-                  <td className="py-3 text-muted">{viatura.lugares}</td>
-                  <td className="py-3 text-muted">{nomeDaEquipa(viatura.equipa_codigo)}</td>
-                  <td className="py-3 text-muted">{calcularProximaRevisao(viatura)}</td>
-                  <td className="py-3">{getBadgeEstado(viatura.estado)}</td>
-                  <td className="pe-4 py-3 text-end">
-                    <button
-                      className="btn btn-sm btn-light text-secondary shadow-sm border me-1"
-                      title="Ver no calendário"
-                      onClick={() => navigate(`/agenda?viaturaId=${viatura.id}`)}
-                    >
-                      <i className="bi bi-calendar3"></i>
-                    </button>
-                    <button className="btn btn-sm btn-light text-secondary shadow-sm border" disabled title="Em breve">
-                      <i className="bi bi-pencil"></i>
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {/* Filtros por Estado */}
+      <div className="d-flex flex-wrap gap-2 mb-3">
+        {FILTROS_ESTADO.map(([valor, rotulo]) => (
+          <button
+            key={valor}
+            type="button"
+            className={`btn btn-sm ${
+              filtroEstado === valor ? 'btn-success' : 'btn-outline-secondary bg-white'
+            }`}
+            onClick={() => setFiltroEstado(valor)}
+          >
+            {rotulo}
+          </button>
+        ))}
       </div>
 
+      <ListaViaturas
+        itens={viaturasComEstado}
+        aApagarId={aApagarId}
+        onBloqueios={setViaturaBloqueiosModal}
+        onCalendario={verNoCalendario}
+        onEditar={abrirModalEdicao}
+        onApagar={setViaturaParaApagar}
+      />
+
+      {viaturaEmEdicao && (
+        <ModalViatura
+          viatura={viaturaEmEdicao}
+          modoCriacao={modoCriacao}
+          onAlterar={setViaturaEmEdicao}
+          onGuardar={handleGuardarViatura}
+          onFechar={fecharModalEdicao}
+          aGuardar={aGuardar}
+          erro={erroApi}
+        />
+      )}
+
+      {viaturaBloqueiosModal && (
+        <ModalBloqueios
+          key={viaturaBloqueiosModal.id}
+          viatura={viaturaBloqueiosModal}
+          bloqueios={bloqueiosDaViaturaModal}
+          onCriado={(criado) =>
+            setBloqueios((prev) => [...prev, criado].sort((a, b) => a.data_inicio.localeCompare(b.data_inicio)))
+          }
+          onPedirRemocao={setBloqueioParaRemover}
+          onVerCalendario={() => {
+            setViaturaBloqueiosModal(null);
+            verNoCalendario(viaturaBloqueiosModal);
+          }}
+          onFechar={() => setViaturaBloqueiosModal(null)}
+        />
+      )}
+
+      <ModalConfirmacao
+        aberto={viaturaParaApagar !== null}
+        titulo="Apagar viatura"
+        mensagem={
+          viaturaParaApagar && (
+            <>
+              Apagar a viatura <strong>{viaturaParaApagar.matricula}</strong>? Se tiver voltas associadas,
+              fica marcada como Inativa em vez de apagada.
+            </>
+          )
+        }
+        aProcessar={viaturaParaApagar !== null && aApagarId === viaturaParaApagar.id}
+        onConfirmar={() => viaturaParaApagar && apagarViatura(viaturaParaApagar)}
+        onCancelar={() => setViaturaParaApagar(null)}
+      />
+
+      <ModalConfirmacao
+        aberto={bloqueioParaRemover !== null}
+        titulo="Remover bloqueio"
+        mensagem={
+          bloqueioParaRemover && (
+            <>
+              Remover o bloqueio de{' '}
+              <strong>
+                {bloqueioParaRemover.data_inicio === bloqueioParaRemover.data_fim
+                  ? formatarDataPt(bloqueioParaRemover.data_inicio)
+                  : `${formatarDataPt(bloqueioParaRemover.data_inicio)} a ${formatarDataPt(bloqueioParaRemover.data_fim)}`}
+              </strong>
+              ? A viatura volta a ficar disponível nesse período.
+            </>
+          )
+        }
+        textoConfirmar="Remover"
+        aProcessar={aRemoverBloqueio}
+        onConfirmar={() => bloqueioParaRemover && handleRemoverBloqueio(bloqueioParaRemover)}
+        onCancelar={() => setBloqueioParaRemover(null)}
+      />
     </div>
   );
 };

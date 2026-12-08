@@ -1,30 +1,49 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Modal } from 'react-bootstrap';
-import { Calendar, dateFnsLocalizer, type EventProps, type ToolbarProps, type SlotInfo } from 'react-big-calendar';
-import { format, parse, startOfWeek, getDay, startOfMonth, endOfMonth, isSameDay } from 'date-fns';
+import { useState, useCallback, useMemo } from 'react';
+import { Calendar, dateFnsLocalizer, type SlotInfo } from 'react-big-calendar';
+import {
+  format,
+  parse,
+  startOfWeek,
+  getDay,
+  startOfMonth,
+  endOfMonth,
+  endOfDay,
+  endOfWeek,
+  isSameDay,
+} from 'date-fns';
 import { pt } from 'date-fns/locale';
 import 'react-big-calendar/lib/css/react-big-calendar.css';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { getVoltas } from '../services/voltaService';
-import { getEquipas } from '../services/equipaService';
-import { getViaturas } from '../services/viaturaService';
-import { getUtentes } from '../services/utenteService';
-import { LABEL_ESTADO_VOLTA, COR_ESTADO_VOLTA } from '../config/estadoVolta';
-import type { Volta, EstadoVolta } from '../types/volta';
-import type { Equipa } from '../types/equipa';
-import type { Viatura } from '../types/viatura';
-import type { Utente } from '../types/utente';
+import { viaturaBloqueadaNoDia } from '../services/viaturaService';
+import { COR_ESTADO_VOLTA } from '../config/estadoVolta';
 import EcraCarregamento from '../components/EcraCarregamento';
-import { comAtrasoMinimo } from '../utils/comAtrasoMinimo';
-import { formatarHora } from '../utils/formatarHora';
 import PainelConstrucaoRota from '../components/PainelConstrucaoRota';
+import EventoCalendario from '../components/agenda/EventoCalendario';
+import BarraCalendario from '../components/agenda/BarraCalendario';
+import FiltrosAgenda, { type FiltrosAgendaValores } from '../components/agenda/FiltrosAgenda';
+import ListaEventosMobile from '../components/agenda/ListaEventosMobile';
+import LegendaAgenda from '../components/agenda/LegendaAgenda';
+import ModalDiaAgenda from '../components/agenda/ModalDiaAgenda';
+import {
+  COR_ESTADO_VISITA,
+  type EventoAgenda,
+  type ProfissionalOpcao,
+  type VistaAgenda,
+  type VistaCalendario,
+} from '../components/agenda/tiposAgenda';
+import { useDadosAgenda } from '../hooks/useDadosAgenda';
 
+// Localizador do react-big-calendar baseado em date-fns, configurado com o
+// locale pt-PT (necessário para nomes de meses/dias e para o cálculo correto
+// do início da semana).
 const localizer = dateFnsLocalizer({ format, parse, startOfWeek, getDay, locales: { 'pt-PT': pt } });
 
+// Traduções dos textos fixos da UI do react-big-calendar (a biblioteca não
+// traduz automaticamente, só o locale das datas vem do date-fns acima).
 const MENSAGENS_PT = {
   date: 'Data',
   time: 'Hora',
-  event: 'Volta',
+  event: 'Evento',
   allDay: 'Dia inteiro',
   week: 'Semana',
   work_week: 'Semana útil',
@@ -36,255 +55,426 @@ const MENSAGENS_PT = {
   tomorrow: 'Amanhã',
   today: 'Hoje',
   agenda: 'Agenda',
-  noEventsInRange: 'Não há voltas neste período.',
+  noEventsInRange: 'Não há registos neste período.',
   showMore: (total: number) => `+${total} mais`,
 };
 
-interface EventoVolta {
-  id: number;
-  title: string;
-  start: Date;
-  end: Date;
-  resource: Volta;
-}
+// Id positivo vindo da URL, ou undefined se faltar ou for inválido.
+const idDaUrl = (valor: string | null) => {
+  const numero = Number(valor);
+  return valor && Number.isInteger(numero) && numero > 0 ? numero : undefined;
+};
 
-function EventoCalendario({ event }: EventProps<EventoVolta>) {
-  return (
-    <div className="agenda-evento">
-      <div>{formatarHora(event.resource.partidaPrevista)} → {formatarHora(event.resource.regressoPrevisto)}</div>
-      <div className="small text-muted">{event.resource.equipaCodigo}</div>
-    </div>
-  );
-}
+// Define a cor/estilo de cada evento no calendário (eventPropGetter): os
+// bloqueios de viatura usam um estilo tracejado distinto (laranja para
+// manutenção, vermelho para indisponibilidade pontual) para se distinguirem
+// claramente das voltas/visitas, que usam a cor do seu próprio estado.
+const estilizarEvento = (evento: EventoAgenda) => {
+  if (evento.tipo === 'bloqueio_viatura') {
+    const manutencao = evento.resource.tipo === 'MANUTENCAO';
+    return {
+      style: {
+        backgroundColor: manutencao ? 'rgba(253, 126, 20, 0.22)' : 'rgba(220, 53, 69, 0.20)',
+        color: manutencao ? '#7a3b00' : '#842029',
+        border: `1px dashed ${manutencao ? 'rgba(253, 126, 20, 0.7)' : 'rgba(220, 53, 69, 0.65)'}`,
+        opacity: 0.85,
+      },
+    };
+  }
 
-function BarraCalendario({ label, onNavigate }: ToolbarProps<EventoVolta>) {
-  return (
-    <div className="d-flex align-items-center justify-content-center gap-3 mb-3">
-      <button className="btn btn-sm btn-outline-secondary" onClick={() => onNavigate('PREV')}>
-        <i className="bi bi-chevron-left"></i>
-      </button>
-      <span className="fw-medium text-capitalize">{label}</span>
-      <button className="btn btn-sm btn-outline-secondary" onClick={() => onNavigate('NEXT')}>
-        <i className="bi bi-chevron-right"></i>
-      </button>
-    </div>
-  );
-}
+  return {
+    style: { backgroundColor: evento.cor, border: 'none' },
+  };
+};
 
+// Página de Agenda: calendário de voltas/visitas com três perspetivas
+// (Unidade/Profissional/Utente — RF19), filtros por equipa/viatura/profissional/
+// utente/estado, sobreposição de bloqueios de viaturas e um modal de detalhe
+// do dia selecionado que também permite agendar uma nova volta (via
+// PainelConstrucaoRota).
 const AgendaPage = () => {
-  const [voltas, setVoltas] = useState<Volta[]>([]);
-  const [voltasDoMes, setVoltasDoMes] = useState<Volta[]>([]);
-  const [equipas, setEquipas] = useState<Equipa[]>([]);
-  const [viaturas, setViaturas] = useState<Viatura[]>([]);
-  const [utentes, setUtentes] = useState<Utente[]>([]);
-  const [carregando, setCarregando] = useState(true);
-
   const [searchParams] = useSearchParams();
-  const viaturaIdInicial = searchParams.get('viaturaId');
+  const navigate = useNavigate();
 
-  const [equipaId, setEquipaId] = useState<number | undefined>();
-  const [viaturaId, setViaturaId] = useState<number | undefined>(
-    viaturaIdInicial ? Number(viaturaIdInicial) : undefined,
+  // Permite abrir a agenda já filtrada/posicionada numa vista específica a
+  // partir de um link externo (ex.: "ver agenda deste profissional" a partir
+  // da página de Equipas, ou "ver agenda desta viatura"). A vista inicial é
+  // inferida dos parâmetros: utenteId → Utente; profissionalId → Profissional;
+  // caso contrário, Unidade.
+  const [filtros, setFiltros] = useState<FiltrosAgendaValores>(() => ({
+    viaturaId: idDaUrl(searchParams.get('viaturaId')),
+    profissionalId: idDaUrl(searchParams.get('profissionalId')),
+    utenteId: idDaUrl(searchParams.get('utenteId')),
+  }));
+  const [vista, setVista] = useState<VistaAgenda>(() =>
+    searchParams.get('utenteId') ? 'utente' : searchParams.get('profissionalId') ? 'profissional' : 'unidade',
   );
-  const [estado, setEstado] = useState<EstadoVolta | undefined>();
+  const { equipaId, viaturaId, profissionalId, utenteId } = filtros;
 
   const [dataAtual, setDataAtual] = useState(new Date());
+  const [vistaCalendario, setVistaCalendario] = useState<VistaCalendario>('month');
   const [diaSelecionado, setDiaSelecionado] = useState<Date | null>(null);
+  const [mostrarFormularioNovaVolta, setMostrarFormularioNovaVolta] = useState(false);
 
-  const intervalo = useMemo(() => ({
+  // Intervalo [início, fim] do período visível no calendário (dia, semana ou
+  // mês), usado como filtro de datas nos pedidos da vista.
+  const intervalo = useMemo(() => {
+    const inicio = vistaCalendario === 'day' ? dataAtual
+      : vistaCalendario === 'week' ? startOfWeek(dataAtual, { locale: pt })
+        : startOfMonth(dataAtual);
+    const fim = vistaCalendario === 'day' ? dataAtual
+      : vistaCalendario === 'week' ? endOfWeek(dataAtual, { locale: pt })
+        : endOfMonth(dataAtual);
+    return { dataInicio: format(inicio, 'yyyy-MM-dd'), dataFim: format(fim, 'yyyy-MM-dd') };
+  }, [dataAtual, vistaCalendario]);
+  const intervaloMes = useMemo(() => ({
     dataInicio: format(startOfMonth(dataAtual), 'yyyy-MM-dd'),
     dataFim: format(endOfMonth(dataAtual), 'yyyy-MM-dd'),
   }), [dataAtual]);
 
-  const navigate = useNavigate();
+  const {
+    voltas,
+    visitas,
+    voltasDoMes,
+    bloqueiosViaturas,
+    equipas,
+    viaturas,
+    utentes,
+    carregando,
+    erroReferencias,
+    limparErroReferencias,
+    recarregarDadosVista,
+    recarregarVoltasEBloqueiosDoMes,
+  } = useDadosAgenda({ vista, filtros, intervalo, intervaloMes });
 
-  useEffect(() => {
-    comAtrasoMinimo(Promise.allSettled([
-      getEquipas().then(setEquipas),
-      getViaturas().then(setViaturas),
-      getUtentes().then(setUtentes),
-    ])).finally(() => setCarregando(false));
-  }, []);
+  const equipaAtiva = useMemo(
+    () => equipas.find((eq) => eq.id === equipaId) ?? null,
+    [equipas, equipaId],
+  );
 
-  const recarregarVoltas = useCallback(() => {
-    return getVoltas({ ...intervalo, equipaId, viaturaId, estado })
-      .then(setVoltas)
-      .catch((erro) => console.error('Falha ao carregar voltas:', erro));
-  }, [intervalo, equipaId, viaturaId, estado]);
+  const viaturaAtiva = useMemo(
+    () => viaturas.find((v) => v.id === viaturaId) ?? null,
+    [viaturas, viaturaId],
+  );
 
-  // Sem os filtros da UI de propósito: usada só para saber que equipa/viatura
-  // já está ocupada num dia, independentemente do que está selecionado nos
-  // selects de filtro (senão uma equipa "escondida" pelo filtro parecia livre).
-  const recarregarVoltasDoMes = useCallback(() => {
-    return getVoltas(intervalo)
-      .then(setVoltasDoMes)
-      .catch((erro) => console.error('Falha ao carregar voltas do mês:', erro));
-  }, [intervalo]);
+  // Mapa id -> matrícula, usado para mostrar a matrícula nos bloqueios de
+  // viatura (que só trazem o id) sem ter de procurar na lista a cada render.
+  const mapaMatriculas = useMemo(
+    () => new Map(viaturas.map((v) => [v.id, v.matricula])),
+    [viaturas],
+  );
 
-  useEffect(() => {
-    recarregarVoltas();
-  }, [recarregarVoltas]);
+  // Lista de profissionais para o filtro da vista Profissional, construída a
+  // partir dos membros de todas as equipas (não existe um endpoint próprio
+  // de "profissionais"). Um mesmo profissional pode aparecer como membro em
+  // várias equipas, por isso agrega-se por id e acumulam-se todos os códigos
+  // de equipa a que pertence, em vez de duplicar a entrada.
+  const profissionais = useMemo<ProfissionalOpcao[]>(() => {
+    const mapa = new Map<number, ProfissionalOpcao>();
+    for (const equipa of equipas) {
+      for (const membro of equipa.membros) {
+        const existente = mapa.get(membro.id);
+        if (existente) {
+          if (!existente.equipasCodigos.includes(equipa.codigo)) {
+            existente.equipasCodigos.push(equipa.codigo);
+          }
+        } else {
+          mapa.set(membro.id, {
+            id: membro.id,
+            nome: membro.nome,
+            funcao: membro.funcao,
+            equipasCodigos: [equipa.codigo],
+          });
+        }
+      }
+    }
+    return Array.from(mapa.values()).sort((a, b) => a.nome.localeCompare(b.nome, 'pt'));
+  }, [equipas]);
 
-  useEffect(() => {
-    recarregarVoltasDoMes();
-  }, [recarregarVoltasDoMes]);
+  const profissionalAtivo = useMemo(
+    () => profissionais.find((profissional) => profissional.id === profissionalId) ?? null,
+    [profissionais, profissionalId],
+  );
 
-  const eventos = useMemo<EventoVolta[]>(() => {
-    return voltas.map((volta) => ({
-    id: volta.id,
-    title: volta.designacao ?? `Volta ${volta.id}`,
-    start: new Date(volta.partidaPrevista ?? volta.data),
-    end: new Date(volta.regressoPrevisto ?? volta.data),
-    resource: volta,
-  }));
-  }, [voltas]);
+  const utenteAtivo = useMemo(
+    () => utentes.find((utente) => Number(utente.id) === utenteId) ?? null,
+    [utentes, utenteId],
+  );
 
-  const aoEstilizarEvento = useCallback((evento: EventoVolta) => ({
-    style: { backgroundColor: COR_ESTADO_VOLTA[evento.resource.estado], border: 'none' },
-  }), []);
+  // Troca de vista: limpa a seleção de dia e esconde o formulário de nova
+  // volta, para não deixar o modal aberto numa vista que já não corresponde.
+  const mudarVista = (novaVista: VistaAgenda) => {
+    setVista(novaVista);
+    setDiaSelecionado(null);
+    setMostrarFormularioNovaVolta(false);
+  };
 
+  const alterarFiltros = (alteracao: Partial<FiltrosAgendaValores>) =>
+    setFiltros((atuais) => ({ ...atuais, ...alteracao }));
+
+  // Bloqueios de viatura a sobrepor ao calendário: não fazem sentido na vista
+  // Utente (que não tem noção de viatura), e quando há uma viatura filtrada
+  // mostram-se só os bloqueios dessa viatura.
+  const bloqueiosVisiveisNoCalendario = useMemo(() => {
+    if (vista === 'utente') return [];
+    if (viaturaId !== undefined) {
+      return bloqueiosViaturas.filter((b) => b.viatura_id === viaturaId);
+    }
+    return bloqueiosViaturas;
+  }, [vista, viaturaId, bloqueiosViaturas]);
+
+  // Converte os dados carregados (voltas, visitas, bloqueios) no formato de
+  // evento genérico que o react-big-calendar espera (com start/end como Date).
+  // Na vista Utente usa-se apenas as visitas; nas outras, combinam-se as
+  // voltas com os bloqueios de viatura visíveis.
+  const eventos = useMemo<EventoAgenda[]>(() => {
+    if (vista === 'utente') {
+      return visitas.map((visita) => ({
+        tipo: 'visita',
+        id: visita.visitaId,
+        voltaId: visita.voltaId,
+        title: visita.utenteNome,
+        start: new Date(visita.inicioPrevisto ?? visita.dataVolta),
+        end: new Date(visita.fimPrevisto ?? visita.inicioPrevisto ?? visita.dataVolta),
+        cor: COR_ESTADO_VISITA[visita.visitaEstado] ?? '#0d6efd',
+        resource: visita,
+      }));
+    }
+
+    const eventosVoltas: EventoAgenda[] = voltas.map((volta) => ({
+      tipo: 'volta',
+      id: volta.id,
+      voltaId: volta.id,
+      title: volta.designacao ?? `Volta ${volta.id}`,
+      start: new Date(volta.partidaPrevista ?? volta.data),
+      end: new Date(volta.regressoPrevisto ?? volta.data),
+      cor: COR_ESTADO_VOLTA[volta.estado],
+      resource: volta,
+    }));
+
+    const eventosBloqueios: EventoAgenda[] = bloqueiosVisiveisNoCalendario.map((bloqueio) => {
+      const matricula = mapaMatriculas.get(bloqueio.viatura_id) ?? `Viatura #${bloqueio.viatura_id}`;
+      return {
+        tipo: 'bloqueio_viatura',
+        id: bloqueio.id,
+        title: `${matricula} bloqueada`,
+        start: parse(bloqueio.data_inicio, 'yyyy-MM-dd', new Date()),
+        // endOfDay porque a data_fim do bloqueio é um dia inteiro (sem hora);
+        // sem isto o evento terminaria à meia-noite desse dia e pareceria não
+        // cobrir o último dia do bloqueio no calendário.
+        end: endOfDay(parse(bloqueio.data_fim, 'yyyy-MM-dd', new Date())),
+        matricula,
+        resource: bloqueio,
+      };
+    });
+
+    return [...eventosVoltas, ...eventosBloqueios];
+  }, [vista, voltas, visitas, bloqueiosVisiveisNoCalendario, mapaMatriculas]);
+
+  const eventosOrdenados = useMemo(
+    () => [...eventos].sort((a, b) => a.start.getTime() - b.start.getTime()),
+    [eventos],
+  );
+
+  // Define o estilo de fundo de cada célula de dia do calendário
+  // (dayPropGetter): quando há uma viatura filtrada e essa viatura está
+  // bloqueada nesse dia, pinta a célula inteira com um tom claro
+  // correspondente ao tipo de bloqueio.
+  const aoEstilizarDia = useCallback(
+    (dataDia: Date) => {
+      if (vista === 'utente' || viaturaId === undefined) return {};
+      const diaIso = format(dataDia, 'yyyy-MM-dd');
+      const bloqueio = viaturaBloqueadaNoDia(bloqueiosViaturas, viaturaId, diaIso);
+      if (!bloqueio) return {};
+
+      const manutencao = bloqueio.tipo === 'MANUTENCAO';
+      return {
+        style: {
+          backgroundColor: manutencao ? 'rgba(253, 126, 20, 0.12)' : 'rgba(220, 53, 69, 0.11)',
+        },
+      };
+    },
+    [vista, viaturaId, bloqueiosViaturas],
+  );
+
+  // Listas que alimentam o modal de detalhe do dia selecionado: voltas e
+  // visitas desse dia (uma delas é usada dependendo da vista) e os bloqueios
+  // de viatura que o cobrem.
   const voltasDoDia = useMemo(() => {
     if (!diaSelecionado) return [];
     return voltas.filter((volta) => isSameDay(new Date(volta.partidaPrevista ?? volta.data), diaSelecionado));
   }, [diaSelecionado, voltas]);
 
+  const visitasDoDia = useMemo(() => {
+    if (!diaSelecionado) return [];
+    return visitas.filter((visita) =>
+      isSameDay(new Date(visita.inicioPrevisto ?? visita.dataVolta), diaSelecionado),
+    );
+  }, [diaSelecionado, visitas]);
+
+  const bloqueiosDoDia = useMemo(() => {
+    if (!diaSelecionado) return [];
+    const diaIso = format(diaSelecionado, 'yyyy-MM-dd');
+    // Bloqueio "cobre" o dia selecionado quando o dia cai entre o início e o
+    // fim do bloqueio (inclusive), não apenas quando coincide com um dos
+    // extremos — por isso a comparação é por intervalo e não por igualdade.
+    return bloqueiosVisiveisNoCalendario.filter(
+      (b) => b.data_inicio <= diaIso && b.data_fim >= diaIso,
+    );
+  }, [diaSelecionado, bloqueiosVisiveisNoCalendario]);
+
+  // Abre o modal de detalhe de um dia (clique numa célula do calendário ou
+  // num evento de bloqueio) e garante que não aparece logo o formulário de
+  // nova volta de uma seleção de dia anterior.
+  const abrirDia = (data: Date) => {
+    setDiaSelecionado(data);
+    setMostrarFormularioNovaVolta(false);
+  };
+
+  const abrirVolta = (voltaId: number) => navigate(`/agenda/voltas/${voltaId}`);
+
+  // Clicar num bloqueio de viatura abre o modal de detalhe do dia (não há
+  // página própria de "bloqueio"); clicar numa volta ou visita navega para o
+  // detalhe dessa volta.
+  const abrirEvento = (evento: EventoAgenda) => {
+    if (evento.tipo === 'bloqueio_viatura') {
+      abrirDia(evento.start);
+      return;
+    }
+    abrirVolta(evento.voltaId);
+  };
+
   if (carregando) {
     return <EcraCarregamento mensagem="A ligar ao servidor. Na primeira vez pode demorar um pouco mais (o servidor estava a dormir)." />;
   }
+
+  // Texto de subtítulo mostrado no topo da página, resumindo a vista e os
+  // filtros ativos em cada uma das três perspetivas.
+  const descricaoContextoAtual =
+    vista === 'unidade'
+      ? `Vista Unidade · ${equipaAtiva ? `Equipa ${equipaAtiva.codigo}` : 'Todas as equipas'} · ${viaturaAtiva ? `Viatura ${viaturaAtiva.matricula}` : 'Todas as viaturas'}`
+      : vista === 'profissional'
+        ? `Vista Profissional · ${profissionalAtivo ? `${profissionalAtivo.nome} (${profissionalAtivo.funcao} · Eq. ${profissionalAtivo.equipasCodigos.join(', ')})` : 'Todos os profissionais'}`
+        : `Vista Utente · ${utenteAtivo ? utenteAtivo.nome : 'Todos os utentes'} · Visitas domiciliárias`;
 
   return (
     <div className="h-100 d-flex flex-column">
       <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <div>
           <h1 className="h4 fw-bold text-dark mb-1">Calendário de Voltas</h1>
-          <p className="text-muted mb-0 small">Gestão e consulta de voltas</p>
+          <p className="text-muted mb-0 small">{descricaoContextoAtual}</p>
         </div>
+        {vista === 'unidade' && (
+          <div className="d-flex align-items-center gap-2">
+            <span className="badge bg-success-subtle text-success border border-success-subtle px-3 py-2">
+              <i className="bi bi-people-fill me-1"></i>
+              {equipaAtiva ? `Equipa ${equipaAtiva.codigo}` : 'Todas as equipas'}
+            </span>
+          </div>
+        )}
       </div>
 
-      <ul className="nav nav-pills mb-3">
-        <li className="nav-item">
-          <button className="nav-link active" disabled>Unidade</button>
-        </li>
-        <li className="nav-item">
-          <button className="nav-link" disabled title="Em breve">Profissional</button>
-        </li>
-        <li className="nav-item">
-          <button className="nav-link" disabled title="Em breve">Utente</button>
-        </li>
-      </ul>
+      {erroReferencias && (
+        <div className="alert alert-warning alert-dismissible" role="alert">
+          {erroReferencias}
+          <button
+            type="button"
+            className="btn-close"
+            onClick={limparErroReferencias}
+            aria-label="Fechar"
+          ></button>
+        </div>
+      )}
 
-      <div className="d-flex flex-wrap gap-2 mb-3 agenda-filtros">
-        <select
-          className="form-select form-select-sm agenda-filtro-select"
-          value={equipaId ?? ''}
-          onChange={(e) => setEquipaId(e.target.value === '' ? undefined : Number(e.target.value))}
-        >
-          <option value="">Todas as equipas</option>
-          {equipas.map((equipa) => (
-            <option key={equipa.id} value={equipa.id}>{equipa.designacao}</option>
-          ))}
-        </select>
-
-        <select
-          className="form-select form-select-sm agenda-filtro-select"
-          value={viaturaId ?? ''}
-          onChange={(e) => setViaturaId(e.target.value === '' ? undefined : Number(e.target.value))}
-        >
-          <option value="">Todas as viaturas</option>
-          {viaturas.map((viatura) => (
-            <option key={viatura.id} value={viatura.id}>{viatura.matricula}</option>
-          ))}
-        </select>
-
-        <select
-          className="form-select form-select-sm agenda-filtro-select"
-          value={estado ?? ''}
-          onChange={(e) => setEstado(e.target.value === '' ? undefined : (e.target.value as EstadoVolta))}
-        >
-          <option value="">Todos os estados</option>
-          {Object.entries(LABEL_ESTADO_VOLTA).map(([chave, rotulo]) => (
-            <option key={chave} value={chave}>{rotulo}</option>
-          ))}
-        </select>
-      </div>
+      <FiltrosAgenda
+        vista={vista}
+        onMudarVista={mudarVista}
+        filtros={filtros}
+        onAlterarFiltros={alterarFiltros}
+        equipas={equipas}
+        profissionais={profissionais}
+        viaturas={viaturas}
+        utentes={utentes}
+      />
 
       <div className="card shadow-sm border-0 flex-grow-1 bg-white p-3">
+        <ListaEventosMobile
+          eventos={eventosOrdenados}
+          dataAtual={dataAtual}
+          vistaCalendario={vistaCalendario}
+          onAbrirEvento={abrirEvento}
+        />
+
         <div className="agenda-calendar-scroll">
-          <Calendar
+          <Calendar<EventoAgenda>
             localizer={localizer}
             culture="pt-PT"
             events={eventos}
             startAccessor="start"
             endAccessor="end"
             components={{ event: EventoCalendario, toolbar: BarraCalendario }}
-            eventPropGetter={aoEstilizarEvento}
+            eventPropGetter={estilizarEvento}
+            dayPropGetter={aoEstilizarDia}
             date={dataAtual}
             onNavigate={setDataAtual}
-            onSelectEvent={(evento) => navigate(`/agenda/voltas/${evento.id}`)}
+            onSelectEvent={abrirEvento}
             selectable
-            onSelectSlot={(slot: SlotInfo) => setDiaSelecionado(slot.start)}
-            views={['month']}
+            onSelectSlot={(slot: SlotInfo) => abrirDia(slot.start)}
+            views={['month', 'week', 'day']}
+            view={vistaCalendario}
+            onView={(view) => setVistaCalendario(view as VistaCalendario)}
             defaultView="month"
+            showAllEvents
             messages={MENSAGENS_PT}
-            style={{ height: '75vh', minHeight: '600px' }}
+            style={{ height: 'auto', minHeight: '600px' }}
           />
         </div>
 
-        <div className="d-flex flex-wrap gap-3 mt-3 small text-muted">
-          {Object.keys(LABEL_ESTADO_VOLTA).map((chave) => (
-            <span key={chave} className="d-flex align-items-center gap-1">
-              <span
-                className="rounded-circle d-inline-block"
-                style={{ width: '10px', height: '10px', backgroundColor: COR_ESTADO_VOLTA[chave as EstadoVolta] }}
-              />
-              {LABEL_ESTADO_VOLTA[chave as EstadoVolta]}
-            </span>
-          ))}
-        </div>
+        <LegendaAgenda vista={vista} />
       </div>
 
-      <Modal show={diaSelecionado !== null} onHide={() => setDiaSelecionado(null)} centered>
-        <Modal.Header closeButton>
-          <Modal.Title className="text-capitalize fs-6">
-            {diaSelecionado && format(diaSelecionado, "d 'de' MMMM", { locale: pt })}
-          </Modal.Title>
-        </Modal.Header>
-        <Modal.Body>
-          {voltasDoDia.length === 0 ? (
-            diaSelecionado && (
-              <PainelConstrucaoRota
-                data={diaSelecionado}
-                equipas={equipas}
-                viaturas={viaturas}
-                utentes={utentes}
-                voltasDoMes={voltasDoMes}
-                onCriada={() => {
-                  setDiaSelecionado(null);
-                  recarregarVoltas();
-                  recarregarVoltasDoMes();
-                }}
-              />
-            )
-          ) : (
-            voltasDoDia.map((volta) => (
-              <button
-                key={volta.id}
-                className="d-flex justify-content-between align-items-center w-100 border-0 bg-transparent text-start py-2 border-bottom"
-                onClick={() => navigate(`/agenda/voltas/${volta.id}`)}
-              >
-                <div>
-                  <div className="fw-medium">{formatarHora(volta.partidaPrevista)} → {formatarHora(volta.regressoPrevisto)}</div>
-                  <div className="small text-muted">{volta.equipaCodigo} · {volta.viaturaMatricula ?? 'Sem viatura'}</div>
-                </div>
-                <span
-                  className="rounded-circle d-inline-block flex-shrink-0"
-                  style={{ width: '10px', height: '10px', backgroundColor: COR_ESTADO_VOLTA[volta.estado] }}
-                />
-              </button>
-            ))
-          )}
-        </Modal.Body>
-      </Modal>
+      <ModalDiaAgenda
+        dia={diaSelecionado}
+        vista={vista}
+        sufixoTitulo={equipaAtiva ? ` · Equipa ${equipaAtiva.codigo}` : ''}
+        bloqueios={bloqueiosDoDia}
+        mapaMatriculas={mapaMatriculas}
+        voltas={voltasDoDia}
+        visitas={visitasDoDia}
+        mostrarFormularioNovaVolta={mostrarFormularioNovaVolta}
+        onAgendarOutra={() => setMostrarFormularioNovaVolta(true)}
+        onAbrirVolta={abrirVolta}
+        onFechar={() => setDiaSelecionado(null)}
+        painelNovaVolta={
+          diaSelecionado && (
+            <PainelConstrucaoRota
+              // A key inclui dia/equipa/viatura para forçar o React a
+              // remontar o painel (e assim repor o seu estado interno do
+              // formulário) sempre que estes mudarem, em vez de reutilizar
+              // uma instância com dados de um contexto diferente.
+              key={`${format(diaSelecionado, 'yyyy-MM-dd')}-${equipaId ?? 'todas'}-${viaturaId ?? 'todas'}`}
+              data={diaSelecionado}
+              equipas={equipas}
+              equipaIdInicial={equipaId}
+              viaturas={viaturas}
+              bloqueiosViaturas={bloqueiosViaturas}
+              viaturaIdInicial={viaturaId}
+              utentes={utentes}
+              voltasDoMes={voltasDoMes}
+              // Após criar a volta com sucesso, fecha o modal e recarrega
+              // tanto os dados da vista atual como as voltas/bloqueios do
+              // mês, para que o calendário e qualquer novo agendamento já
+              // reflitam a volta recém-criada.
+              onCriada={() => {
+                setDiaSelecionado(null);
+                setMostrarFormularioNovaVolta(false);
+                recarregarDadosVista();
+                recarregarVoltasEBloqueiosDoMes();
+              }}
+            />
+          )
+        }
+      />
     </div>
   );
 };

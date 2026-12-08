@@ -1,5 +1,5 @@
 -- ============================================================================
--- RF40 | Seed ULSBA (ficcional) — COMPATÍVEL COM AS MIGRAÇÕES 0001..0004
+-- RF40 | Seed ULSBA (ficcional) — COMPATÍVEL COM AS MIGRAÇÕES 0001..0010
 -- Âmbito: APENAS Baixo Alentejo (NUTS III/CIMBAL, 13 concelhos).
 -- NÃO É UMA MIGRAÇÃO. Nunca executar em bases clínicas ou partilhadas.
 -- Repetível: 1ª execução insere; execuções seguintes não alteram os dados.
@@ -17,7 +17,7 @@ SELECT pg_advisory_xact_lock(20261109, 40);
 DO $$
 BEGIN
   IF (SELECT count(*) FROM nivel_urgencia WHERE codigo IN ('U0','U1','U2','NU1','NU2') AND ativo) <> 5 THEN
-    RAISE EXCEPTION 'RF40: aplicar previamente as migrações 0001 a 0004';
+    RAISE EXCEPTION 'RF40: aplicar previamente as migrações 0001 a 0005';
   END IF;
   IF (SELECT count(*) FROM nivel_complexidade WHERE codigo IN ('ALTAMENTE_COMPLEXO','COMPLEXO','NAO_COMPLEXO') AND ativo) <> 3 THEN
     RAISE EXCEPTION 'RF40: catálogo IPCPAL incompleto';
@@ -206,11 +206,9 @@ INSERT INTO profissional(nome,funcao_id,contacto_telefonico,ativo,criado_em)
 SELECT p.nome,f.id,'910 902 '||CASE p.chave WHEN 'ANA' THEN '001' WHEN 'JOAO' THEN '002' WHEN 'RUI' THEN '003' WHEN 'MARTA' THEN '004' WHEN 'SOFIA' THEN '005' ELSE '006' END,TRUE,TIMESTAMPTZ '2026-06-01 09:00+00'
 FROM _rf40_prof p JOIN funcao_profissional f ON f.codigo=p.funcao
 WHERE (SELECT aplicar FROM _rf40_exec);
-INSERT INTO equipa(codigo,designacao,viatura_habitual_id,ativa,criada_em)
-SELECT t.codigo,t.nome,v.id,TRUE,TIMESTAMPTZ '2026-06-01 09:00+00'
-FROM (VALUES ('A','Beja e arredores','AA-24-BB'),
-             ('B','Cuba, Serpa e Vidigueira','CC-18-DD')) AS t(codigo,nome,matricula)
-JOIN viatura v ON v.matricula=t.matricula
+INSERT INTO equipa(codigo,designacao,ativa,criada_em)
+SELECT t.codigo,t.nome,TRUE,TIMESTAMPTZ '2026-06-01 09:00+00'
+FROM (VALUES ('A',NULL), ('B',NULL)) AS t(codigo,nome)
 WHERE (SELECT aplicar FROM _rf40_exec);
 INSERT INTO equipa_membro(equipa_id,profissional_id,valido_desde)
 SELECT e.id,p.id,TIMESTAMPTZ '2026-06-01 00:00+00'
@@ -322,30 +320,31 @@ WHERE n.codigo IN ('ALTAMENTE_COMPLEXO','COMPLEXO','NAO_COMPLEXO')
   AND (SELECT aplicar FROM _rf40_exec);
 
 
--- 12. Voltas de demonstração: 12 concluídas + 2 confirmadas.
-CREATE TEMP TABLE _rf40_volta(chave text PRIMARY KEY,dia date,equipa text,estado text) ON COMMIT DROP;
+-- 12. Voltas de demonstração: a matrícula é definida por volta (independente da equipa).
+-- 12 concluídas + 2 confirmadas; V03 e V04 exemplificam troca de viaturas.
+CREATE TEMP TABLE _rf40_volta(chave text PRIMARY KEY,dia date,equipa text,matricula text,estado text) ON COMMIT DROP;
 
 INSERT INTO _rf40_volta VALUES
-    ('RF40-V01', '2026-08-04', 'A', 'CONCLUIDA'),
-    ('RF40-V02', '2026-08-13', 'B', 'CONCLUIDA'),
-    ('RF40-V03', '2026-09-15', 'A', 'CONCLUIDA'),
-    ('RF40-V04', '2026-09-28', 'B', 'CONCLUIDA'),
-    ('RF40-V05', '2026-10-01', 'B', 'CONCLUIDA'),
-    ('RF40-V06', '2026-10-02', 'A', 'CONCLUIDA'),
-    ('RF40-V07', '2026-10-05', 'A', 'CONCLUIDA'),
-    ('RF40-V08', '2026-10-08', 'B', 'CONCLUIDA'),
-    ('RF40-V09', '2026-10-20', 'A', 'CONCLUIDA'),
-    ('RF40-V10', '2026-10-22', 'B', 'CONCLUIDA'),
-    ('RF40-V11', '2026-11-03', 'A', 'CONCLUIDA'),
-    ('RF40-V12', '2026-11-05', 'B', 'CONCLUIDA'),
-    ('RF40-V13', '2026-11-12', 'A', 'CONFIRMADA'),
-    ('RF40-V14', '2026-11-13', 'B', 'CONFIRMADA');
+    ('RF40-V01', '2026-08-04', 'A', 'AA-24-BB', 'CONCLUIDA'),
+    ('RF40-V02', '2026-08-13', 'B', 'CC-18-DD', 'CONCLUIDA'),
+    ('RF40-V03', '2026-09-15', 'A', 'CC-18-DD', 'CONCLUIDA'),
+    ('RF40-V04', '2026-09-28', 'B', 'AA-24-BB', 'CONCLUIDA'),
+    ('RF40-V05', '2026-10-01', 'B', 'CC-18-DD', 'CONCLUIDA'),
+    ('RF40-V06', '2026-10-02', 'A', 'AA-24-BB', 'CONCLUIDA'),
+    ('RF40-V07', '2026-10-05', 'A', 'AA-24-BB', 'CONCLUIDA'),
+    ('RF40-V08', '2026-10-08', 'B', 'CC-18-DD', 'CONCLUIDA'),
+    ('RF40-V09', '2026-10-20', 'A', 'AA-24-BB', 'CONCLUIDA'),
+    ('RF40-V10', '2026-10-22', 'B', 'CC-18-DD', 'CONCLUIDA'),
+    ('RF40-V11', '2026-11-03', 'A', 'AA-24-BB', 'CONCLUIDA'),
+    ('RF40-V12', '2026-11-05', 'B', 'CC-18-DD', 'CONCLUIDA'),
+    ('RF40-V13', '2026-11-12', 'A', 'AA-24-BB', 'CONFIRMADA'),
+    ('RF40-V14', '2026-11-13', 'B', 'CC-18-DD', 'CONFIRMADA');
 
 
 INSERT INTO volta(data,designacao,estado,equipa_id,viatura_id,local_base_id,
   partida_prevista,regresso_previsto,partida_real,regresso_real,
   origem_plano,criada_por,criada_em,confirmada_por,confirmada_em)
-SELECT s.dia,s.chave,s.estado::estado_volta,e.id,e.viatura_habitual_id,b.id,
+SELECT s.dia,s.chave,s.estado::estado_volta,e.id,vi.id,b.id,
        (s.dia::timestamp+interval '09 hours 30 minutes') AT TIME ZONE 'Europe/Lisbon',
        (s.dia::timestamp+interval '15 hours 00 minutes') AT TIME ZONE 'Europe/Lisbon',
        CASE WHEN s.estado='CONCLUIDA' THEN (s.dia::timestamp+interval '09 hours 35 minutes') AT TIME ZONE 'Europe/Lisbon' END,
@@ -354,6 +353,7 @@ SELECT s.dia,s.chave,s.estado::estado_volta,e.id,e.viatura_habitual_id,b.id,
        (LEAST(s.dia-2, DATE '2026-11-06')::timestamp+interval '12 hours') AT TIME ZONE 'Europe/Lisbon',au.id,
        (LEAST(s.dia-1, DATE '2026-11-06')::timestamp+interval '16 hours') AT TIME ZONE 'Europe/Lisbon'
 FROM _rf40_volta s JOIN equipa e ON e.codigo=s.equipa
+JOIN viatura vi ON vi.matricula=s.matricula
 CROSS JOIN (SELECT id FROM local WHERE morada='Rua de Demonstração da Unidade, s/n') b
 CROSS JOIN (SELECT id FROM utilizador WHERE email='sistema.rf40@exemplo.invalid') au
 WHERE (SELECT aplicar FROM _rf40_exec);

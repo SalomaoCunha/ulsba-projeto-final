@@ -9,13 +9,14 @@ Este seed cria um conjunto **inteiramente fictício** de dados de demonstração
 - 6 profissionais, 2 equipas e 2 viaturas.
 - Prioridades **U0, U1, U2, NU1, NU2**, graus IPCPAL e registos PPS.
 - 14 voltas e 46 visitas (36 concluídas, 6 planeadas, 3 pendentes e 1 cancelada).
+- A escolha de viatura é explícita em cada volta (incluindo exemplos de equipas que usam viaturas diferentes), nunca uma afetação permanente à equipa.
 - Exemplos de fichas do frontend, com nomes e informação clínica **inventados**.
 
 As coordenadas são aproximadas às localidades; **não identificam domicílios reais**. As hipóteses operacionais ainda carecem de validação pela ULSBA.
 
 ## Pré-requisitos
 
-Docker Desktop instalado, `.env` configurado e projeto iniciado **na raiz do repositório**. O serviço `db-migrate` aplica automaticamente as migrações `0001`–`0004` antes do backend.
+Docker Desktop instalado, `.env` configurado e projeto iniciado **na raiz do repositório**. O serviço `db-migrate` aplica automaticamente as migrações `0001`–`0010` antes do backend.
 
 ```powershell
 docker compose up -d --build
