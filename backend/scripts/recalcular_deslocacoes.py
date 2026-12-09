@@ -28,7 +28,7 @@ from psycopg.rows import dict_row
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.routers.voltas import _estimar_rota_volta, _obter_fator_tempo_viagem  # noqa: E402
+from app.services.voltas_comum import estimar_rota_volta, obter_fator_tempo_viagem  # noqa: E402
 from app.services.horarios_volta import VisitaAgendaItem, replanear_com_deslocacoes  # noqa: E402
 
 # O plano gratuito do ORS limita os pedidos por minuto; espaça as chamadas.
@@ -42,7 +42,7 @@ def main():
 
     preenchidas, sem_rota, falhadas = 0, [], []
     with psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row) as conn:
-        fator = _obter_fator_tempo_viagem(conn)
+        fator = obter_fator_tempo_viagem(conn)
         voltas = conn.execute(
             "SELECT id FROM volta WHERE tempo_deslocacao_estimado_min IS NULL ORDER BY id"
         ).fetchall()
@@ -54,7 +54,7 @@ def main():
             paragens = conn.execute(
                 "SELECT id, local_id FROM paragem WHERE volta_id = %s ORDER BY ordem", (volta_id,)
             ).fetchall()
-            rota = _estimar_rota_volta(conn, [p["local_id"] for p in paragens]) if paragens else None
+            rota = estimar_rota_volta(conn, [p["local_id"] for p in paragens]) if paragens else None
             if rota is None:
                 sem_rota.append(volta_id)
                 continue
@@ -145,7 +145,7 @@ def reagendar_voltas_por_comecar(conn, fator: float, dry_run: bool):
         if not grupos:
             continue
 
-        rota = _estimar_rota_volta(conn, [locais[pid] for pid in grupos])
+        rota = estimar_rota_volta(conn, [locais[pid] for pid in grupos])
         if rota is None:
             print(f"  Volta {volta['id']}: sem rota, horário mantido")
             continue
