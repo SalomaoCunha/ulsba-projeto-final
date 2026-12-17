@@ -8,6 +8,7 @@ Atenção à ordem das coordenadas: o ORS usa [lng, lat]; o resto do projeto
 (Leaflet, BD via ST_Y/ST_X) usa (lat, lng). A conversão é feita só aqui.
 """
 import os
+from typing import Literal
 
 import httpx
 
@@ -27,8 +28,14 @@ class RotaIndisponivel(Exception):
     """
 
 
-def calcular_rota(pontos: list[tuple[float, float]]) -> dict:
+def calcular_rota(
+    pontos: list[tuple[float, float]],
+    preferencia: Literal["recommended", "fastest", "shortest"] = "recommended",
+) -> dict:
     """Calcula o percurso por estrada entre pontos (lat, lng), pela ordem dada.
+
+    `preferencia` controla se o ORS escolhe o percurso recomendado, mais rápido
+    ou mais curto. O mapa da volta pede explicitamente `shortest`.
 
     Devolve:
         {
@@ -53,6 +60,7 @@ def calcular_rota(pontos: list[tuple[float, float]]) -> dict:
     corpo = {
         "coordinates": [[lng, lat] for lat, lng in pontos],
         "radiuses": [-1] * len(pontos),
+        "preference": preferencia,
     }
 
     try:

@@ -77,6 +77,29 @@ export interface VoltaCriar {
   equipaId: number;
   viaturaId: number;
   utenteIds: number[];
+  horaPartida: string;
+  horariosVisitas: HorarioVisitaVoltaCriar[];
+}
+
+export interface HorarioVisitaVoltaCriar {
+  utenteId: number;
+  inicio: string;
+  fim: string;
+}
+
+export interface HorarioVisitaPrevisao {
+  utenteId: number;
+  paragemOrdem: number;
+  inicio: string;
+  fim: string;
+}
+
+export interface PrevisaoHorariosVolta {
+  distanciaKm: number;
+  geometria: [number, number][];
+  temposViagemMin: number[];
+  horariosVisitas: HorarioVisitaPrevisao[];
+  regressoPrevisto: string;
 }
 
 // Visita a um utente dentro de uma paragem do detalhe de uma volta, com horários

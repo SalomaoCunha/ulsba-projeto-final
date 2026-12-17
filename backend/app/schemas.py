@@ -1,7 +1,7 @@
 # Schemas Pydantic (corpo dos pedidos/respostas da API) e validações
 # partilhadas por vários routers. Cada classe representa a forma dos dados
 # trocados num endpoint — não têm lógica de BD, só validação/tipagem.
-from datetime import date, datetime
+from datetime import date, datetime, time
 from typing import Literal, Optional
 
 from fastapi import HTTPException
@@ -377,11 +377,40 @@ class RelatorioDashboard(BaseModel):
 # VoltaCriar
 # Corpo para criar uma volta: a lista de utente_ids define as visitas a
 # gerar, uma por utente, pela ordem indicada.
+class HorarioVisitaCriar(BaseModel):
+    utente_id: int
+    inicio: time
+    fim: time
+
+
 class VoltaCriar(BaseModel):
     data: date
     equipa_id: int
     viatura_id: int
     utente_ids: list[int]
+    hora_partida: time = time(9, 30)
+    horarios_visitas: Optional[list[HorarioVisitaCriar]] = None
+
+
+class VoltaHorariosPrever(BaseModel):
+    data: date
+    utente_ids: list[int] = Field(min_length=1)
+    hora_partida: time = time(9, 30)
+
+
+class HorarioVisitaPrevisto(BaseModel):
+    utente_id: int
+    paragem_ordem: int
+    inicio: datetime
+    fim: datetime
+
+
+class VoltaHorariosPrevisao(BaseModel):
+    distancia_km: float
+    geometria: list[list[float]]
+    tempos_viagem_min: list[int]
+    horarios_visitas: list[HorarioVisitaPrevisto]
+    regresso_previsto: datetime
 
 
 # complexidadeAlterar

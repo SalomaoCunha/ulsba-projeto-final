@@ -41,6 +41,9 @@ class EstimativaRotaResposta(BaseModel):
 @router.post("/estimativa", response_model=EstimativaRotaResposta)
 def estimar_rota(dados: EstimativaRotaPedido, utilizador: dict = Depends(get_current_user)):
     try:
-        return calcular_rota([(p.lat, p.lng) for p in dados.pontos])
+        return calcular_rota(
+            [(p.lat, p.lng) for p in dados.pontos],
+            preferencia="shortest",
+        )
     except RotaIndisponivel as erro:
         raise HTTPException(status_code=503, detail=f"Distância por estrada indisponível: {erro}") from erro
