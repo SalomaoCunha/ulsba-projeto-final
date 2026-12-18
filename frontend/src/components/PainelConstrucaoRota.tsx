@@ -854,7 +854,7 @@ const PainelConstrucaoRota = ({
                 <div className="mb-2">
                   <div className="small fw-semibold mb-1">Horários das visitas (editáveis)</div>
                   <div className="small text-muted mb-1">
-                    Ao alterar um horário, as visitas seguintes ajustam-se automaticamente, mantendo o tempo de deslocação.
+                    Ao alterar um horário, só as visitas seguintes que deixariam de ter tempo para a deslocação são empurradas; as que têm folga mantêm a hora.
                   </div>
                   <div className="small text-muted mb-1">
                     Deslocação da Base até à primeira paragem: {temposViagemMin[0]} min.
