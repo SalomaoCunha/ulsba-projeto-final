@@ -86,6 +86,7 @@ interface VisitaDetalheDTO {
   duracao_estimada_min?: number | null;
   inicio_real: string | null;
   fim_real: string | null;
+  inicio_real_minimo?: string | null;
   duracao_real_min?: number | null;
   urgencia_designacao: string | null;
   urgencia_cor: string | null;
@@ -112,6 +113,7 @@ interface VoltaDetalheDTO extends VoltaDTO {
   distancia_real_km: number | null;
   paragens: ParagemDetalheDTO[];
   percurso?: [number, number][] | null;
+  regresso_real_minimo?: string | null;
   resumo?: ResumoVoltaDTO;
 }
 
@@ -164,6 +166,7 @@ function mapearVoltaDetalhe(dto: VoltaDetalheDTO): VoltaDetalhe {
     distanciaEstimadaKm: dto.distancia_estimada_km,
     distanciaRealKm: dto.distancia_real_km,
     percurso: dto.percurso ?? null,
+    regressoRealMinimo: dto.regresso_real_minimo ?? null,
     paragens: dto.paragens.map((p) => ({
       ordem: p.ordem,
       localNome: p.local_nome,
@@ -183,6 +186,7 @@ function mapearVoltaDetalhe(dto: VoltaDetalheDTO): VoltaDetalhe {
         duracaoEstimadaMin: v.duracao_estimada_min ?? null,
         inicioReal: v.inicio_real,
         fimReal: v.fim_real,
+        inicioRealMinimo: v.inicio_real_minimo ?? null,
         duracaoRealMin: v.duracao_real_min ?? null,
         urgenciaDesignacao: v.urgencia_designacao,
         urgenciaCor: v.urgencia_cor,

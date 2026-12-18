@@ -250,6 +250,102 @@ def obter_margem_deslocacao_real(conn) -> int:
     return margem
 
 
+class _Deslocacoes:
+    """Paragens de uma volta e tempos estimados de cada troço.
+
+    A rota só é pedida quando um troço é mesmo preciso (ex.: visitas no mesmo
+    local não precisam), e no máximo uma vez.
+    """
+
+    _POR_PEDIR = object()
+
+    def __init__(self, conn, volta_id: int):
+        self.conn = conn
+        self.paragens = conn.execute(
+            "SELECT ordem, local_id FROM paragem WHERE volta_id = %s ORDER BY ordem",
+            (volta_id,),
+        ).fetchall()
+        self.posicao = {p["ordem"]: i for i, p in enumerate(self.paragens)}
+        self._rota = self._POR_PEDIR
+
+    def troco(self, indice: int) -> Optional[tuple[float, int]]:
+        # trocos[0] = Base -> 1.ª paragem; trocos[k] = paragem k-1 -> paragem k;
+        # o último é a última paragem -> Base. Devolve (minutos estimados com
+        # o fator, margem %) ou None sem rota.
+        if self._rota is self._POR_PEDIR:
+            self._rota = estimar_rota_volta(self.conn, [p["local_id"] for p in self.paragens])
+        if self._rota is None:
+            return None
+        estimada = self._rota["trocos"][indice]["duracao_min"] * obter_fator_tempo_viagem(self.conn)
+        return estimada, obter_margem_deslocacao_real(self.conn)
+
+
+def _minimo_com_margem(referencia: datetime, troco: tuple[float, int]) -> datetime:
+    estimada, margem = troco
+    return referencia + timedelta(minutes=int(estimada * (100 - margem) / 100))
+
+
+def _limite_inicio_real(
+    desl: _Deslocacoes, partida_real: Optional[datetime], visitas: list[VisitaAgendaItem], indice: int
+) -> Optional[tuple[datetime, str]]:
+    # O início real de uma visita não pode ser antes de: fim real da visita
+    # anterior (ou saída real da volta, se for a primeira) + deslocação
+    # estimada até este local, menos uma margem. Na mesma paragem (mesmo
+    # local) não há deslocação. Só há limite quando se sabe a referência e o
+    # troço: visita anterior sem fim real, paragens não seguidas (ex.: uma
+    # paragem pelo meio só com visitas canceladas) ou rota indisponível não
+    # bloqueiam o registo. Devolve (hora mínima, motivo) ou None.
+    alvo = visitas[indice]
+    anterior = next((v for v in reversed(visitas[:indice]) if v.estado != "CANCELADA"), None)
+    pos_alvo = desl.posicao.get(alvo.paragem_ordem)
+    if pos_alvo is None:
+        return None
+
+    if anterior is None:
+        referencia, descricao = _garantir_tz(partida_real), "a saída real da volta"
+        if referencia is None or pos_alvo != 0:
+            return None
+    else:
+        referencia, descricao = _garantir_tz(anterior.fim_real), "o fim real da visita anterior"
+        pos_anterior = desl.posicao.get(anterior.paragem_ordem)
+        if referencia is None or pos_anterior is None:
+            return None
+        if pos_anterior == pos_alvo:
+            return referencia, f"{descricao} foi às {_hora_lisboa(referencia)} (mesmo local, sem deslocação)"
+        if pos_alvo != pos_anterior + 1:
+            return None
+
+    troco = desl.troco(pos_alvo)
+    if troco is None:
+        return None
+    estimada, margem = troco
+    return _minimo_com_margem(referencia, troco), (
+        f"{descricao} foi às {_hora_lisboa(referencia)} e a deslocação estimada até este local "
+        f"é de {round(estimada)} min (aceita-se até {margem}% menos)"
+    )
+
+
+def _limite_regresso_real(desl: _Deslocacoes, visitas: list[VisitaAgendaItem]) -> Optional[tuple[datetime, str]]:
+    # O regresso real a Beja não pode ser antes do fim real da última visita
+    # (não cancelada) + deslocação estimada da sua paragem até à Base, menos
+    # a margem. Sem fim real nessa visita, se ela não estiver na última
+    # paragem (as seguintes só têm canceladas) ou sem rota, não há limite.
+    ultima = next((v for v in reversed(visitas) if v.estado != "CANCELADA"), None)
+    if ultima is None or ultima.fim_real is None:
+        return None
+    if not desl.paragens or desl.paragens[-1]["ordem"] != ultima.paragem_ordem:
+        return None
+    troco = desl.troco(len(desl.paragens))
+    if troco is None:
+        return None
+    referencia = _garantir_tz(ultima.fim_real)
+    estimada, margem = troco
+    return _minimo_com_margem(referencia, troco), (
+        f"o fim real da última visita ({ultima.visita_id}) foi às {_hora_lisboa(referencia)} e a "
+        f"deslocação estimada até Beja é de {round(estimada)} min (aceita-se até {margem}% menos)"
+    )
+
+
 def validar_inicio_real_apos_deslocacao(
     conn,
     *,
@@ -259,65 +355,13 @@ def validar_inicio_real_apos_deslocacao(
     visita_id: int,
     novo_inicio_real: datetime,
 ) -> None:
-    # O início real de uma visita não pode ser antes de: fim real da visita
-    # anterior (ou saída real da volta, se for a primeira) + deslocação
-    # estimada até este local, menos uma margem. Na mesma paragem (mesmo
-    # local) não há deslocação. Só se valida quando se sabe a referência e o
-    # troço: visita anterior sem fim real, paragens não seguidas (ex.: uma
-    # paragem pelo meio só com visitas canceladas) ou rota indisponível não
-    # bloqueiam o registo.
     indice = next((i for i, v in enumerate(visitas) if v.visita_id == visita_id), None)
     if indice is None:
         return
-    alvo = visitas[indice]
-    anterior = next((v for v in reversed(visitas[:indice]) if v.estado != "CANCELADA"), None)
-
-    paragens = conn.execute(
-        "SELECT ordem, local_id FROM paragem WHERE volta_id = %s ORDER BY ordem",
-        (volta_id,),
-    ).fetchall()
-    posicao = {p["ordem"]: i for i, p in enumerate(paragens)}
-    pos_alvo = posicao.get(alvo.paragem_ordem)
-    if pos_alvo is None:
+    limite = _limite_inicio_real(_Deslocacoes(conn, volta_id), partida_real, visitas, indice)
+    if limite is None or _garantir_tz(novo_inicio_real) >= limite[0]:
         return
-
-    if anterior is None:
-        referencia, descricao = _garantir_tz(partida_real), "a saída real da volta"
-        if referencia is None or pos_alvo != 0:
-            return
-    else:
-        referencia, descricao = _garantir_tz(anterior.fim_real), "o fim real da visita anterior"
-        pos_anterior = posicao.get(anterior.paragem_ordem)
-        if referencia is None or pos_anterior is None:
-            return
-        if pos_anterior == pos_alvo:
-            _exigir_inicio(alvo.visita_id, novo_inicio_real, referencia, descricao, 0, None)
-            return
-        if pos_alvo != pos_anterior + 1:
-            return
-
-    rota = estimar_rota_volta(conn, [p["local_id"] for p in paragens])
-    if rota is None:
-        return
-    # trocos[0] = Base -> 1.ª paragem; trocos[k] = paragem k-1 -> paragem k.
-    estimada = rota["trocos"][pos_alvo]["duracao_min"] * obter_fator_tempo_viagem(conn)
-    margem = obter_margem_deslocacao_real(conn)
-    minima = int(estimada * (100 - margem) / 100)
-    _exigir_inicio(alvo.visita_id, novo_inicio_real, referencia, descricao, minima, (round(estimada), margem))
-
-
-def _exigir_inicio(visita_id, inicio, referencia, descricao, minutos, estimativa) -> None:
-    minimo = referencia + timedelta(minutes=minutos)
-    if _garantir_tz(inicio) >= minimo:
-        return
-    if estimativa is None:
-        motivo = f"{descricao} foi às {_hora_lisboa(referencia)} (mesmo local, sem deslocação)"
-    else:
-        estimada, margem = estimativa
-        motivo = (
-            f"{descricao} foi às {_hora_lisboa(referencia)} e a deslocação estimada até este local "
-            f"é de {estimada} min (aceita-se até {margem}% menos)"
-        )
+    minimo, motivo = limite
     raise HTTPException(
         status_code=400,
         detail=f"A visita {visita_id} não pode começar antes das {_hora_lisboa(minimo)}: {motivo}.",
@@ -331,38 +375,31 @@ def validar_regresso_real_apos_deslocacao(
     visitas: list[VisitaAgendaItem],
     novo_regresso_real: datetime,
 ) -> None:
-    # O regresso real a Beja não pode ser antes do fim real da última visita
-    # (não cancelada) + deslocação estimada da sua paragem até à Base, menos
-    # a margem. Sem fim real nessa visita, se ela não estiver na última
-    # paragem (as seguintes só têm canceladas) ou sem rota, não se bloqueia.
-    ultima = next((v for v in reversed(visitas) if v.estado != "CANCELADA"), None)
-    if ultima is None or ultima.fim_real is None:
+    limite = _limite_regresso_real(_Deslocacoes(conn, volta_id), visitas)
+    if limite is None or _garantir_tz(novo_regresso_real) >= limite[0]:
         return
-    paragens = conn.execute(
-        "SELECT ordem, local_id FROM paragem WHERE volta_id = %s ORDER BY ordem",
-        (volta_id,),
-    ).fetchall()
-    if not paragens or paragens[-1]["ordem"] != ultima.paragem_ordem:
-        return
-    rota = estimar_rota_volta(conn, [p["local_id"] for p in paragens])
-    if rota is None:
-        return
-    # O último troço é sempre última paragem -> Base.
-    estimada = rota["trocos"][len(paragens)]["duracao_min"] * obter_fator_tempo_viagem(conn)
-    margem = obter_margem_deslocacao_real(conn)
-    minima = int(estimada * (100 - margem) / 100)
-    referencia = _garantir_tz(ultima.fim_real)
-    minimo = referencia + timedelta(minutes=minima)
-    if _garantir_tz(novo_regresso_real) >= minimo:
-        return
+    minimo, motivo = limite
     raise HTTPException(
         status_code=400,
-        detail=(
-            f"O regresso real não pode ser antes das {_hora_lisboa(minimo)}: o fim real da "
-            f"última visita ({ultima.visita_id}) foi às {_hora_lisboa(referencia)} e a deslocação "
-            f"estimada até Beja é de {round(estimada)} min (aceita-se até {margem}% menos)."
-        ),
+        detail=f"O regresso real não pode ser antes das {_hora_lisboa(minimo)}: {motivo}.",
     )
+
+
+def minimos_horarios_reais(
+    conn, *, volta_id: int, partida_real: Optional[datetime], visitas: list[VisitaAgendaItem]
+) -> tuple[dict[int, datetime], Optional[datetime]]:
+    # Os mesmos limites das validações acima, para o frontend os usar nos
+    # campos de hora: {visita_id: início real mínimo} e o regresso real mínimo.
+    desl = _Deslocacoes(conn, volta_id)
+    inicios = {}
+    for indice, visita in enumerate(visitas):
+        if visita.estado == "CANCELADA":
+            continue
+        limite = _limite_inicio_real(desl, partida_real, visitas, indice)
+        if limite is not None:
+            inicios[visita.visita_id] = limite[0]
+    regresso = _limite_regresso_real(desl, visitas)
+    return inicios, regresso[0] if regresso is not None else None
 
 
 def carregar_visitas_para_ajuste(volta_id: int, conn) -> list[VisitaAgendaItem]:

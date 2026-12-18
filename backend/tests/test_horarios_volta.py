@@ -870,3 +870,15 @@ def test_regresso_sem_fim_real_ou_sem_rota_nao_bloqueia(monkeypatch, rota_fixa):
 
     monkeypatch.setattr(voltas_comum, "estimar_rota_volta", lambda conn, ids: None)
     _validar_regresso(_visitas_ate_p3(), _dt(12, 1))
+
+
+def test_minimos_para_o_frontend_seguem_as_mesmas_regras(rota_fixa):
+    # Saída 09:45: visita 1 (P1) a partir das 09:54; visita 3 (P3) não tem
+    # mínimo (a anterior não cancelada está na P1, não há troço direto);
+    # regresso: fim 12:00 + mínimo 14 min -> 12:14. Rota pedida uma só vez.
+    inicios, regresso = voltas_comum.minimos_horarios_reais(
+        _ConnParagens(), volta_id=53, partida_real=_dt(9, 45), visitas=_visitas_ate_p3(),
+    )
+    assert inicios == {1: _dt(9, 54)}
+    assert regresso == _dt(12, 14)
+    assert len(rota_fixa) == 1

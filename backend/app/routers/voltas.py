@@ -23,6 +23,7 @@ from app.services.permissoes_visitas import (
 from app.services.voltas_comum import (
     DURACAO_VISITA_PADRAO_MIN,
     LISBOA,
+    carregar_visitas_para_ajuste,
     commit_ou_erro,
     estimar_rota_volta,
     mensagem_conflito_confirmacao,
@@ -30,6 +31,7 @@ from app.services.voltas_comum import (
     obter_hora_limite_beja,
     obter_limites_duracao_visita,
     percurso_de_geojson,
+    minimos_horarios_reais,
     percurso_wkt,
     validar_viatura_para_data,
 )
@@ -710,6 +712,22 @@ def obter(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_
             })
 
     lista_paragens = list(paragens.values())
+
+    # Horas mínimas aceites para o início real de cada visita e para o regresso
+    # real (as mesmas regras de deslocação que o registo valida), para o
+    # frontend limitar os campos de hora. Só nas voltas onde se registam horas.
+    inicios_minimos, regresso_minimo = {}, None
+    if volta["estado"] in ("CONFIRMADA", "EM_CURSO"):
+        inicios_minimos, regresso_minimo = minimos_horarios_reais(
+            conn,
+            volta_id=volta_id,
+            partida_real=volta.get("partida_real"),
+            visitas=carregar_visitas_para_ajuste(volta_id, conn),
+        )
+    for paragem in lista_paragens:
+        for visita in paragem["visitas"]:
+            visita["inicio_real_minimo"] = inicios_minimos.get(visita["visita_id"])
+    volta["regresso_real_minimo"] = regresso_minimo
     volta["pode_concluir"] = volta["estado"] in ("CONFIRMADA", "EM_CURSO") and (
         utilizador["perfil"] == "COORDENADOR" or volta["pode_registar_horarios"]
     )

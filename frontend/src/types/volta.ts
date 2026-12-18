@@ -123,6 +123,9 @@ export interface VisitaDetalhe {
   duracaoEstimadaMin?: number | null;
   inicioReal: string | null;
   fimReal: string | null;
+  // Hora mínima aceite para o início real (fim da visita anterior ou saída
+  // real + deslocação estimada, com margem); null = sem limite conhecido.
+  inicioRealMinimo?: string | null;
   duracaoRealMin?: number | null;
   urgenciaDesignacao: string | null;
   urgenciaCor: string | null;
@@ -169,5 +172,8 @@ export interface VoltaDetalhe extends Volta {
   paragens: ParagemDetalhe[];
   // Percurso por estrada gravado (Base -> paragens -> Base), em [lat, lng].
   percurso: [number, number][] | null;
+  // Hora mínima aceite para o regresso real (fim da última visita +
+  // deslocação até Beja, com margem); null = sem limite conhecido.
+  regressoRealMinimo?: string | null;
   resumo?: ResumoVolta;
 }
