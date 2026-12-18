@@ -3,6 +3,7 @@ cancelamento e retirada de visitas (com o replaneamento do resto da volta).
 
 Todas as operações devolvem a ficha atualizada através de voltas.obter().
 """
+from dataclasses import replace
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -29,6 +30,7 @@ from app.services.voltas_comum import (
     obter_hora_limite_beja,
     percurso_wkt,
     tratar_erro_bd,
+    validar_horarios_reais_coerentes,
 )
 
 router = APIRouter(prefix="/voltas", tags=["voltas"])
@@ -85,6 +87,14 @@ def registar_horarios_reais_volta(
             status_code=400,
             detail="O regresso real não pode ser anterior à saída real.",
         )
+
+    # A saída/regresso reais não podem deixar de fora horas reais já registadas
+    # nas visitas (ex.: saída às 10:40 com uma visita começada às 10:23).
+    validar_horarios_reais_coerentes(
+        partida_real=nova_partida_real,
+        regresso_real=novo_regresso_real,
+        visitas=carregar_visitas_para_ajuste(volta_id, conn),
+    )
 
     hora_limite_beja = obter_hora_limite_beja(conn)
     novo_regresso_previsto = volta["regresso_previsto"]
@@ -201,6 +211,19 @@ def registar_horarios_reais_visita(
 
     if alvo.estado == "CANCELADA":
         raise HTTPException(status_code=400, detail="Não é possível registar horários reais numa visita cancelada.")
+
+    # Confere os novos horários desta visita com a saída/regresso reais da volta.
+    validar_horarios_reais_coerentes(
+        partida_real=volta["partida_real"],
+        regresso_real=volta["regresso_real"],
+        visitas=[
+            replace(
+                alvo,
+                inicio_real=dados.inicio_real if dados.inicio_real is not None else alvo.inicio_real,
+                fim_real=dados.fim_real if dados.fim_real is not None else alvo.fim_real,
+            )
+        ],
+    )
 
     hora_limite_beja = obter_hora_limite_beja(conn)
 

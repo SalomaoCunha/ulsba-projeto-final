@@ -196,6 +196,45 @@ def estimar_rota_volta(conn, local_ids: list[int]) -> Optional[dict]:
         return None
 
 
+def _hora_lisboa(instante: datetime) -> str:
+    return _garantir_tz(instante).astimezone(LISBOA).strftime("%H:%M")
+
+
+def validar_horarios_reais_coerentes(
+    *,
+    partida_real: Optional[datetime],
+    regresso_real: Optional[datetime],
+    visitas: list[VisitaAgendaItem],
+) -> None:
+    # As horas reais das visitas têm de caber entre a saída e o regresso reais
+    # da volta: a equipa não chega a um utente antes de sair de Beja, nem
+    # termina uma visita depois de ter regressado. Só se compara com o que já
+    # está registado (sem saída real registada, não há limite inferior).
+    partida = _garantir_tz(partida_real)
+    regresso = _garantir_tz(regresso_real)
+    for v in visitas:
+        if v.estado == "CANCELADA":
+            continue
+        inicio = _garantir_tz(v.inicio_real)
+        fim = _garantir_tz(v.fim_real)
+        if partida is not None and inicio is not None and inicio < partida:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"A visita {v.visita_id} tem início real às {_hora_lisboa(inicio)}, antes da saída real "
+                    f"da volta ({_hora_lisboa(partida)}). Corrija a saída real ou o horário da visita."
+                ),
+            )
+        if regresso is not None and fim is not None and fim > regresso:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"A visita {v.visita_id} tem fim real às {_hora_lisboa(fim)}, depois do regresso real "
+                    f"da volta ({_hora_lisboa(regresso)}). Corrija o regresso real ou o horário da visita."
+                ),
+            )
+
+
 def carregar_visitas_para_ajuste(volta_id: int, conn) -> list[VisitaAgendaItem]:
     # Carrega todas as visitas da volta (de todas as paragens) no formato
     # VisitaAgendaItem esperado pelas funções de ajuste de horário do

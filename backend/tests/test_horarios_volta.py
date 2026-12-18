@@ -656,3 +656,57 @@ def test_correcao_nao_mexe_em_visitas_ja_concluidas():
     )
 
     assert [v.visita_id for v in resultado.visitas_ajustadas] == [2, 3]
+
+
+# ---------------------------------------------------------------------
+# Horas reais das visitas entre a saída e o regresso reais da volta
+# ---------------------------------------------------------------------
+from fastapi import HTTPException  # noqa: E402
+
+from app.services.voltas_comum import validar_horarios_reais_coerentes  # noqa: E402
+
+
+def _visita_real(inicio, fim, estado="CONCLUIDA", visita_id=1):
+    return VisitaAgendaItem(visita_id=visita_id, paragem_ordem=1, estado=estado,
+                            inicio_previsto=inicio, fim_previsto=fim, inicio_real=inicio, fim_real=fim)
+
+
+def test_visita_nao_pode_comecar_antes_da_saida_real():
+    # Volta 53: saída real 10:40 e uma visita com início real às 10:23.
+    with pytest.raises(HTTPException) as exc:
+        validar_horarios_reais_coerentes(
+            partida_real=_dt(10, 40), regresso_real=None,
+            visitas=[_visita_real(_dt(10, 23), _dt(11, 2))],
+        )
+    assert exc.value.status_code == 400
+    assert "10:23" in exc.value.detail and "10:40" in exc.value.detail
+
+
+def test_visita_nao_pode_acabar_depois_do_regresso_real():
+    with pytest.raises(HTTPException, match="depois do regresso real"):
+        validar_horarios_reais_coerentes(
+            partida_real=_dt(9, 30), regresso_real=_dt(12, 0),
+            visitas=[_visita_real(_dt(11, 0), _dt(12, 15))],
+        )
+
+
+def test_horarios_coerentes_ou_sem_registo_passam():
+    validar_horarios_reais_coerentes(
+        partida_real=_dt(9, 30), regresso_real=_dt(15, 0),
+        visitas=[
+            _visita_real(_dt(10, 0), _dt(10, 30)),
+            VisitaAgendaItem(visita_id=2, paragem_ordem=2, estado="PLANEADA",
+                             inicio_previsto=_dt(8, 0), fim_previsto=_dt(8, 30)),  # sem horas reais
+        ],
+    )
+    # Sem saída real registada não há limite inferior.
+    validar_horarios_reais_coerentes(
+        partida_real=None, regresso_real=None, visitas=[_visita_real(_dt(7, 0), _dt(7, 30))],
+    )
+
+
+def test_visitas_canceladas_nao_contam():
+    validar_horarios_reais_coerentes(
+        partida_real=_dt(10, 0), regresso_real=None,
+        visitas=[_visita_real(_dt(9, 0), _dt(9, 30), estado="CANCELADA")],
+    )
