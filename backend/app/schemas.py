@@ -415,6 +415,9 @@ class VoltaHorariosPrevisao(BaseModel):
     tempos_viagem_min: Optional[list[int]]
     horarios_visitas: list[HorarioVisitaPrevisto]
     regresso_previsto: time
+    # Limites (min) que o POST /voltas aplica à duração de cada visita editada.
+    duracao_visita_min: int
+    duracao_visita_max: int
 
 
 # complexidadeAlterar

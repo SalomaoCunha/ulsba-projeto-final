@@ -553,9 +553,14 @@ const PainelConstrucaoRota = ({
       valor,
       horaPartida,
       temposViagemMin,
+      previsao ? { min: previsao.duracaoVisitaMin, max: previsao.duracaoVisitaMax } : undefined,
     );
     if (!horarios) {
-      setErroHorario('O horário escolhido é inválido ou não deixa tempo suficiente para a deslocação.');
+      setErroHorario(
+        previsao
+          ? `O horário escolhido é inválido: não deixa tempo para a deslocação ou a visita fica fora de ${previsao.duracaoVisitaMin}–${previsao.duracaoVisitaMax} min.`
+          : 'O horário escolhido é inválido ou não deixa tempo suficiente para a deslocação.',
+      );
       return;
     }
 

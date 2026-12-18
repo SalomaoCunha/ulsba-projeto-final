@@ -28,6 +28,7 @@ from app.services.voltas_comum import (
     mensagem_conflito_confirmacao,
     obter_fator_tempo_viagem,
     obter_hora_limite_beja,
+    obter_limites_duracao_visita,
     validar_viatura_para_data,
 )
 
@@ -101,6 +102,8 @@ def _validar_horarios_personalizados(
     agrupado: dict[int, list[int]],
     partida: datetime,
     tempos_viagem_min: list[int],
+    duracao_min: int,
+    duracao_max: int,
 ) -> tuple[list[list[tuple[datetime, datetime]]], datetime]:
     pedidos = dados.horarios_visitas or []
     horarios_por_utente = {horario.utente_id: horario for horario in pedidos}
@@ -126,6 +129,15 @@ def _validar_horarios_personalizados(
                 raise HTTPException(
                     status_code=400,
                     detail=f"A hora de fim da visita do utente {utente_id} tem de ser posterior à hora de início.",
+                )
+            duracao = (fim - inicio) / timedelta(minutes=1)
+            if not duracao_min <= duracao <= duracao_max:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"A visita do utente {utente_id} dura {duracao:.0f} min; "
+                        f"tem de durar entre {duracao_min} e {duracao_max} min."
+                    ),
                 )
             if inicio < inicio_minimo:
                 raise HTTPException(
@@ -162,6 +174,7 @@ def prever_horarios(
     # campos da rota a None, para o frontend avisar mas deixar criar a volta.
     rota = estimar_rota_volta(conn, list(agrupado))
     tempos_viagem_min = _tempos_viagem_planeados(rota, conn) if rota is not None else None
+    duracao_min, duracao_max = obter_limites_duracao_visita(conn)
     partida = datetime.combine(dados.data, dados.hora_partida, tzinfo=LISBOA)
     horarios, regresso_previsto = planear_horarios_volta(
         partida=partida,
@@ -186,6 +199,10 @@ def prever_horarios(
         "tempos_viagem_min": tempos_viagem_min,
         "horarios_visitas": horarios_visitas,
         "regresso_previsto": _hora_local(regresso_previsto),
+        # Limites que o criar vai aplicar aos horários editados, para o
+        # frontend avisar logo em vez de só falhar ao agendar.
+        "duracao_visita_min": duracao_min,
+        "duracao_visita_max": duracao_max,
     }
 
 
@@ -378,11 +395,14 @@ def criar(dados: VoltaCriar, conn=Depends(get_conn), utilizador: dict = Depends(
                 status_code=503,
                 detail="Não foi possível validar os tempos de deslocação por estrada desta volta.",
             )
+        duracao_min, duracao_max = obter_limites_duracao_visita(conn)
         horarios, regresso_previsto = _validar_horarios_personalizados(
             dados=dados,
             agrupado=agrupado,
             partida=partida,
             tempos_viagem_min=tempos_viagem_min,
+            duracao_min=duracao_min,
+            duracao_max=duracao_max,
         )
     else:
         horarios, regresso_previsto = planear_horarios_volta(

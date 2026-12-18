@@ -104,6 +104,9 @@ export interface PrevisaoHorariosVolta {
   temposViagemMin: number[] | null;
   horariosVisitas: HorarioVisitaPrevisao[];
   regressoPrevisto: string;
+  // Limites (min) que o backend aplica à duração de cada visita editada.
+  duracaoVisitaMin: number;
+  duracaoVisitaMax: number;
 }
 
 // Visita a um utente dentro de uma paragem do detalhe de uma volta, com horários

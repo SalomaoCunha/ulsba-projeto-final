@@ -39,6 +39,8 @@ export function ajustarHorarioVolta(
   novoValor: string,
   horaPartida: string,
   temposViagemMin: number[],
+  // Limites de duração de uma visita (vêm do backend, que os volta a validar).
+  limitesDuracao?: { min: number; max: number },
 ): HorarioEditavel[] | null {
   if (indice < 0 || indice >= horarios.length) return null;
   const novoMinuto = minutos(novoValor);
@@ -69,6 +71,8 @@ export function ajustarHorarioVolta(
     ajustados[indice] = { ...ajustados[indice], inicio: novoValor, fim: novoFim };
   } else {
     if (novoMinuto <= inicioAtual) return null;
+    const duracao = novoMinuto - inicioAtual;
+    if (limitesDuracao && (duracao < limitesDuracao.min || duracao > limitesDuracao.max)) return null;
     ajustados[indice] = { ...ajustados[indice], fim: novoValor };
   }
 

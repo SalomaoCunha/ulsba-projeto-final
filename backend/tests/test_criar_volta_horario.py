@@ -482,3 +482,69 @@ def test_criar_reutiliza_a_rota_do_prever_sem_novo_pedido_ao_ors(monkeypatch):
     )
 
     assert len(pedidos) == 1
+
+
+# --- limites de duração das visitas editadas ---------------------------------
+
+def _rota_um_utente(pontos):
+    return _rota((29.95, 33.0), (30.0, 40.0))
+
+
+def _criar_com_horario(conn, inicio, fim):
+    return voltas.criar(
+        VoltaCriar(
+            data=DIA, equipa_id=1, viatura_id=1, utente_ids=[1], hora_partida=time(10, 0),
+            horarios_visitas=[HorarioVisitaCriar(utente_id=1, inicio=inicio, fim=fim)],
+        ),
+        conn=conn,
+        utilizador={"id": 7},
+    )
+
+
+@pytest.mark.parametrize("fim", [time(10, 30), time(14, 0)])  # 5 min e 3h35
+def test_criar_rejeita_visita_editada_fora_dos_limites_de_duracao(monkeypatch, fim):
+    monkeypatch.setattr(voltas_comum, "calcular_rota", _rota_um_utente)
+    conn = ConnComLocais(utentes=[{"id": 1, "local_id": 1}], locais=LOCAIS)
+
+    with pytest.raises(HTTPException, match="entre 10 e 180 min") as exc:
+        _criar_com_horario(conn, time(10, 25), fim)
+
+    assert exc.value.status_code == 400
+    assert _insert(conn, "INSERT INTO VOLTA (") == []
+
+
+@pytest.mark.parametrize("fim", [time(10, 35), time(13, 25)])  # 10 min e 3h, os limites
+def test_criar_aceita_visita_editada_nos_limites(monkeypatch, fim):
+    monkeypatch.setattr(voltas_comum, "calcular_rota", _rota_um_utente)
+    conn = ConnComLocais(utentes=[{"id": 1, "local_id": 1}], locais=LOCAIS)
+
+    _criar_com_horario(conn, time(10, 25), fim)
+
+    assert len(_insert(conn, "INSERT INTO VOLTA (")) == 1
+
+
+class ConnComLimites(ConnComLocais):
+    def __init__(self, *, minimo, maximo, **kwargs):
+        super().__init__(**kwargs)
+        self.limites = {"DURACAO_VISITA_MINIMA_MIN": minimo, "DURACAO_VISITA_MAXIMA_MIN": maximo}
+
+    def execute(self, query, params=None):
+        if params and isinstance(params[0], str) and params[0] in self.limites:
+            return Cursor({"valor": self.limites[params[0]]})
+        return super().execute(query, params)
+
+
+def test_limites_de_duracao_vem_do_parametro_sistema(monkeypatch):
+    monkeypatch.setattr(voltas_comum, "calcular_rota", _rota_um_utente)
+    conn = ConnComLimites(minimo="20", maximo="60", utentes=[{"id": 1, "local_id": 1}], locais=LOCAIS)
+
+    resultado = voltas.prever_horarios(VoltaHorariosPrever(data=DIA, utente_ids=[1]), conn=conn)
+    assert (resultado["duracao_visita_min"], resultado["duracao_visita_max"]) == (20, 60)
+
+    with pytest.raises(HTTPException, match="entre 20 e 60 min"):
+        _criar_com_horario(conn, time(10, 25), time(10, 40))  # 15 min
+
+
+def test_limites_incoerentes_caem_para_os_padroes():
+    conn = ConnComLimites(minimo="90", maximo="30", utentes=[], locais=LOCAIS)
+    assert voltas_comum.obter_limites_duracao_visita(conn) == (10, 180)

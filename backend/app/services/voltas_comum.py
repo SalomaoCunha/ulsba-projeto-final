@@ -110,6 +110,44 @@ def obter_fator_tempo_viagem(conn) -> float:
     return FATOR_TEMPO_VIAGEM_PADRAO
 
 
+# Limites à duração de uma visita quando o coordenador edita os horários:
+# apanham erros de digitação (visita de 1 min) e valores absurdos (6 h).
+# Valores provisórios até serem confirmados com a ULSBA; configuráveis em
+# parametro_sistema. No futuro a duração sugerida virá da complexidade (RF39).
+DURACAO_VISITA_MINIMA_PADRAO_MIN = 10
+DURACAO_VISITA_MAXIMA_PADRAO_MIN = 180
+
+
+def _parametro_inteiro(conn, chave: str) -> Optional[int]:
+    row = conn.execute(
+        """
+        SELECT valor
+        FROM parametro_sistema
+        WHERE chave = %s
+          AND valido_desde <= now()
+        ORDER BY valido_desde DESC
+        LIMIT 1
+        """,
+        (chave,),
+    ).fetchone()
+    if row and row.get("valor"):
+        try:
+            return int(str(row["valor"]).strip())
+        except ValueError:
+            return None
+    return None
+
+
+def obter_limites_duracao_visita(conn) -> tuple[int, int]:
+    # Mesmo padrão dos outros parâmetros: valor em vigor ou o padrão. Um par
+    # incoerente (mínimo >= máximo, ou valores não positivos) cai para os padrões.
+    minimo = _parametro_inteiro(conn, "DURACAO_VISITA_MINIMA_MIN") or DURACAO_VISITA_MINIMA_PADRAO_MIN
+    maximo = _parametro_inteiro(conn, "DURACAO_VISITA_MAXIMA_MIN") or DURACAO_VISITA_MAXIMA_PADRAO_MIN
+    if minimo <= 0 or maximo <= minimo:
+        return DURACAO_VISITA_MINIMA_PADRAO_MIN, DURACAO_VISITA_MAXIMA_PADRAO_MIN
+    return minimo, maximo
+
+
 def estimar_rota_volta(conn, local_ids: list[int]) -> Optional[dict]:
     # Rota por estrada Base -> locais (pela ordem das paragens) -> Base.
     # Devolve None (sem bloquear a criação da volta) se faltar a base ou as

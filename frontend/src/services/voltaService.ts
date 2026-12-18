@@ -308,6 +308,8 @@ interface VoltaHorariosPrevisaoDTO {
     fim: string;
   }[];
   regresso_previsto: string;
+  duracao_visita_min: number;
+  duracao_visita_max: number;
 }
 
 export async function preverHorariosVolta(
@@ -336,6 +338,8 @@ export async function preverHorariosVolta(
       fim: horario.fim.slice(0, 5),
     })),
     regressoPrevisto: dto.regresso_previsto.slice(0, 5),
+    duracaoVisitaMin: dto.duracao_visita_min,
+    duracaoVisitaMax: dto.duracao_visita_max,
   };
 }
 

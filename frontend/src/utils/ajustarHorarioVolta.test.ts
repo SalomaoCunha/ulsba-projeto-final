@@ -59,6 +59,14 @@ describe('ajustarHorarioVolta', () => {
     ]);
   });
 
+  it('recusa uma duração fora dos limites recebidos do backend', () => {
+    const limites = { min: 10, max: 180 };
+    // 09:23 -> 09:28 = 5 min; 09:23 -> 12:24 = 181 min
+    expect(ajustarHorarioVolta(horarios, 0, 'fim', '09:28', '09:00', [23, 28, 35], limites)).toBeNull();
+    expect(ajustarHorarioVolta(horarios, 0, 'fim', '12:24', '09:00', [23, 28, 35], limites)).toBeNull();
+    expect(ajustarHorarioVolta(horarios, 0, 'fim', '09:33', '09:00', [23, 28, 35], limites)).not.toBeNull();
+  });
+
   it('encurtar uma visita não puxa as seguintes para trás', () => {
     expect(ajustarHorarioVolta(horarios, 0, 'fim', '09:43', '09:00', [23, 28, 35])).toEqual([
       { ...horarios[0], fim: '09:43' },

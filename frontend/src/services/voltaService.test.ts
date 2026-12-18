@@ -17,6 +17,8 @@ describe('voltaService schedule payloads', () => {
         { utente_id: 7, paragem_ordem: 1, inicio: '09:53:00', fim: '10:23:00' },
       ],
       regresso_previsto: '10:58:00',
+      duracao_visita_min: 10,
+      duracao_visita_max: 180,
     });
 
     const previsao = await preverHorariosVolta('2026-12-09', [7], '09:30');
@@ -32,6 +34,7 @@ describe('voltaService schedule payloads', () => {
       fim: '10:23',
     });
     expect(previsao.regressoPrevisto).toBe('10:58');
+    expect([previsao.duracaoVisitaMin, previsao.duracaoVisitaMax]).toEqual([10, 180]);
   });
 
   it('sends the edited departure and visit windows when creating the route', async () => {
@@ -84,6 +87,8 @@ describe('voltaService schedule payloads', () => {
         { utente_id: 7, paragem_ordem: 1, inicio: '09:30:00', fim: '10:00:00' },
       ],
       regresso_previsto: '10:00:00',
+      duracao_visita_min: 10,
+      duracao_visita_max: 180,
     });
 
     const previsao = await preverHorariosVolta('2026-12-09', [7], '09:30');
