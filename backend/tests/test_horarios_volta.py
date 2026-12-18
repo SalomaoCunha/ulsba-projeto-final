@@ -656,3 +656,229 @@ def test_correcao_nao_mexe_em_visitas_ja_concluidas():
     )
 
     assert [v.visita_id for v in resultado.visitas_ajustadas] == [2, 3]
+
+
+# ---------------------------------------------------------------------
+# Horas reais das visitas entre a saída e o regresso reais da volta
+# ---------------------------------------------------------------------
+from fastapi import HTTPException  # noqa: E402
+
+from app.services.voltas_comum import validar_horarios_reais_coerentes  # noqa: E402
+
+
+def _visita_real(inicio, fim, estado="CONCLUIDA", visita_id=1):
+    return VisitaAgendaItem(visita_id=visita_id, paragem_ordem=1, estado=estado,
+                            inicio_previsto=inicio, fim_previsto=fim, inicio_real=inicio, fim_real=fim)
+
+
+def test_visita_nao_pode_comecar_antes_da_saida_real():
+    # Volta 53: saída real 10:40 e uma visita com início real às 10:23.
+    with pytest.raises(HTTPException) as exc:
+        validar_horarios_reais_coerentes(
+            partida_real=_dt(10, 40), regresso_real=None,
+            visitas=[_visita_real(_dt(10, 23), _dt(11, 2))],
+        )
+    assert exc.value.status_code == 400
+    assert "10:23" in exc.value.detail and "10:40" in exc.value.detail
+
+
+def test_visita_nao_pode_acabar_depois_do_regresso_real():
+    with pytest.raises(HTTPException, match="depois do regresso real"):
+        validar_horarios_reais_coerentes(
+            partida_real=_dt(9, 30), regresso_real=_dt(12, 0),
+            visitas=[_visita_real(_dt(11, 0), _dt(12, 15))],
+        )
+
+
+def test_horarios_coerentes_ou_sem_registo_passam():
+    validar_horarios_reais_coerentes(
+        partida_real=_dt(9, 30), regresso_real=_dt(15, 0),
+        visitas=[
+            _visita_real(_dt(10, 0), _dt(10, 30)),
+            VisitaAgendaItem(visita_id=2, paragem_ordem=2, estado="PLANEADA",
+                             inicio_previsto=_dt(8, 0), fim_previsto=_dt(8, 30)),  # sem horas reais
+        ],
+    )
+    # Sem saída real registada não há limite inferior.
+    validar_horarios_reais_coerentes(
+        partida_real=None, regresso_real=None, visitas=[_visita_real(_dt(7, 0), _dt(7, 30))],
+    )
+
+
+def test_visitas_canceladas_nao_contam():
+    validar_horarios_reais_coerentes(
+        partida_real=_dt(10, 0), regresso_real=None,
+        visitas=[_visita_real(_dt(9, 0), _dt(9, 30), estado="CANCELADA")],
+    )
+
+
+# ---------------------------------------------------------------------
+# Início real de uma visita: fim da anterior + deslocação estimada - margem
+# ---------------------------------------------------------------------
+from app.services import voltas_comum  # noqa: E402
+
+
+class _ConnParagens:
+    """Paragens 1, 2, 3 (locais 101, 102, 103); sem parâmetros configurados."""
+
+    def __init__(self, paragens=((1, 101), (2, 102), (3, 103))):
+        self.paragens = [{"ordem": o, "local_id": l} for o, l in paragens]
+
+    def execute(self, query, params=None):
+        class _C:
+            def __init__(self, v):
+                self.v = v
+
+            def fetchall(self):
+                return self.v or []
+
+            def fetchone(self):
+                return None
+
+        if "FROM paragem" in query:
+            return _C(self.paragens)
+        return _C(None)  # parametro_sistema: fator 0,7 e margem 30% por omissão
+
+
+@pytest.fixture
+def rota_fixa(monkeypatch):
+    # Base->P1 20 min, P1->P2 40 min, P2->P3 10 min, P3->Base 30 min (ORS).
+    # Com o fator 0,7: 14, 28, 7 min; com 30% de margem: mínimos 9, 19, 4 min.
+    chamadas = []
+
+    def estimar(conn, local_ids):
+        chamadas.append(local_ids)
+        return {"trocos": [{"duracao_min": m} for m in (20, 40, 10, 30)]}
+
+    monkeypatch.setattr(voltas_comum, "estimar_rota_volta", estimar)
+    return chamadas
+
+
+def _visitas_reais():
+    return [
+        VisitaAgendaItem(visita_id=1, paragem_ordem=1, estado="CONCLUIDA",
+                         inicio_previsto=_dt(10, 0), fim_previsto=_dt(10, 30),
+                         inicio_real=_dt(10, 0), fim_real=_dt(10, 30)),
+        VisitaAgendaItem(visita_id=2, paragem_ordem=2, estado="PLANEADA",
+                         inicio_previsto=_dt(11, 0), fim_previsto=_dt(11, 30)),
+    ]
+
+
+def _validar(visitas, visita_id, inicio, partida_real=_dt(9, 45), conn=None):
+    voltas_comum.validar_inicio_real_apos_deslocacao(
+        conn or _ConnParagens(), volta_id=53, partida_real=partida_real,
+        visitas=visitas, visita_id=visita_id, novo_inicio_real=inicio,
+    )
+
+
+def test_inicio_real_antes_do_fim_anterior_mais_deslocacao_e_recusado(rota_fixa):
+    # Anterior acabou às 10:30; deslocação estimada 28 min, mínimo 19 -> 10:49.
+    with pytest.raises(HTTPException) as exc:
+        _validar(_visitas_reais(), 2, _dt(10, 35))
+    assert exc.value.status_code == 400
+    assert "10:49" in exc.value.detail and "10:30" in exc.value.detail and "28 min" in exc.value.detail
+
+
+def test_margem_aceita_viagem_mais_rapida_do_que_a_estimada(rota_fixa):
+    _validar(_visitas_reais(), 2, _dt(10, 49))  # 19 min depois: dentro da margem
+    _validar(_visitas_reais(), 2, _dt(11, 5))
+
+
+def test_primeira_visita_conta_a_partir_da_saida_real(rota_fixa):
+    visitas = _visitas_reais()
+    visitas[0].inicio_real = visitas[0].fim_real = None
+    # Saída 09:45 + Base->P1 (14 min estimados, mínimo 9) -> 09:54.
+    with pytest.raises(HTTPException, match="09:54"):
+        _validar(visitas, 1, _dt(9, 50))
+    _validar(visitas, 1, _dt(9, 54))
+
+
+def test_mesmo_local_basta_comecar_depois_do_fim_anterior(rota_fixa):
+    visitas = _visitas_reais()
+    visitas[1].paragem_ordem = 1  # mesma paragem que a visita 1
+    with pytest.raises(HTTPException, match="sem deslocação"):
+        _validar(visitas, 2, _dt(10, 25))
+    _validar(visitas, 2, _dt(10, 30))
+    assert rota_fixa == []  # nem foi preciso pedir a rota
+
+
+def test_sem_referencia_ou_sem_rota_nao_bloqueia(monkeypatch, rota_fixa):
+    visitas = _visitas_reais()
+    visitas[0].fim_real = None  # anterior ainda sem fim real
+    _validar(visitas, 2, _dt(10, 31))
+
+    monkeypatch.setattr(voltas_comum, "estimar_rota_volta", lambda conn, ids: None)
+    _validar(_visitas_reais(), 2, _dt(10, 31))  # ORS indisponível
+
+
+def test_paragens_nao_seguidas_nao_bloqueiam(rota_fixa):
+    # A anterior não cancelada está na paragem 1 e esta na 3 (a 2 só tinha
+    # visitas canceladas): não há um troço direto para comparar.
+    visitas = _visitas_reais()
+    visitas[1].paragem_ordem = 3
+    _validar(visitas, 2, _dt(10, 31))
+
+
+# ---------------------------------------------------------------------
+# Regresso real: fim da última visita + deslocação até Beja - margem
+# ---------------------------------------------------------------------
+def _visitas_ate_p3():
+    # Última visita na paragem 3 acabou às 12:00; P3->Base 30 min ORS,
+    # 21 estimados, mínimo 14 -> regresso não antes das 12:14.
+    return [
+        VisitaAgendaItem(visita_id=1, paragem_ordem=1, estado="CONCLUIDA",
+                         inicio_previsto=_dt(10, 0), fim_previsto=_dt(10, 30),
+                         inicio_real=_dt(10, 0), fim_real=_dt(10, 30)),
+        VisitaAgendaItem(visita_id=3, paragem_ordem=3, estado="CONCLUIDA",
+                         inicio_previsto=_dt(11, 30), fim_previsto=_dt(12, 0),
+                         inicio_real=_dt(11, 30), fim_real=_dt(12, 0)),
+    ]
+
+
+def _validar_regresso(visitas, regresso):
+    voltas_comum.validar_regresso_real_apos_deslocacao(
+        _ConnParagens(), volta_id=53, visitas=visitas, novo_regresso_real=regresso,
+    )
+
+
+def test_regresso_real_antes_da_deslocacao_ate_beja_e_recusado(rota_fixa):
+    with pytest.raises(HTTPException) as exc:
+        _validar_regresso(_visitas_ate_p3(), _dt(12, 5))
+    assert exc.value.status_code == 400
+    detalhe = exc.value.detail
+    assert "12:14" in detalhe and "12:00" in detalhe and "21 min" in detalhe and "(3)" in detalhe
+
+
+def test_regresso_real_dentro_da_margem_e_aceite(rota_fixa):
+    _validar_regresso(_visitas_ate_p3(), _dt(12, 14))
+    _validar_regresso(_visitas_ate_p3(), _dt(12, 30))
+
+
+def test_regresso_ignora_canceladas_no_fim(rota_fixa):
+    # A última visita é cancelada: conta a anterior, que não está na última
+    # paragem -> não há troço direto até Beja, não se bloqueia.
+    visitas = _visitas_ate_p3()
+    visitas[1].estado = "CANCELADA"
+    _validar_regresso(visitas, _dt(10, 35))
+    assert rota_fixa == []
+
+
+def test_regresso_sem_fim_real_ou_sem_rota_nao_bloqueia(monkeypatch, rota_fixa):
+    visitas = _visitas_ate_p3()
+    visitas[1].fim_real = None
+    _validar_regresso(visitas, _dt(12, 1))
+
+    monkeypatch.setattr(voltas_comum, "estimar_rota_volta", lambda conn, ids: None)
+    _validar_regresso(_visitas_ate_p3(), _dt(12, 1))
+
+
+def test_minimos_para_o_frontend_seguem_as_mesmas_regras(rota_fixa):
+    # Saída 09:45: visita 1 (P1) a partir das 09:54; visita 3 (P3) não tem
+    # mínimo (a anterior não cancelada está na P1, não há troço direto);
+    # regresso: fim 12:00 + mínimo 14 min -> 12:14. Rota pedida uma só vez.
+    inicios, regresso = voltas_comum.minimos_horarios_reais(
+        _ConnParagens(), volta_id=53, partida_real=_dt(9, 45), visitas=_visitas_ate_p3(),
+    )
+    assert inicios == {1: _dt(9, 54)}
+    assert regresso == _dt(12, 14)
+    assert len(rota_fixa) == 1

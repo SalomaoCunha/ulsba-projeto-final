@@ -3,6 +3,7 @@ cancelamento e retirada de visitas (com o replaneamento do resto da volta).
 
 Todas as operações devolvem a ficha atualizada através de voltas.obter().
 """
+from dataclasses import replace
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -29,6 +30,9 @@ from app.services.voltas_comum import (
     obter_hora_limite_beja,
     percurso_wkt,
     tratar_erro_bd,
+    validar_horarios_reais_coerentes,
+    validar_inicio_real_apos_deslocacao,
+    validar_regresso_real_apos_deslocacao,
 )
 
 router = APIRouter(prefix="/voltas", tags=["voltas"])
@@ -84,6 +88,23 @@ def registar_horarios_reais_volta(
         raise HTTPException(
             status_code=400,
             detail="O regresso real não pode ser anterior à saída real.",
+        )
+
+    # A saída/regresso reais não podem deixar de fora horas reais já registadas
+    # nas visitas (ex.: saída às 10:40 com uma visita começada às 10:23).
+    visitas_volta = carregar_visitas_para_ajuste(volta_id, conn)
+    validar_horarios_reais_coerentes(
+        partida_real=nova_partida_real,
+        regresso_real=novo_regresso_real,
+        visitas=visitas_volta,
+    )
+    # O regresso tem de dar tempo para a deslocação da última visita até Beja.
+    if dados.regresso_real is not None:
+        validar_regresso_real_apos_deslocacao(
+            conn,
+            volta_id=volta_id,
+            visitas=visitas_volta,
+            novo_regresso_real=novo_regresso_real,
         )
 
     hora_limite_beja = obter_hora_limite_beja(conn)
@@ -201,6 +222,29 @@ def registar_horarios_reais_visita(
 
     if alvo.estado == "CANCELADA":
         raise HTTPException(status_code=400, detail="Não é possível registar horários reais numa visita cancelada.")
+
+    # Confere os novos horários desta visita com a saída/regresso reais da volta.
+    validar_horarios_reais_coerentes(
+        partida_real=volta["partida_real"],
+        regresso_real=volta["regresso_real"],
+        visitas=[
+            replace(
+                alvo,
+                inicio_real=dados.inicio_real if dados.inicio_real is not None else alvo.inicio_real,
+                fim_real=dados.fim_real if dados.fim_real is not None else alvo.fim_real,
+            )
+        ],
+    )
+
+    if dados.inicio_real is not None:
+        validar_inicio_real_apos_deslocacao(
+            conn,
+            volta_id=volta_id,
+            partida_real=volta["partida_real"],
+            visitas=visitas,
+            visita_id=visita_id,
+            novo_inicio_real=dados.inicio_real,
+        )
 
     hora_limite_beja = obter_hora_limite_beja(conn)
 

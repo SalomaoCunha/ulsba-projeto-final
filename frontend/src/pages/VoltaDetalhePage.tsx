@@ -17,6 +17,7 @@ import ModalConfirmacao from '../components/ModalConfirmacao';
 import ModalAjustarRegresso from '../components/ModalAjustarRegresso';
 import OcorrenciasVisita from '../components/OcorrenciasVisita';
 import { formatarHora } from '../utils/formatarHora';
+import { erroLimite, maisCedo, maisTarde, type LimiteHora } from '../utils/limitesHorariosReais';
 
 // Uma visita da volta "achatada" (deixa de estar agrupada por paragem) e
 // enriquecida com a informação da paragem a que pertence — usada para
@@ -140,6 +141,13 @@ const VoltaDetalhePage = () => {
       )
     : [];
 
+  // Com o regresso real já registado, visitas que não foram feitas nem
+  // canceladas ficaram por fazer: avisa-se (sem bloquear), porque a equipa
+  // pode ter regressado de propósito e essas visitas têm de ser tratadas.
+  const visitasPorFazer = volta?.regressoReal
+    ? visitas.filter((v) => v.visitaEstado !== 'CONCLUIDA' && v.visitaEstado !== 'CANCELADA')
+    : [];
+
   // Objeto completo da visita atualmente selecionada na coluna 1 (ou null se
   // a lista ainda estiver vazia).
   const visitaSelecionada = visitas.find((v) => v.visitaId === visitaSelecionadaId) ?? null;
@@ -160,6 +168,41 @@ const VoltaDetalhePage = () => {
     setVisitaInicioRealHora(visitaSelecionada ? extrairHoraInput(visitaSelecionada.inicioReal) : '');
     setVisitaFimRealHora(visitaSelecionada ? extrairHoraInput(visitaSelecionada.fimReal) : '');
   }
+
+  // Limites dos campos de hora real, para não deixar escolher horas que o
+  // backend iria recusar. Os mínimos de deslocação vêm do backend; aqui
+  // juntam-se as regras de coerência entre a volta e as visitas.
+  const visitasAtivas = visitas.filter((v) => v.visitaEstado !== 'CANCELADA');
+  const partidaGuardada = extrairHoraInput(volta?.partidaReal);
+  const regressoGuardado = extrairHoraInput(volta?.regressoReal);
+  // A saída não pode ser depois de uma visita já começada; o regresso não pode
+  // ser antes do fim de uma visita nem da deslocação desde a última até Beja.
+  const limitePartida: LimiteHora = {
+    min: '',
+    max: maisCedo(...visitasAtivas.map((v) => extrairHoraInput(v.inicioReal))),
+  };
+  const limiteRegresso: LimiteHora = {
+    min: maisTarde(
+      partidaRealHora,
+      extrairHoraInput(volta?.regressoRealMinimo),
+      ...visitasAtivas.map((v) => extrairHoraInput(v.fimReal)),
+    ),
+    max: '',
+  };
+  // A visita tem de ficar entre a saída e o regresso reais guardados; o início
+  // respeita ainda a deslocação desde a visita anterior (ou desde a Base).
+  const limiteInicioVisita: LimiteHora = {
+    min: maisTarde(partidaGuardada, extrairHoraInput(visitaSelecionada?.inicioRealMinimo)),
+    max: regressoGuardado,
+  };
+  const limiteFimVisita: LimiteHora = {
+    min: maisTarde(limiteInicioVisita.min, visitaInicioRealHora),
+    max: regressoGuardado,
+  };
+  const erroPartida = erroLimite(partidaRealHora, limitePartida);
+  const erroRegresso = erroLimite(regressoRealHora, limiteRegresso);
+  const erroInicioVisita = erroLimite(visitaInicioRealHora, limiteInicioVisita);
+  const erroFimVisita = erroLimite(visitaFimRealHora, limiteFimVisita);
 
   // Regista a hora real de saída e/ou de regresso da volta. Pelo menos uma
   // das duas tem de estar preenchida. O backend recalcula automaticamente os
@@ -408,6 +451,28 @@ const VoltaDetalhePage = () => {
             </div>
           )}
 
+          {/* Regresso real registado com visitas por fazer (aviso, não bloqueio) */}
+          {visitasPorFazer.length > 0 && (
+            <div className="alert alert-warning d-flex align-items-center gap-2 py-2 px-3 small mb-3" role="alert">
+              <i className="bi bi-exclamation-triangle-fill fs-6 flex-shrink-0"></i>
+              <div className="flex-grow-1">
+                <strong>Regresso registado com visitas por fazer:</strong>{' '}
+                {visitasPorFazer.map((v) => v.utenteNome).join(', ')}.{' '}
+                Registe os horários reais destas visitas ou retire-as da volta (ficam pendentes para outro dia).
+              </div>
+              {['CONFIRMADA', 'EM_CURSO'].includes(volta.estado) && (
+                <button
+                  type="button"
+                  className="btn btn-warning btn-sm flex-shrink-0 d-print-none"
+                  onClick={() => setAjustarRegressoAberto(true)}
+                >
+                  <i className="bi bi-sliders me-1"></i>
+                  Ajustar visitas
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Alertas de coerência de horários ou distâncias */}
           {resumo && resumo.alertasCoerencia.length > 0 && (
             <div className="alert alert-danger py-2 px-3 small mb-3" role="alert">
@@ -518,8 +583,11 @@ const VoltaDetalhePage = () => {
                     type="time"
                     className="form-control form-control-sm"
                     value={partidaRealHora}
+                    min={limitePartida.min || undefined}
+                    max={limitePartida.max || undefined}
                     onChange={(e) => setPartidaRealHora(e.target.value)}
                   />
+                  <AjudaLimite erro={erroPartida} limite={limitePartida} />
                 </div>
                 <div className="col-6 col-md-3">
                   <label className="form-label mb-1 text-muted" style={{ fontSize: '0.72rem' }}>Regresso real</label>
@@ -527,8 +595,11 @@ const VoltaDetalhePage = () => {
                     type="time"
                     className="form-control form-control-sm"
                     value={regressoRealHora}
+                    min={limiteRegresso.min || undefined}
+                    max={limiteRegresso.max || undefined}
                     onChange={(e) => setRegressoRealHora(e.target.value)}
                   />
+                  <AjudaLimite erro={erroRegresso} limite={limiteRegresso} />
                 </div>
                 <div className="col-12 col-md-2">
                   <button
@@ -540,7 +611,7 @@ const VoltaDetalhePage = () => {
                     // duas ao mesmo tempo deixava o resultado dependente de
                     // qual resposta chegasse por último, podendo perder a
                     // outra alteração.
-                    disabled={aGuardarVolta || aGuardarVisita}
+                    disabled={aGuardarVolta || aGuardarVisita || !!erroPartida || !!erroRegresso}
                   >
                     {aGuardarVolta ? 'A guardar...' : 'Atualizar'}
                   </button>
@@ -652,8 +723,11 @@ const VoltaDetalhePage = () => {
                               type="time"
                               className="form-control form-control-sm"
                               value={visitaInicioRealHora}
+                              min={limiteInicioVisita.min || undefined}
+                              max={limiteInicioVisita.max || undefined}
                               onChange={(e) => setVisitaInicioRealHora(e.target.value)}
                             />
+                            <AjudaLimite erro={erroInicioVisita} limite={limiteInicioVisita} />
                           </div>
                           <div className="col-6">
                             <label className="form-label mb-1 text-muted" style={{ fontSize: '0.72rem' }}>Fim real</label>
@@ -661,14 +735,17 @@ const VoltaDetalhePage = () => {
                               type="time"
                               className="form-control form-control-sm"
                               value={visitaFimRealHora}
+                              min={limiteFimVisita.min || undefined}
+                              max={limiteFimVisita.max || undefined}
                               onChange={(e) => setVisitaFimRealHora(e.target.value)}
                             />
+                            <AjudaLimite erro={erroFimVisita} limite={limiteFimVisita} />
                           </div>
                           <div className="col-12">
                             <button
                               type="submit"
                               className="btn btn-outline-success btn-sm w-100"
-                              disabled={aGuardarVisita || aGuardarVolta}
+                              disabled={aGuardarVisita || aGuardarVolta || !!erroInicioVisita || !!erroFimVisita}
                             >
                               <i className="bi bi-check2-circle me-1"></i>
                               {aGuardarVisita ? 'A atualizar...' : 'Guardar horários reais da visita'}
@@ -801,6 +878,26 @@ const VoltaDetalhePage = () => {
 
 // Componente auxiliar de apresentação: um ícone num círculo + rótulo/valor,
 // usado nos indicadores do cabeçalho (equipa, viatura, horários, distância, etc.).
+// Texto por baixo de um campo de hora: o erro (a vermelho) quando a hora sai
+// do limite; senão, o intervalo aceite, para se saber antes de escolher.
+const AjudaLimite = ({ erro, limite }: { erro: string | null; limite: LimiteHora }) => {
+  const texto =
+    erro ??
+    (limite.min && limite.max
+      ? `Entre ${limite.min} e ${limite.max}`
+      : limite.min
+        ? `A partir das ${limite.min}`
+        : limite.max
+          ? `Até às ${limite.max}`
+          : null);
+  if (!texto) return null;
+  return (
+    <div className={erro ? 'text-danger' : 'text-muted'} style={{ fontSize: '0.7rem' }}>
+      {texto}
+    </div>
+  );
+};
+
 const DetalheItem = ({ icon, label, valor }: { icon: string; label: string; valor: string }) => (
   <div className="d-flex align-items-center gap-2">
     <div

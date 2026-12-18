@@ -24,6 +24,30 @@ const AjustarTamanhoMapa: React.FC = () => {
   return null;
 };
 
+// Enquadra a volta inteira (percurso com a ida e o regresso a Beja, ou as
+// paragens se não houver percurso). Só reajusta quando a volta muda, não a
+// cada render nem a cada redimensionamento: o utilizador pode fazer zoom à
+// vontade sem que o mapa volte a saltar.
+const EnquadrarVolta: React.FC<{ pontos: [number, number][] }> = ({ pontos }) => {
+  const map = useMap();
+  const chave = pontos.length === 0
+    ? ''
+    : `${pontos.length}:${pontos[0].join(',')}:${pontos[pontos.length - 1].join(',')}`;
+
+  useEffect(() => {
+    if (pontos.length >= 2) {
+      map.fitBounds(pontos, { padding: [24, 24] });
+    } else if (pontos.length === 1) {
+      map.setView(pontos[0], 13);
+    }
+    // `chave` resume `pontos`: um array novo com os mesmos pontos (ex.: após
+    // recarregar a volta) não volta a enquadrar.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, chave]);
+
+  return null;
+};
+
 interface Props {
   // Paragens da volta, já ordenadas pelo backend (campo `ordem`); cada
   // paragem pode agrupar várias visitas no mesmo local.
@@ -97,6 +121,7 @@ const MapaPercursoVolta: React.FC<Props> = ({ paragens, percurso }) => {
         <TileLayer attribution='&copy; OpenStreetMap' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
         <ZoomControl position="bottomright" />
         <AjustarTamanhoMapa />
+        <EnquadrarVolta pontos={percurso && percurso.length > 1 ? percurso : pontos} />
 
         {paragensComCoordenadas.map((paragem) => (
           <Marker
