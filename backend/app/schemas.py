@@ -406,9 +406,11 @@ class HorarioVisitaPrevisto(BaseModel):
 
 
 class VoltaHorariosPrevisao(BaseModel):
-    distancia_km: float
-    geometria: list[list[float]]
-    tempos_viagem_min: list[int]
+    # Campos da rota a None quando não há rota por estrada: os horários vêm
+    # então seguidos, sem deslocação (o mesmo que o criar grava nesse caso).
+    distancia_km: Optional[float]
+    geometria: Optional[list[list[float]]]
+    tempos_viagem_min: Optional[list[int]]
     horarios_visitas: list[HorarioVisitaPrevisto]
     regresso_previsto: datetime
 

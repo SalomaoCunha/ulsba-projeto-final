@@ -152,14 +152,11 @@ def prever_horarios(
     conn=Depends(get_conn),
 ):
     agrupado = _agrupar_utentes_por_local(dados.utente_ids, conn)
+    # Sem rota por estrada (ORS em baixo, sem quota, local sem coordenadas),
+    # a previsão degrada como o criar: horários seguidos sem deslocação e
+    # campos da rota a None, para o frontend avisar mas deixar criar a volta.
     rota = estimar_rota_volta(conn, list(agrupado))
-    if rota is None:
-        raise HTTPException(
-            status_code=503,
-            detail="Não foi possível calcular os tempos de deslocação por estrada. Verifica as coordenadas e tenta novamente.",
-        )
-
-    tempos_viagem_min = _tempos_viagem_planeados(rota, conn)
+    tempos_viagem_min = _tempos_viagem_planeados(rota, conn) if rota is not None else None
     partida = datetime.combine(dados.data, dados.hora_partida, tzinfo=LISBOA)
     horarios, regresso_previsto = planear_horarios_volta(
         partida=partida,
@@ -179,8 +176,8 @@ def prever_horarios(
     ]
 
     return {
-        "distancia_km": rota["distancia_km"],
-        "geometria": rota["geometria"],
+        "distancia_km": rota["distancia_km"] if rota is not None else None,
+        "geometria": rota["geometria"] if rota is not None else None,
         "tempos_viagem_min": tempos_viagem_min,
         "horarios_visitas": horarios_visitas,
         "regresso_previsto": regresso_previsto,

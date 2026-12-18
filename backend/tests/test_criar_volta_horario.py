@@ -418,3 +418,24 @@ def test_prever_horarios_rejeita_lista_vazia_com_400():
         voltas.prever_horarios(VoltaHorariosPrever(data=DIA, utente_ids=[]), conn=conn)
 
     assert exc.value.status_code == 400
+
+
+def test_prever_horarios_sem_rota_degrada_como_o_criar(monkeypatch):
+    # ORS indisponível: em vez de 503 (que bloqueava a criação no frontend),
+    # devolve os horários seguidos sem deslocação e os campos da rota a None.
+    def rota_falha(pontos):
+        raise RotaIndisponivel("teste")
+
+    monkeypatch.setattr(voltas_comum, "calcular_rota", rota_falha)
+    conn = ConnComLocais(utentes=[{"id": 1, "local_id": 1}, {"id": 2, "local_id": 2}], locais=LOCAIS)
+
+    resultado = voltas.prever_horarios(VoltaHorariosPrever(data=DIA, utente_ids=[1, 2]), conn=conn)
+
+    assert resultado["distancia_km"] is None
+    assert resultado["geometria"] is None
+    assert resultado["tempos_viagem_min"] is None
+    assert [(h["utente_id"], h["inicio"], h["fim"]) for h in resultado["horarios_visitas"]] == [
+        (1, _dt_lisboa(9, 30), _dt_lisboa(10, 0)),
+        (2, _dt_lisboa(10, 0), _dt_lisboa(10, 30)),
+    ]
+    assert resultado["regresso_previsto"] == _dt_lisboa(10, 30)

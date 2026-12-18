@@ -57,4 +57,38 @@ describe('voltaService schedule payloads', () => {
       }),
     });
   });
+
+  it('omits visit windows when there are no road travel times', async () => {
+    mock.mockResolvedValueOnce({ id: 13 });
+
+    await criarVolta({
+      data: '2026-12-09',
+      equipaId: 2,
+      viaturaId: 3,
+      utenteIds: [7],
+      horaPartida: '09:30',
+    });
+
+    const corpo = JSON.parse(String(mock.mock.calls[0][1]?.body));
+    expect(corpo).not.toHaveProperty('horarios_visitas');
+    expect(corpo.hora_partida).toBe('09:30');
+  });
+
+  it('keeps a preview without a road route (ORS unavailable)', async () => {
+    mock.mockResolvedValueOnce({
+      distancia_km: null,
+      geometria: null,
+      tempos_viagem_min: null,
+      horarios_visitas: [
+        { utente_id: 7, paragem_ordem: 1, inicio: '2026-12-09T09:30:00+00:00', fim: '2026-12-09T10:00:00+00:00' },
+      ],
+      regresso_previsto: '2026-12-09T10:00:00+00:00',
+    });
+
+    const previsao = await preverHorariosVolta('2026-12-09', [7], '09:30');
+
+    expect(previsao.temposViagemMin).toBeNull();
+    expect(previsao.geometria).toBeNull();
+    expect(previsao.horariosVisitas).toHaveLength(1);
+  });
 });

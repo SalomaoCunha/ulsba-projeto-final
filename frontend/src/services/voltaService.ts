@@ -286,7 +286,9 @@ export async function criarVolta(dados: VoltaCriar): Promise<{ id: number }> {
       viatura_id: dados.viaturaId,
       utente_ids: dados.utenteIds,
       hora_partida: dados.horaPartida,
-      horarios_visitas: dados.horariosVisitas.map((horario) => ({
+      // undefined é omitido pelo JSON.stringify: sem horários, o backend
+      // gera-os a partir da hora de partida.
+      horarios_visitas: dados.horariosVisitas?.map((horario) => ({
         utente_id: horario.utenteId,
         inicio: horario.inicio,
         fim: horario.fim,
@@ -296,9 +298,9 @@ export async function criarVolta(dados: VoltaCriar): Promise<{ id: number }> {
 }
 
 interface VoltaHorariosPrevisaoDTO {
-  distancia_km: number;
-  geometria: [number, number][];
-  tempos_viagem_min: number[];
+  distancia_km: number | null;
+  geometria: [number, number][] | null;
+  tempos_viagem_min: number[] | null;
   horarios_visitas: {
     utente_id: number;
     paragem_ordem: number;
