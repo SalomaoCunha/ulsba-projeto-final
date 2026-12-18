@@ -29,6 +29,8 @@ from app.services.voltas_comum import (
     obter_fator_tempo_viagem,
     obter_hora_limite_beja,
     obter_limites_duracao_visita,
+    percurso_de_geojson,
+    percurso_wkt,
     validar_viatura_para_data,
 )
 
@@ -452,12 +454,13 @@ def criar(dados: VoltaCriar, conn=Depends(get_conn), utilizador: dict = Depends(
         volta_id = conn.execute(
             """
             INSERT INTO volta (data, equipa_id, viatura_id, partida_prevista, regresso_previsto, criada_por,
-                               distancia_estimada_km, metodo_distancia, tempo_deslocacao_estimado_min)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s::metodo_distancia, %s)
+                               distancia_estimada_km, metodo_distancia, tempo_deslocacao_estimado_min,
+                               percurso_estimado)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s::metodo_distancia, %s, ST_GeogFromText(%s))
             RETURNING id
             """,
             (dados.data, dados.equipa_id, dados.viatura_id, partida, regresso_previsto, utilizador["id"],
-             distancia_estimada_km, metodo_distancia, tempo_deslocacao_min),
+             distancia_estimada_km, metodo_distancia, tempo_deslocacao_min, percurso_wkt(rota)),
         ).fetchone()["id"]
     except psycopg.Error as erro:
         conn.rollback()
@@ -616,6 +619,7 @@ def obter(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_
                v.distancia_estimada_km, v.metodo_distancia,
                v.distancia_real_km, v.fonte_distancia_real,
                v.tempo_deslocacao_estimado_min,
+               ST_AsGeoJSON(v.percurso_estimado) AS percurso_geojson,
                (%s AND {MEMBRO_VOLTA_SQL} AND v.estado IN ('CONFIRMADA','EM_CURSO')) AS pode_registar_horarios,
                -- Ocorrências gerais da volta: mesmos estados aceites em POST /ocorrencias.
                (%s AND {MEMBRO_VOLTA_SQL} AND v.estado IN ('CONFIRMADA','EM_CURSO','CONCLUIDA')) AS pode_registar_ocorrencias
@@ -712,6 +716,9 @@ def obter(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_
     hora_limite_beja = obter_hora_limite_beja(conn)
 
     volta["paragens"] = lista_paragens
+    # Percurso por estrada gravado no planeamento, já em [lat, lng] para o
+    # Leaflet; None nas voltas sem rota (o mapa usa então a linha reta).
+    volta["percurso"] = percurso_de_geojson(volta.pop("percurso_geojson", None))
     volta["resumo"] = calcular_resumo_volta(
         data_volta=volta["data"],
         partida_prevista=volta["partida_prevista"],

@@ -28,7 +28,7 @@ from psycopg.rows import dict_row
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.services.voltas_comum import estimar_rota_volta, obter_fator_tempo_viagem  # noqa: E402
+from app.services.voltas_comum import estimar_rota_volta, obter_fator_tempo_viagem, percurso_wkt  # noqa: E402
 from app.services.horarios_volta import VisitaAgendaItem, replanear_com_deslocacoes  # noqa: E402
 
 # O plano gratuito do ORS limita os pedidos por minuto; espaça as chamadas.
@@ -44,7 +44,9 @@ def main():
     with psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row) as conn:
         fator = obter_fator_tempo_viagem(conn)
         voltas = conn.execute(
-            "SELECT id FROM volta WHERE tempo_deslocacao_estimado_min IS NULL ORDER BY id"
+            # Também as voltas sem percurso guardado (anteriores à migração 0012),
+            # para o mapa do detalhe o poder desenhar sem chamar o ORS.
+            "SELECT id FROM volta WHERE tempo_deslocacao_estimado_min IS NULL OR percurso_estimado IS NULL ORDER BY id"
         ).fetchall()
 
         for indice, volta in enumerate(voltas):
@@ -67,18 +69,19 @@ def main():
             try:
                 with conn.transaction():
                     # distancia_estimada_km e metodo_distancia vão juntos (ck_volta_distancia_estimada);
-                    # uma estimativa já existente mantém-se.
+                    # valores já existentes (tempo, distância, percurso) mantêm-se.
                     conn.execute(
                         """
                         UPDATE volta
-                        SET tempo_deslocacao_estimado_min = %s,
+                        SET tempo_deslocacao_estimado_min = COALESCE(tempo_deslocacao_estimado_min, %s),
                             metodo_distancia = CASE WHEN distancia_estimada_km IS NULL
                                                     THEN 'ENCAMINHAMENTO_EXTERNO'::metodo_distancia
                                                     ELSE metodo_distancia END,
-                            distancia_estimada_km = COALESCE(distancia_estimada_km, %s)
+                            distancia_estimada_km = COALESCE(distancia_estimada_km, %s),
+                            percurso_estimado = COALESCE(percurso_estimado, ST_GeogFromText(%s))
                         WHERE id = %s
                         """,
-                        (tempo_min, rota["distancia_km"], volta_id),
+                        (tempo_min, rota["distancia_km"], percurso_wkt(rota), volta_id),
                     )
                     for paragem, troco in zip(paragens, rota["trocos"]):
                         conn.execute(
@@ -178,10 +181,11 @@ def reagendar_voltas_por_comecar(conn, fator: float, dry_run: bool):
             conn.execute(
                 """
                 UPDATE volta SET regresso_previsto = %s, tempo_deslocacao_estimado_min = %s,
-                                 distancia_estimada_km = %s, metodo_distancia = 'ENCAMINHAMENTO_EXTERNO'
+                                 distancia_estimada_km = %s, metodo_distancia = 'ENCAMINHAMENTO_EXTERNO',
+                                 percurso_estimado = ST_GeogFromText(%s)
                 WHERE id = %s
                 """,
-                (regresso, sum(tempos), rota["distancia_km"], volta["id"]),
+                (regresso, sum(tempos), rota["distancia_km"], percurso_wkt(rota), volta["id"]),
             )
             for paragem_id, troco in zip(grupos, rota["trocos"]):
                 conn.execute(

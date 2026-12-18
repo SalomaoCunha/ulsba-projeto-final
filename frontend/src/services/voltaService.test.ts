@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiFetch } from './apiClient';
-import { criarVolta, preverHorariosVolta } from './voltaService';
+import { criarVolta, getVoltaDetalhe, preverHorariosVolta } from './voltaService';
 
 vi.mock('./apiClient', () => ({ apiFetch: vi.fn() }));
 const mock = vi.mocked(apiFetch);
@@ -96,5 +96,14 @@ describe('voltaService schedule payloads', () => {
     expect(previsao.temposViagemMin).toBeNull();
     expect(previsao.geometria).toBeNull();
     expect(previsao.horariosVisitas).toHaveLength(1);
+  });
+
+  it('maps the stored road route of a volta (null when there is none)', async () => {
+    const base = { id: 5, data: '2026-12-09', estado: 'RASCUNHO', paragens: [] };
+    mock.mockResolvedValueOnce({ ...base, percurso: [[38.016, -7.872], [37.944, -7.597]] });
+    mock.mockResolvedValueOnce({ ...base, percurso: null });
+
+    expect((await getVoltaDetalhe(5)).percurso).toEqual([[38.016, -7.872], [37.944, -7.597]]);
+    expect((await getVoltaDetalhe(5)).percurso).toBeNull();
   });
 });

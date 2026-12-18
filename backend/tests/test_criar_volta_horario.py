@@ -198,7 +198,7 @@ def test_horarios_incluem_deslocacao_com_fator(monkeypatch):
     volta = _insert(conn, "INSERT INTO VOLTA (")[0]
     # 09:30 + 23 (33x0,7) + 30 visita + 28 (40x0,7) + 30 visita + 35 (50x0,7) = 11:56
     assert volta[4] == _dt_lisboa(11, 56)
-    assert volta[6:] == (114.95, "ENCAMINHAMENTO_EXTERNO", 86)  # 23 + 28 + 35
+    assert volta[6:9] == (114.95, "ENCAMINHAMENTO_EXTERNO", 86)  # 23 + 28 + 35
 
     visitas = _insert(conn, "INSERT INTO VISITA")
     assert (visitas[0][3], visitas[0][4]) == (_dt_lisboa(9, 53), _dt_lisboa(10, 23))
@@ -230,7 +230,7 @@ def test_ors_indisponivel_cria_volta_sem_deslocacao(monkeypatch):
 
     volta = _insert(conn, "INSERT INTO VOLTA (")[0]
     assert volta[4] == _dt_lisboa(10, 0)
-    assert volta[6:] == (None, None, None)  # distância e método juntos (constraint)
+    assert volta[6:] == (None, None, None, None)  # distância, método e percurso juntos
 
 
 def test_local_sem_coordenadas_nao_chama_ors(monkeypatch):
@@ -548,3 +548,38 @@ def test_limites_de_duracao_vem_do_parametro_sistema(monkeypatch):
 def test_limites_incoerentes_caem_para_os_padroes():
     conn = ConnComLimites(minimo="90", maximo="30", utentes=[], locais=LOCAIS)
     assert voltas_comum.obter_limites_duracao_visita(conn) == (10, 180)
+
+
+# --- percurso guardado na volta (geometria por estrada) ----------------------
+
+def test_percurso_wkt_troca_para_lng_lat():
+    # Beja: lat 38.016, lng -7.872. A rota (e o Leaflet) usam [lat, lng]; o
+    # PostGIS usa x=lng, y=lat.
+    rota = {"geometria": [[38.016, -7.872], [37.944, -7.597]]}
+    assert voltas_comum.percurso_wkt(rota) == "SRID=4326;LINESTRING(-7.872 38.016, -7.597 37.944)"
+
+
+def test_percurso_wkt_sem_rota_ou_com_menos_de_dois_pontos():
+    assert voltas_comum.percurso_wkt(None) is None
+    assert voltas_comum.percurso_wkt({"geometria": [[38.016, -7.872]]}) is None
+
+
+def test_percurso_de_geojson_volta_a_lat_lng():
+    texto = '{"type":"LineString","coordinates":[[-7.872,38.016],[-7.597,37.944]]}'
+    assert voltas_comum.percurso_de_geojson(texto) == [[38.016, -7.872], [37.944, -7.597]]
+    assert voltas_comum.percurso_de_geojson(None) is None
+
+
+def test_criar_grava_o_percurso_da_rota(monkeypatch):
+    def rota_com_geometria(pontos):
+        rota = _rota((29.95, 33.0), (30.0, 40.0))
+        rota["geometria"] = [[38.016, -7.872], [37.944, -7.597], [38.016, -7.872]]
+        return rota
+
+    monkeypatch.setattr(voltas_comum, "calcular_rota", rota_com_geometria)
+    conn = ConnComLocais(utentes=[{"id": 1, "local_id": 1}], locais=LOCAIS)
+
+    voltas.criar(VoltaCriar(data=DIA, equipa_id=1, viatura_id=1, utente_ids=[1]), conn=conn, utilizador={"id": 7})
+
+    volta = _insert(conn, "INSERT INTO VOLTA (")[0]
+    assert volta[-1] == "SRID=4326;LINESTRING(-7.872 38.016, -7.597 37.944, -7.872 38.016)"

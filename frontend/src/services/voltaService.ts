@@ -111,6 +111,7 @@ interface VoltaDetalheDTO extends VoltaDTO {
   distancia_estimada_km: number | null;
   distancia_real_km: number | null;
   paragens: ParagemDetalheDTO[];
+  percurso?: [number, number][] | null;
   resumo?: ResumoVoltaDTO;
 }
 
@@ -162,6 +163,7 @@ function mapearVoltaDetalhe(dto: VoltaDetalheDTO): VoltaDetalhe {
     ...mapearVolta(dto),
     distanciaEstimadaKm: dto.distancia_estimada_km,
     distanciaRealKm: dto.distancia_real_km,
+    percurso: dto.percurso ?? null,
     paragens: dto.paragens.map((p) => ({
       ordem: p.ordem,
       localNome: p.local_nome,

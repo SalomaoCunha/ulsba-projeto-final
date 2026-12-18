@@ -4,6 +4,7 @@ Parâmetros de sistema (hora-limite de Beja, fator do tempo de viagem), rota por
 estrada, carregamento das visitas para os ajustes de horário, validação da
 viatura, mensagens de conflito e o commit explícito com erro devolvido ao cliente.
 """
+import json
 from contextlib import contextmanager
 from datetime import date, datetime, time
 from typing import Optional
@@ -146,6 +147,26 @@ def obter_limites_duracao_visita(conn) -> tuple[int, int]:
     if minimo <= 0 or maximo <= minimo:
         return DURACAO_VISITA_MINIMA_PADRAO_MIN, DURACAO_VISITA_MAXIMA_PADRAO_MIN
     return minimo, maximo
+
+
+# Percurso da volta guardado em volta.percurso_estimado (geography LineString).
+# Atenção à ordem: a rota (e o Leaflet) usam [lat, lng]; o PostGIS (WKT e
+# GeoJSON) usa (x=lng, y=lat). As duas conversões ficam só aqui.
+#
+# Para gravar: INSERT/UPDATE ... ST_GeogFromText(%s), com o valor de
+# percurso_wkt(rota) (None grava NULL).
+def percurso_wkt(rota: Optional[dict]) -> Optional[str]:
+    if rota is None or len(rota.get("geometria") or []) < 2:
+        return None
+    pontos = ", ".join(f"{lng} {lat}" for lat, lng in rota["geometria"])
+    return f"SRID=4326;LINESTRING({pontos})"
+
+
+# Para ler: SELECT ST_AsGeoJSON(percurso_estimado) e converter com esta função.
+def percurso_de_geojson(texto: Optional[str]) -> Optional[list[list[float]]]:
+    if not texto:
+        return None
+    return [[lat, lng] for lng, lat in json.loads(texto)["coordinates"]]
 
 
 def estimar_rota_volta(conn, local_ids: list[int]) -> Optional[dict]:

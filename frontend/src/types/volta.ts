@@ -167,5 +167,7 @@ export interface VoltaDetalhe extends Volta {
   distanciaEstimadaKm: number | null;
   distanciaRealKm: number | null;
   paragens: ParagemDetalhe[];
+  // Percurso por estrada gravado (Base -> paragens -> Base), em [lat, lng].
+  percurso: [number, number][] | null;
   resumo?: ResumoVolta;
 }

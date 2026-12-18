@@ -27,6 +27,7 @@ from app.services.voltas_comum import (
     normalizar_dt,
     obter_fator_tempo_viagem,
     obter_hora_limite_beja,
+    percurso_wkt,
     tratar_erro_bd,
 )
 
@@ -456,21 +457,25 @@ def retirar_visita(
         if regresso is not None:
             conn.execute("UPDATE volta SET regresso_previsto = %s WHERE id = %s", (regresso, volta_id))
         if rota is not None:
-            # A volta passa a ter a distância e a deslocação da rota que sobra.
+            # A volta passa a ter a distância, a deslocação e o percurso da rota que sobra.
             conn.execute(
                 """
                 UPDATE volta
                 SET distancia_estimada_km = %s, metodo_distancia = 'ENCAMINHAMENTO_EXTERNO',
-                    tempo_deslocacao_estimado_min = %s
+                    tempo_deslocacao_estimado_min = %s, percurso_estimado = ST_GeogFromText(%s)
                 WHERE id = %s
                 """,
-                (rota["distancia_km"], sum(tempos_viagem_min), volta_id),
+                (rota["distancia_km"], sum(tempos_viagem_min), percurso_wkt(rota), volta_id),
             )
             for paragem_id, troco in zip(grupos, rota["trocos"]):
                 conn.execute(
                     "UPDATE paragem SET distancia_desde_anterior_km = %s WHERE id = %s",
                     (troco["distancia_km"], paragem_id),
                 )
+        else:
+            # Sem rota nova, o percurso guardado ainda passava pela paragem
+            # retirada: apaga-se para o mapa não mostrar um caminho errado.
+            conn.execute("UPDATE volta SET percurso_estimado = NULL WHERE id = %s", (volta_id,))
         commit_ou_erro(conn)
 
     return obter(volta_id, conn, utilizador)
