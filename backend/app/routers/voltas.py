@@ -35,6 +35,16 @@ router = APIRouter(prefix="/voltas", tags=["voltas"])
 
 
 def _agrupar_utentes_por_local(utente_ids: list[int], conn) -> dict[int, list[int]]:
+    # Agrupa os utentes pelo local onde vivem: utentes no mesmo local_id
+    # partilham uma única paragem física. Usado pelo prever-horarios e pelo
+    # criar, para que os dois aceitem e rejeitem exatamente os mesmos pedidos.
+    #
+    # Utentes inexistentes ou sem local dão 400 em vez de serem ignorados:
+    # ignorá-los criava a volta sem essas visitas e o utente ficava por visitar
+    # sem ninguém ser avisado.
+    if not utente_ids:
+        raise HTTPException(status_code=400, detail="Seleciona pelo menos um utente para criar a volta.")
+
     if len(set(utente_ids)) != len(utente_ids):
         raise HTTPException(status_code=400, detail="A lista de utentes contém duplicados.")
 
@@ -45,11 +55,32 @@ def _agrupar_utentes_por_local(utente_ids: list[int], conn) -> dict[int, list[in
     local_por_utente = {utente["id"]: utente["local_id"] for utente in utentes}
     agrupado: dict[int, list[int]] = {}
 
+    inexistentes = []
+    sem_local = []
+
+    # A ordem das paragens segue a ordem de utente_ids (ordem de seleção no
+    # frontend): o SELECT acima não garante nenhuma ordem (ANY(%s) não
+    # preserva a ordem do array em Postgres), por isso itera-se sobre
+    # utente_ids e não sobre o resultado da query.
     for utente_id in utente_ids:
-        local_id = local_por_utente.get(utente_id)
+        if utente_id not in local_por_utente:
+            inexistentes.append(utente_id)
+            continue
+        local_id = local_por_utente[utente_id]
         if local_id is None:
+            sem_local.append(utente_id)
             continue
         agrupado.setdefault(local_id, []).append(utente_id)
+
+    if inexistentes or sem_local:
+        # Mensagem só com as partes que se aplicam; ids e não nomes, porque o
+        # erro pode chegar a quem não tem acesso aos dados do utente.
+        frases = []
+        if inexistentes:
+            frases.append(f"Utentes inexistentes: {', '.join(str(i) for i in inexistentes)}.")
+        if sem_local:
+            frases.append(f"Utentes sem local associado: {', '.join(str(i) for i in sem_local)}.")
+        raise HTTPException(status_code=400, detail=" ".join(frases))
 
     return agrupado
 
@@ -121,10 +152,6 @@ def prever_horarios(
     conn=Depends(get_conn),
 ):
     agrupado = _agrupar_utentes_por_local(dados.utente_ids, conn)
-    total_visitas = sum(len(utente_ids) for utente_ids in agrupado.values())
-    if total_visitas != len(dados.utente_ids):
-        raise HTTPException(status_code=400, detail="Um ou mais utentes selecionados não existem ou não têm local.")
-
     rota = estimar_rota_volta(conn, list(agrupado))
     if rota is None:
         raise HTTPException(
@@ -321,16 +348,14 @@ def criar(dados: VoltaCriar, conn=Depends(get_conn), utilizador: dict = Depends(
     # os utentes por local (várias visitas no mesmo local tornam-se uma
     # única paragem), gera o horário sequencial de cada visita e já atribui
     # a equipa inteira como escala por omissão.
-    # Agrupa os utentes pelo local onde vivem: utentes no mesmo local_id
-    # partilham uma única paragem física (não faz sentido criar duas
-    # paragens para a mesma morada).
     agrupado = _agrupar_utentes_por_local(dados.utente_ids, conn)
 
+    # A hora de partida é hora local de Portugal: tem de ficar associada ao
+    # fuso (Europe/Lisbon), senão o psycopg envia-a "nua" e o Postgres (sessão
+    # em UTC) grava-a como se já fosse UTC — desvio de 1h no horário de verão.
     partida = datetime.combine(dados.data, dados.hora_partida, tzinfo=LISBOA)
 
     total_visitas = sum(len(utente_ids) for utente_ids in agrupado.values())
-    if total_visitas == 0:
-        raise HTTPException(status_code=400, detail="Seleciona pelo menos um utente para criar a volta.")
 
     # Deslocações por estrada (OpenRouteService): Base -> paragens -> Base,
     # com o tempo corrigido por FATOR_TEMPO_VIAGEM. Se não for possível

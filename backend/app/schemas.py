@@ -394,7 +394,7 @@ class VoltaCriar(BaseModel):
 
 class VoltaHorariosPrever(BaseModel):
     data: date
-    utente_ids: list[int] = Field(min_length=1)
+    utente_ids: list[int]
     hora_partida: time = time(9, 30)
 
 

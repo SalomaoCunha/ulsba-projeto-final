@@ -345,3 +345,76 @@ def test_criar_volta_rejeita_horario_sem_tempo_de_deslocacao(monkeypatch):
 
     with pytest.raises(HTTPException, match="tempo mínimo de deslocação"):
         voltas.criar(dados, conn=conn, utilizador={"id": 7})
+
+
+# --- validação dos utentes (comum ao prever e ao criar) ---------------------
+
+def _criar(conn, utente_ids):
+    return voltas.criar(
+        VoltaCriar(data=DIA, equipa_id=1, viatura_id=1, utente_ids=utente_ids),
+        conn=conn,
+        utilizador={"id": 7},
+    )
+
+
+def test_criar_volta_rejeita_utentes_duplicados():
+    conn = ConnFicticia(utentes=[{"id": 1, "local_id": 1}])
+
+    with pytest.raises(HTTPException, match="duplicados") as exc:
+        _criar(conn, [1, 1])
+
+    assert exc.value.status_code == 400
+    assert _insert(conn, "INSERT INTO VOLTA (") == []
+
+
+def test_criar_volta_rejeita_utente_inexistente_em_vez_de_o_ignorar():
+    # Antes, o utente 99 era ignorado em silêncio e a volta era criada só com
+    # o utente 1 — o 99 ficava por visitar sem ninguém saber.
+    conn = ConnFicticia(utentes=[{"id": 1, "local_id": 1}])
+
+    with pytest.raises(HTTPException) as exc:
+        _criar(conn, [1, 99])
+
+    assert exc.value.status_code == 400
+    assert exc.value.detail == "Utentes inexistentes: 99."
+    assert _insert(conn, "INSERT INTO VOLTA (") == []
+
+
+def test_criar_volta_rejeita_utente_sem_local():
+    conn = ConnFicticia(utentes=[{"id": 1, "local_id": 1}, {"id": 2, "local_id": None}])
+
+    with pytest.raises(HTTPException) as exc:
+        _criar(conn, [1, 2])
+
+    assert exc.value.status_code == 400
+    assert exc.value.detail == "Utentes sem local associado: 2."
+    assert _insert(conn, "INSERT INTO VOLTA (") == []
+
+
+def test_mensagem_junta_inexistentes_e_sem_local():
+    conn = ConnFicticia(utentes=[{"id": 2, "local_id": None}])
+
+    with pytest.raises(HTTPException) as exc:
+        _criar(conn, [98, 2, 99])
+
+    assert exc.value.detail == "Utentes inexistentes: 98, 99. Utentes sem local associado: 2."
+
+
+def test_prever_horarios_rejeita_os_mesmos_utentes_que_o_criar():
+    conn = ConnFicticia(utentes=[{"id": 1, "local_id": 1}])
+
+    with pytest.raises(HTTPException) as exc:
+        voltas.prever_horarios(VoltaHorariosPrever(data=DIA, utente_ids=[1, 99]), conn=conn)
+
+    assert exc.value.status_code == 400
+    assert exc.value.detail == "Utentes inexistentes: 99."
+
+
+def test_prever_horarios_rejeita_lista_vazia_com_400():
+    # Antes dava 422 (Field(min_length=1)) e o criar 400; agora são iguais.
+    conn = ConnFicticia(utentes=[])
+
+    with pytest.raises(HTTPException) as exc:
+        voltas.prever_horarios(VoltaHorariosPrever(data=DIA, utente_ids=[]), conn=conn)
+
+    assert exc.value.status_code == 400
