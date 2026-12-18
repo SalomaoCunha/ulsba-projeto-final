@@ -5,6 +5,7 @@ estrada, carregamento das visitas para os ajustes de horário, validação da
 viatura, mensagens de conflito e o commit explícito com erro devolvido ao cliente.
 """
 import json
+import logging
 from contextlib import contextmanager
 from datetime import date, datetime, time, timedelta
 from typing import Optional
@@ -15,6 +16,8 @@ from fastapi import HTTPException
 
 from app.services.horarios_volta import HORA_LIMITE_BEJA_PADRAO, VisitaAgendaItem, _garantir_tz
 from app.services.rotas_ors import RotaIndisponivel, calcular_rota
+
+logger = logging.getLogger(__name__)
 
 LISBOA = ZoneInfo("Europe/Lisbon")
 DURACAO_VISITA_PADRAO_MIN = 30
@@ -186,13 +189,20 @@ def estimar_rota_volta(conn, local_ids: list[int]) -> Optional[dict]:
     base = next((l for l in linhas if l["tipo"] == "BASE"), None)
     coordenadas = {l["id"]: (l["lat"], l["lng"]) for l in linhas}
     if base is None or any(local_id not in coordenadas for local_id in local_ids):
+        sem_coordenadas = [local_id for local_id in local_ids if local_id not in coordenadas]
+        logger.warning(
+            "Rota não calculada: %s.",
+            "falta a Base com coordenadas" if base is None else f"locais sem coordenadas {sem_coordenadas}",
+        )
         return None
 
     ponto_base = (base["lat"], base["lng"])
     pontos = [ponto_base, *(coordenadas[local_id] for local_id in local_ids), ponto_base]
     try:
         return calcular_rota(pontos)
-    except RotaIndisponivel:
+    except RotaIndisponivel as erro:
+        # Sem bloquear, mas deixa o motivo no log (ex.: chave em falta, quota).
+        logger.warning("Rota não calculada pelo ORS: %s", erro)
         return None
 
 
