@@ -140,6 +140,13 @@ const VoltaDetalhePage = () => {
       )
     : [];
 
+  // Com o regresso real já registado, visitas que não foram feitas nem
+  // canceladas ficaram por fazer: avisa-se (sem bloquear), porque a equipa
+  // pode ter regressado de propósito e essas visitas têm de ser tratadas.
+  const visitasPorFazer = volta?.regressoReal
+    ? visitas.filter((v) => v.visitaEstado !== 'CONCLUIDA' && v.visitaEstado !== 'CANCELADA')
+    : [];
+
   // Objeto completo da visita atualmente selecionada na coluna 1 (ou null se
   // a lista ainda estiver vazia).
   const visitaSelecionada = visitas.find((v) => v.visitaId === visitaSelecionadaId) ?? null;
@@ -396,6 +403,28 @@ const VoltaDetalhePage = () => {
                 <strong>Regresso a Beja comprometido:</strong> {resumo.avisoRegressoBeja}
               </div>
               {['RASCUNHO', 'CONFIRMADA', 'EM_CURSO'].includes(volta.estado) && (
+                <button
+                  type="button"
+                  className="btn btn-warning btn-sm flex-shrink-0 d-print-none"
+                  onClick={() => setAjustarRegressoAberto(true)}
+                >
+                  <i className="bi bi-sliders me-1"></i>
+                  Ajustar visitas
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Regresso real registado com visitas por fazer (aviso, não bloqueio) */}
+          {visitasPorFazer.length > 0 && (
+            <div className="alert alert-warning d-flex align-items-center gap-2 py-2 px-3 small mb-3" role="alert">
+              <i className="bi bi-exclamation-triangle-fill fs-6 flex-shrink-0"></i>
+              <div className="flex-grow-1">
+                <strong>Regresso registado com visitas por fazer:</strong>{' '}
+                {visitasPorFazer.map((v) => v.utenteNome).join(', ')}.{' '}
+                Registe os horários reais destas visitas ou retire-as da volta (ficam pendentes para outro dia).
+              </div>
+              {['CONFIRMADA', 'EM_CURSO'].includes(volta.estado) && (
                 <button
                   type="button"
                   className="btn btn-warning btn-sm flex-shrink-0 d-print-none"
