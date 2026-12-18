@@ -113,8 +113,12 @@ def registar_horarios_reais_volta(
         # indevidamente. Atualizando de trás para a frente, a visita mais tardia muda primeiro para um horário
         # que já não colide com nenhuma outra, e cada UPDATE seguinte nunca cria sobreposição com o que já foi
         # atualizado.
+        # Ao corrigir a saída para mais cedo o delta é negativo e as visitas
+        # recuam: aí a ordem segura é a inversa (primeiro a mais antiga), pela
+        # mesma razão.
+        ordem = reversed(ajuste.visitas_ajustadas) if ajuste.atraso_aplicado_min > 0 else ajuste.visitas_ajustadas
         with tratar_erro_bd(conn):
-            for v_ajustada in reversed(ajuste.visitas_ajustadas):
+            for v_ajustada in ordem:
                 conn.execute(
                     """
                     UPDATE visita

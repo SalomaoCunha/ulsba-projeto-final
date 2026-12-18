@@ -574,3 +574,85 @@ def test_api_atraso_saida_e_visita_intermedia_nao_bloqueia_e_emite_aviso():
         assert dados_visita["resumo"]["compromete_regresso_beja"] is True
     finally:
         app.dependency_overrides.clear()
+
+# ---------------------------------------------------------------------
+# Correção da saída real (regressão: volta 53, 09:38 -> 11:38 -> 09:38)
+# ---------------------------------------------------------------------
+def _visitas_deslocadas(minutos: int) -> list[VisitaAgendaItem]:
+    # As visitas base já empurradas por uma saída registada anteriormente.
+    from datetime import timedelta
+
+    visitas = _visitas_base()
+    for v in visitas:
+        v.inicio_previsto += timedelta(minutes=minutos)
+        v.fim_previsto += timedelta(minutes=minutos)
+    return visitas
+
+
+def test_corrigir_saida_para_mais_cedo_desfaz_o_atraso_aplicado():
+    # Registou-se 11:38 por engano (+2h08 sobre as 09:30); corrigir para 09:38
+    # tem de recuar as visitas 2 h, e não deixá-las onde estavam.
+    resultado = ajustar_por_atraso_saida(
+        data_volta=DIA,
+        partida_prevista=_dt(9, 30),
+        regresso_previsto=_dt(17, 8),
+        partida_real_anterior=_dt(11, 38),
+        nova_partida_real=_dt(9, 38),
+        visitas=_visitas_deslocadas(128),
+    )
+
+    assert resultado.atraso_aplicado_min == -120
+    assert resultado.novo_regresso_previsto == _dt(15, 8)
+    assert [(v.inicio_previsto, v.fim_previsto) for v in resultado.visitas_ajustadas] == [
+        (_dt(10, 8), _dt(10, 53)),
+        (_dt(11, 23), _dt(11, 58)),
+        (_dt(12, 38), _dt(13, 8)),
+    ]
+
+
+def test_registar_a_mesma_saida_outra_vez_nao_desloca_nada():
+    resultado = ajustar_por_atraso_saida(
+        data_volta=DIA,
+        partida_prevista=_dt(9, 30),
+        regresso_previsto=_dt(15, 8),
+        partida_real_anterior=_dt(9, 38),
+        nova_partida_real=_dt(9, 38),
+        visitas=_visitas_deslocadas(8),
+    )
+
+    assert resultado.atraso_aplicado_min == 0
+    assert resultado.visitas_ajustadas == []
+
+
+def test_corrigir_para_antes_da_prevista_so_recua_ate_a_prevista():
+    # Saída registada às 10:00 (+30); afinal saiu às 09:20, antes das 09:30
+    # previstas: recua os 30 min, mas não puxa o plano para antes do previsto.
+    resultado = ajustar_por_atraso_saida(
+        data_volta=DIA,
+        partida_prevista=_dt(9, 30),
+        regresso_previsto=_dt(15, 30),
+        partida_real_anterior=_dt(10, 0),
+        nova_partida_real=_dt(9, 20),
+        visitas=_visitas_deslocadas(30),
+    )
+
+    assert resultado.atraso_aplicado_min == -30
+    assert resultado.novo_regresso_previsto == _dt(15, 0)
+    assert resultado.visitas_ajustadas[0].inicio_previsto == _dt(10, 0)
+
+
+def test_correcao_nao_mexe_em_visitas_ja_concluidas():
+    visitas = _visitas_deslocadas(120)
+    visitas[0].estado = "CONCLUIDA"
+    visitas[0].fim_real = _dt(12, 45)
+
+    resultado = ajustar_por_atraso_saida(
+        data_volta=DIA,
+        partida_prevista=_dt(9, 30),
+        regresso_previsto=_dt(17, 0),
+        partida_real_anterior=_dt(11, 30),
+        nova_partida_real=_dt(9, 30),
+        visitas=visitas,
+    )
+
+    assert [v.visita_id for v in resultado.visitas_ajustadas] == [2, 3]
