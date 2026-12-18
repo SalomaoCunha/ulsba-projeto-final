@@ -183,7 +183,7 @@ def test_horarios_incluem_deslocacao_com_fator(monkeypatch):
     # Base -> Serpa (33 min ORS) -> Mértola (40) -> Base (50); fator 0,7.
     pontos_enviados = []
 
-    def rota_falsa(pontos, **kwargs):
+    def rota_falsa(pontos):
         pontos_enviados.extend(pontos)
         return _rota((29.95, 33.0), (30.0, 40.0), (55.0, 50.0))
 
@@ -198,7 +198,7 @@ def test_horarios_incluem_deslocacao_com_fator(monkeypatch):
     volta = _insert(conn, "INSERT INTO VOLTA (")[0]
     # 09:30 + 23 (33x0,7) + 30 visita + 28 (40x0,7) + 30 visita + 35 (50x0,7) = 11:56
     assert volta[4] == _dt_lisboa(11, 56)
-    assert volta[6:] == (114.95, "ENCAMINHAMENTO_EXTERNO", 86)  # 23 + 28 + 35
+    assert volta[6:9] == (114.95, "ENCAMINHAMENTO_EXTERNO", 86)  # 23 + 28 + 35
 
     visitas = _insert(conn, "INSERT INTO VISITA")
     assert (visitas[0][3], visitas[0][4]) == (_dt_lisboa(9, 53), _dt_lisboa(10, 23))
@@ -209,7 +209,7 @@ def test_horarios_incluem_deslocacao_com_fator(monkeypatch):
 
 
 def test_fator_configurado_em_parametro_sistema(monkeypatch):
-    monkeypatch.setattr(voltas_comum, "calcular_rota", lambda pontos, **kwargs: _rota((30.0, 30.0), (30.0, 30.0)))
+    monkeypatch.setattr(voltas_comum, "calcular_rota", lambda pontos: _rota((30.0, 30.0), (30.0, 30.0)))
     conn = ConnComLocais(utentes=[{"id": 1, "local_id": 1}], locais=LOCAIS, fator="1")
 
     voltas.criar(VoltaCriar(data=DIA, equipa_id=1, viatura_id=1, utente_ids=[1]), conn=conn, utilizador={"id": 7})
@@ -220,7 +220,7 @@ def test_fator_configurado_em_parametro_sistema(monkeypatch):
 
 
 def test_ors_indisponivel_cria_volta_sem_deslocacao(monkeypatch):
-    def rota_falha(pontos, **kwargs):
+    def rota_falha(pontos):
         raise RotaIndisponivel("teste")
 
     monkeypatch.setattr(voltas_comum, "calcular_rota", rota_falha)
@@ -230,12 +230,12 @@ def test_ors_indisponivel_cria_volta_sem_deslocacao(monkeypatch):
 
     volta = _insert(conn, "INSERT INTO VOLTA (")[0]
     assert volta[4] == _dt_lisboa(10, 0)
-    assert volta[6:] == (None, None, None)  # distância e método juntos (constraint)
+    assert volta[6:] == (None, None, None, None)  # distância, método e percurso juntos
 
 
 def test_local_sem_coordenadas_nao_chama_ors(monkeypatch):
     chamadas = []
-    monkeypatch.setattr(voltas_comum, "calcular_rota", lambda pontos, **kwargs: chamadas.append(pontos))
+    monkeypatch.setattr(voltas_comum, "calcular_rota", lambda pontos: chamadas.append(pontos))
     sem_coords = [l for l in LOCAIS if l["id"] != 2]
     conn = ConnComLocais(utentes=[{"id": 1, "local_id": 1}, {"id": 2, "local_id": 2}], locais=sem_coords)
 
@@ -249,7 +249,7 @@ def test_deslocacao_conta_para_a_hora_limite(monkeypatch):
     # 10 visitas (5h) cabem sozinhas antes das 16:00 (acabam às 14:30), mas
     # com 2h de deslocação já não.
     utentes = [{"id": i, "local_id": 1} for i in range(1, 11)]
-    monkeypatch.setattr(voltas_comum, "calcular_rota", lambda pontos, **kwargs: _rota((60.0, 90.0), (60.0, 90.0)))
+    monkeypatch.setattr(voltas_comum, "calcular_rota", lambda pontos: _rota((60.0, 90.0), (60.0, 90.0)))
     conn = ConnComLocais(utentes=utentes, locais=LOCAIS)
 
     with pytest.raises(HTTPException) as exc:
@@ -280,7 +280,7 @@ def test_prever_horarios_inclui_deslocacoes_e_hora_de_partida_editavel(monkeypat
     monkeypatch.setattr(
         voltas_comum,
         "calcular_rota",
-        lambda pontos, **kwargs: _rota((29.95, 33.0), (30.0, 40.0), (55.0, 50.0)),
+        lambda pontos: _rota((29.95, 33.0), (30.0, 40.0), (55.0, 50.0)),
     )
     conn = ConnComLocais(utentes=[{"id": 1, "local_id": 1}, {"id": 2, "local_id": 2}], locais=LOCAIS)
 
@@ -291,17 +291,17 @@ def test_prever_horarios_inclui_deslocacoes_e_hora_de_partida_editavel(monkeypat
 
     assert resultado["tempos_viagem_min"] == [23, 28, 35]
     assert [(h["utente_id"], h["inicio"], h["fim"]) for h in resultado["horarios_visitas"]] == [
-        (1, _dt_lisboa(10, 23), _dt_lisboa(10, 53)),
-        (2, _dt_lisboa(11, 21), _dt_lisboa(11, 51)),
+        (1, time(10, 23), time(10, 53)),
+        (2, time(11, 21), time(11, 51)),
     ]
-    assert resultado["regresso_previsto"] == _dt_lisboa(12, 26)
+    assert resultado["regresso_previsto"] == time(12, 26)
 
 
 def test_criar_volta_guarda_horarios_editados_e_valida_deslocacao(monkeypatch):
     monkeypatch.setattr(
         voltas_comum,
         "calcular_rota",
-        lambda pontos, **kwargs: _rota((29.95, 33.0), (30.0, 40.0), (55.0, 50.0)),
+        lambda pontos: _rota((29.95, 33.0), (30.0, 40.0), (55.0, 50.0)),
     )
     conn = ConnComLocais(utentes=[{"id": 1, "local_id": 1}, {"id": 2, "local_id": 2}], locais=LOCAIS)
     dados = VoltaCriar(
@@ -331,7 +331,7 @@ def test_criar_volta_rejeita_horario_sem_tempo_de_deslocacao(monkeypatch):
     monkeypatch.setattr(
         voltas_comum,
         "calcular_rota",
-        lambda pontos, **kwargs: _rota((29.95, 33.0), (30.0, 40.0), (55.0, 50.0)),
+        lambda pontos: _rota((29.95, 33.0), (30.0, 40.0), (55.0, 50.0)),
     )
     conn = ConnComLocais(utentes=[{"id": 1, "local_id": 1}], locais=LOCAIS)
     dados = VoltaCriar(
@@ -345,3 +345,241 @@ def test_criar_volta_rejeita_horario_sem_tempo_de_deslocacao(monkeypatch):
 
     with pytest.raises(HTTPException, match="tempo mínimo de deslocação"):
         voltas.criar(dados, conn=conn, utilizador={"id": 7})
+
+
+# --- validação dos utentes (comum ao prever e ao criar) ---------------------
+
+def _criar(conn, utente_ids):
+    return voltas.criar(
+        VoltaCriar(data=DIA, equipa_id=1, viatura_id=1, utente_ids=utente_ids),
+        conn=conn,
+        utilizador={"id": 7},
+    )
+
+
+def test_criar_volta_rejeita_utentes_duplicados():
+    conn = ConnFicticia(utentes=[{"id": 1, "local_id": 1}])
+
+    with pytest.raises(HTTPException, match="duplicados") as exc:
+        _criar(conn, [1, 1])
+
+    assert exc.value.status_code == 400
+    assert _insert(conn, "INSERT INTO VOLTA (") == []
+
+
+def test_criar_volta_rejeita_utente_inexistente_em_vez_de_o_ignorar():
+    # Antes, o utente 99 era ignorado em silêncio e a volta era criada só com
+    # o utente 1 — o 99 ficava por visitar sem ninguém saber.
+    conn = ConnFicticia(utentes=[{"id": 1, "local_id": 1}])
+
+    with pytest.raises(HTTPException) as exc:
+        _criar(conn, [1, 99])
+
+    assert exc.value.status_code == 400
+    assert exc.value.detail == "Utentes inexistentes: 99."
+    assert _insert(conn, "INSERT INTO VOLTA (") == []
+
+
+def test_criar_volta_rejeita_utente_sem_local():
+    conn = ConnFicticia(utentes=[{"id": 1, "local_id": 1}, {"id": 2, "local_id": None}])
+
+    with pytest.raises(HTTPException) as exc:
+        _criar(conn, [1, 2])
+
+    assert exc.value.status_code == 400
+    assert exc.value.detail == "Utentes sem local associado: 2."
+    assert _insert(conn, "INSERT INTO VOLTA (") == []
+
+
+def test_mensagem_junta_inexistentes_e_sem_local():
+    conn = ConnFicticia(utentes=[{"id": 2, "local_id": None}])
+
+    with pytest.raises(HTTPException) as exc:
+        _criar(conn, [98, 2, 99])
+
+    assert exc.value.detail == "Utentes inexistentes: 98, 99. Utentes sem local associado: 2."
+
+
+def test_prever_horarios_rejeita_os_mesmos_utentes_que_o_criar():
+    conn = ConnFicticia(utentes=[{"id": 1, "local_id": 1}])
+
+    with pytest.raises(HTTPException) as exc:
+        voltas.prever_horarios(VoltaHorariosPrever(data=DIA, utente_ids=[1, 99]), conn=conn)
+
+    assert exc.value.status_code == 400
+    assert exc.value.detail == "Utentes inexistentes: 99."
+
+
+def test_prever_horarios_rejeita_lista_vazia_com_400():
+    # Antes dava 422 (Field(min_length=1)) e o criar 400; agora são iguais.
+    conn = ConnFicticia(utentes=[])
+
+    with pytest.raises(HTTPException) as exc:
+        voltas.prever_horarios(VoltaHorariosPrever(data=DIA, utente_ids=[]), conn=conn)
+
+    assert exc.value.status_code == 400
+
+
+def test_prever_horarios_sem_rota_degrada_como_o_criar(monkeypatch):
+    # ORS indisponível: em vez de 503 (que bloqueava a criação no frontend),
+    # devolve os horários seguidos sem deslocação e os campos da rota a None.
+    def rota_falha(pontos):
+        raise RotaIndisponivel("teste")
+
+    monkeypatch.setattr(voltas_comum, "calcular_rota", rota_falha)
+    conn = ConnComLocais(utentes=[{"id": 1, "local_id": 1}, {"id": 2, "local_id": 2}], locais=LOCAIS)
+
+    resultado = voltas.prever_horarios(VoltaHorariosPrever(data=DIA, utente_ids=[1, 2]), conn=conn)
+
+    assert resultado["distancia_km"] is None
+    assert resultado["geometria"] is None
+    assert resultado["tempos_viagem_min"] is None
+    assert [(h["utente_id"], h["inicio"], h["fim"]) for h in resultado["horarios_visitas"]] == [
+        (1, time(9, 30), time(10, 0)),
+        (2, time(10, 0), time(10, 30)),
+    ]
+    assert resultado["regresso_previsto"] == time(10, 30)
+
+
+def test_criar_reutiliza_a_rota_do_prever_sem_novo_pedido_ao_ors(monkeypatch):
+    # Com a cache de rotas, o criar valida os horários editados com os mesmos
+    # tempos que o prever mostrou, sem segunda chamada ao ORS.
+    from app.services import rotas_ors
+
+    pedidos = []
+
+    class _Resposta:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            segmento = {"distance": 10000.0, "duration": 1200.0}
+            return {"features": [{
+                "properties": {"summary": {"distance": 30000.0, "duration": 3600.0},
+                               "segments": [segmento] * 3},
+                "geometry": {"coordinates": [[-7.87, 38.01], [-7.6, 37.9]]},
+            }]}
+
+    def post_falso(url, json, headers, timeout):
+        pedidos.append(json)
+        return _Resposta()
+
+    monkeypatch.setenv("ORS_API_KEY", "chave-teste")
+    monkeypatch.setattr(rotas_ors.httpx, "post", post_falso)
+    conn = ConnComLocais(utentes=[{"id": 1, "local_id": 1}, {"id": 2, "local_id": 2}], locais=LOCAIS)
+
+    previsao = voltas.prever_horarios(VoltaHorariosPrever(data=DIA, utente_ids=[1, 2]), conn=conn)
+    voltas.criar(
+        VoltaCriar(
+            data=DIA, equipa_id=1, viatura_id=1, utente_ids=[1, 2],
+            horarios_visitas=[
+                HorarioVisitaCriar(utente_id=h["utente_id"], inicio=h["inicio"], fim=h["fim"])
+                for h in previsao["horarios_visitas"]
+            ],
+        ),
+        conn=conn,
+        utilizador={"id": 7},
+    )
+
+    assert len(pedidos) == 1
+
+
+# --- limites de duração das visitas editadas ---------------------------------
+
+def _rota_um_utente(pontos):
+    return _rota((29.95, 33.0), (30.0, 40.0))
+
+
+def _criar_com_horario(conn, inicio, fim):
+    return voltas.criar(
+        VoltaCriar(
+            data=DIA, equipa_id=1, viatura_id=1, utente_ids=[1], hora_partida=time(10, 0),
+            horarios_visitas=[HorarioVisitaCriar(utente_id=1, inicio=inicio, fim=fim)],
+        ),
+        conn=conn,
+        utilizador={"id": 7},
+    )
+
+
+@pytest.mark.parametrize("fim", [time(10, 30), time(14, 0)])  # 5 min e 3h35
+def test_criar_rejeita_visita_editada_fora_dos_limites_de_duracao(monkeypatch, fim):
+    monkeypatch.setattr(voltas_comum, "calcular_rota", _rota_um_utente)
+    conn = ConnComLocais(utentes=[{"id": 1, "local_id": 1}], locais=LOCAIS)
+
+    with pytest.raises(HTTPException, match="entre 10 e 180 min") as exc:
+        _criar_com_horario(conn, time(10, 25), fim)
+
+    assert exc.value.status_code == 400
+    assert _insert(conn, "INSERT INTO VOLTA (") == []
+
+
+@pytest.mark.parametrize("fim", [time(10, 35), time(13, 25)])  # 10 min e 3h, os limites
+def test_criar_aceita_visita_editada_nos_limites(monkeypatch, fim):
+    monkeypatch.setattr(voltas_comum, "calcular_rota", _rota_um_utente)
+    conn = ConnComLocais(utentes=[{"id": 1, "local_id": 1}], locais=LOCAIS)
+
+    _criar_com_horario(conn, time(10, 25), fim)
+
+    assert len(_insert(conn, "INSERT INTO VOLTA (")) == 1
+
+
+class ConnComLimites(ConnComLocais):
+    def __init__(self, *, minimo, maximo, **kwargs):
+        super().__init__(**kwargs)
+        self.limites = {"DURACAO_VISITA_MINIMA_MIN": minimo, "DURACAO_VISITA_MAXIMA_MIN": maximo}
+
+    def execute(self, query, params=None):
+        if params and isinstance(params[0], str) and params[0] in self.limites:
+            return Cursor({"valor": self.limites[params[0]]})
+        return super().execute(query, params)
+
+
+def test_limites_de_duracao_vem_do_parametro_sistema(monkeypatch):
+    monkeypatch.setattr(voltas_comum, "calcular_rota", _rota_um_utente)
+    conn = ConnComLimites(minimo="20", maximo="60", utentes=[{"id": 1, "local_id": 1}], locais=LOCAIS)
+
+    resultado = voltas.prever_horarios(VoltaHorariosPrever(data=DIA, utente_ids=[1]), conn=conn)
+    assert (resultado["duracao_visita_min"], resultado["duracao_visita_max"]) == (20, 60)
+
+    with pytest.raises(HTTPException, match="entre 20 e 60 min"):
+        _criar_com_horario(conn, time(10, 25), time(10, 40))  # 15 min
+
+
+def test_limites_incoerentes_caem_para_os_padroes():
+    conn = ConnComLimites(minimo="90", maximo="30", utentes=[], locais=LOCAIS)
+    assert voltas_comum.obter_limites_duracao_visita(conn) == (10, 180)
+
+
+# --- percurso guardado na volta (geometria por estrada) ----------------------
+
+def test_percurso_wkt_troca_para_lng_lat():
+    # Beja: lat 38.016, lng -7.872. A rota (e o Leaflet) usam [lat, lng]; o
+    # PostGIS usa x=lng, y=lat.
+    rota = {"geometria": [[38.016, -7.872], [37.944, -7.597]]}
+    assert voltas_comum.percurso_wkt(rota) == "SRID=4326;LINESTRING(-7.872 38.016, -7.597 37.944)"
+
+
+def test_percurso_wkt_sem_rota_ou_com_menos_de_dois_pontos():
+    assert voltas_comum.percurso_wkt(None) is None
+    assert voltas_comum.percurso_wkt({"geometria": [[38.016, -7.872]]}) is None
+
+
+def test_percurso_de_geojson_volta_a_lat_lng():
+    texto = '{"type":"LineString","coordinates":[[-7.872,38.016],[-7.597,37.944]]}'
+    assert voltas_comum.percurso_de_geojson(texto) == [[38.016, -7.872], [37.944, -7.597]]
+    assert voltas_comum.percurso_de_geojson(None) is None
+
+
+def test_criar_grava_o_percurso_da_rota(monkeypatch):
+    def rota_com_geometria(pontos):
+        rota = _rota((29.95, 33.0), (30.0, 40.0))
+        rota["geometria"] = [[38.016, -7.872], [37.944, -7.597], [38.016, -7.872]]
+        return rota
+
+    monkeypatch.setattr(voltas_comum, "calcular_rota", rota_com_geometria)
+    conn = ConnComLocais(utentes=[{"id": 1, "local_id": 1}], locais=LOCAIS)
+
+    voltas.criar(VoltaCriar(data=DIA, equipa_id=1, viatura_id=1, utente_ids=[1]), conn=conn, utilizador={"id": 7})
+
+    volta = _insert(conn, "INSERT INTO VOLTA (")[0]
+    assert volta[-1] == "SRID=4326;LINESTRING(-7.872 38.016, -7.597 37.944, -7.872 38.016)"

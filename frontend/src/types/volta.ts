@@ -78,7 +78,8 @@ export interface VoltaCriar {
   viaturaId: number;
   utenteIds: number[];
   horaPartida: string;
-  horariosVisitas: HorarioVisitaVoltaCriar[];
+  // Omitido quando não há tempos de deslocação: o backend gera os horários.
+  horariosVisitas?: HorarioVisitaVoltaCriar[];
 }
 
 export interface HorarioVisitaVoltaCriar {
@@ -87,6 +88,7 @@ export interface HorarioVisitaVoltaCriar {
   fim: string;
 }
 
+// Horas locais "HH:MM" do dia da volta.
 export interface HorarioVisitaPrevisao {
   utenteId: number;
   paragemOrdem: number;
@@ -94,12 +96,17 @@ export interface HorarioVisitaPrevisao {
   fim: string;
 }
 
+// Os campos da rota vêm a null quando não há rota por estrada (ORS
+// indisponível ou local sem coordenadas): os horários vêm então seguidos.
 export interface PrevisaoHorariosVolta {
-  distanciaKm: number;
-  geometria: [number, number][];
-  temposViagemMin: number[];
+  distanciaKm: number | null;
+  geometria: [number, number][] | null;
+  temposViagemMin: number[] | null;
   horariosVisitas: HorarioVisitaPrevisao[];
   regressoPrevisto: string;
+  // Limites (min) que o backend aplica à duração de cada visita editada.
+  duracaoVisitaMin: number;
+  duracaoVisitaMax: number;
 }
 
 // Visita a um utente dentro de uma paragem do detalhe de uma volta, com horários
@@ -160,5 +167,7 @@ export interface VoltaDetalhe extends Volta {
   distanciaEstimadaKm: number | null;
   distanciaRealKm: number | null;
   paragens: ParagemDetalhe[];
+  // Percurso por estrada gravado (Base -> paragens -> Base), em [lat, lng].
+  percurso: [number, number][] | null;
   resumo?: ResumoVolta;
 }

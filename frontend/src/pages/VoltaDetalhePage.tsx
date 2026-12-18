@@ -723,7 +723,7 @@ const VoltaDetalhePage = () => {
                     Leaflet só usa center/zoom na montagem inicial — sem
                     isto, navegar de uma volta para outra sem recarregar a
                     página deixava o mapa parado no sítio da volta anterior. */}
-                <MapaPercursoVolta key={volta.id} paragens={volta.paragens} />
+                <MapaPercursoVolta key={volta.id} paragens={volta.paragens} percurso={volta.percurso} />
               </div>
             </div>
           </div>

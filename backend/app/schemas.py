@@ -394,23 +394,30 @@ class VoltaCriar(BaseModel):
 
 class VoltaHorariosPrever(BaseModel):
     data: date
-    utente_ids: list[int] = Field(min_length=1)
+    utente_ids: list[int]
     hora_partida: time = time(9, 30)
 
 
+# Horas locais (Europe/Lisbon) do dia da volta, no mesmo formato que o
+# HorarioVisitaCriar recebe: o frontend não tem de interpretar fusos.
 class HorarioVisitaPrevisto(BaseModel):
     utente_id: int
     paragem_ordem: int
-    inicio: datetime
-    fim: datetime
+    inicio: time
+    fim: time
 
 
 class VoltaHorariosPrevisao(BaseModel):
-    distancia_km: float
-    geometria: list[list[float]]
-    tempos_viagem_min: list[int]
+    # Campos da rota a None quando não há rota por estrada: os horários vêm
+    # então seguidos, sem deslocação (o mesmo que o criar grava nesse caso).
+    distancia_km: Optional[float]
+    geometria: Optional[list[list[float]]]
+    tempos_viagem_min: Optional[list[int]]
     horarios_visitas: list[HorarioVisitaPrevisto]
-    regresso_previsto: datetime
+    regresso_previsto: time
+    # Limites (min) que o POST /voltas aplica à duração de cada visita editada.
+    duracao_visita_min: int
+    duracao_visita_max: int
 
 
 # complexidadeAlterar

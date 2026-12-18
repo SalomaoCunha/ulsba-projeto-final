@@ -39,6 +39,8 @@ export function ajustarHorarioVolta(
   novoValor: string,
   horaPartida: string,
   temposViagemMin: number[],
+  // Limites de duração de uma visita (vêm do backend, que os volta a validar).
+  limitesDuracao?: { min: number; max: number },
 ): HorarioEditavel[] | null {
   if (indice < 0 || indice >= horarios.length) return null;
   const novoMinuto = minutos(novoValor);
@@ -48,34 +50,48 @@ export function ajustarHorarioVolta(
   if (novoMinuto === null || inicioAtual === null || fimAtual === null || partida === null) return null;
 
   const ajustados = horarios.map((horario) => ({ ...horario }));
-  let delta: number;
+
+  // Deslocação até à visita `i`: 0 na mesma paragem, senão o troço que
+  // chega à sua paragem (temposViagemMin[0] é Base -> 1ª paragem).
+  const deslocacaoAte = (i: number): number | undefined => {
+    const anterior = ajustados[i - 1];
+    if (anterior && anterior.paragemOrdem === ajustados[i].paragemOrdem) return 0;
+    return temposViagemMin[ajustados[i].paragemOrdem - 1];
+  };
 
   if (campo === 'inicio') {
     const anterior = ajustados[indice - 1];
-    const deslocacao = anterior
-      ? anterior.paragemOrdem === ajustados[indice].paragemOrdem
-        ? 0
-        : temposViagemMin[ajustados[indice].paragemOrdem - 1]
-      : temposViagemMin[0];
+    const deslocacao = deslocacaoAte(indice);
     const fimAnterior = anterior ? minutos(anterior.fim) : partida;
     if (deslocacao === undefined || fimAnterior === null || novoMinuto < fimAnterior + deslocacao) return null;
 
-    delta = novoMinuto - inicioAtual;
-    const novoFim = formatarHora(fimAtual + delta);
+    // Mudar o início mantém a duração da visita.
+    const novoFim = formatarHora(fimAtual + (novoMinuto - inicioAtual));
     if (novoFim === null) return null;
     ajustados[indice] = { ...ajustados[indice], inicio: novoValor, fim: novoFim };
   } else {
     if (novoMinuto <= inicioAtual) return null;
-    delta = novoMinuto - fimAtual;
+    const duracao = novoMinuto - inicioAtual;
+    if (limitesDuracao && (duracao < limitesDuracao.min || duracao > limitesDuracao.max)) return null;
     ajustados[indice] = { ...ajustados[indice], fim: novoValor };
   }
 
+  // Só se empurram as visitas seguintes que deixariam de caber (início antes
+  // do fim da anterior + deslocação); as que já têm folga ficam onde estão,
+  // porque podem ter sido marcadas de propósito para aquela hora.
   for (let seguinte = indice + 1; seguinte < ajustados.length; seguinte++) {
     const inicio = minutos(ajustados[seguinte].inicio);
     const fim = minutos(ajustados[seguinte].fim);
-    if (inicio === null || fim === null) return null;
-    const novoInicio = formatarHora(inicio + delta);
-    const novoFim = formatarHora(fim + delta);
+    const fimAnterior = minutos(ajustados[seguinte - 1].fim);
+    const deslocacao = deslocacaoAte(seguinte);
+    if (inicio === null || fim === null || fimAnterior === null || deslocacao === undefined) return null;
+
+    const inicioMinimo = fimAnterior + deslocacao;
+    if (inicio >= inicioMinimo) break;
+
+    const atraso = inicioMinimo - inicio;
+    const novoInicio = formatarHora(inicio + atraso);
+    const novoFim = formatarHora(fim + atraso);
     if (novoInicio === null || novoFim === null) return null;
     ajustados[seguinte] = { ...ajustados[seguinte], inicio: novoInicio, fim: novoFim };
   }

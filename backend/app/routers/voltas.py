@@ -3,7 +3,7 @@
 O registo da execução (horários reais, cancelar e retirar visitas) está em
 voltas_execucao.py; as funções partilhadas em app/services/voltas_comum.py.
 """
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Optional
 
 import psycopg
@@ -28,6 +28,9 @@ from app.services.voltas_comum import (
     mensagem_conflito_confirmacao,
     obter_fator_tempo_viagem,
     obter_hora_limite_beja,
+    obter_limites_duracao_visita,
+    percurso_de_geojson,
+    percurso_wkt,
     validar_viatura_para_data,
 )
 
@@ -35,6 +38,16 @@ router = APIRouter(prefix="/voltas", tags=["voltas"])
 
 
 def _agrupar_utentes_por_local(utente_ids: list[int], conn) -> dict[int, list[int]]:
+    # Agrupa os utentes pelo local onde vivem: utentes no mesmo local_id
+    # partilham uma única paragem física. Usado pelo prever-horarios e pelo
+    # criar, para que os dois aceitem e rejeitem exatamente os mesmos pedidos.
+    #
+    # Utentes inexistentes ou sem local dão 400 em vez de serem ignorados:
+    # ignorá-los criava a volta sem essas visitas e o utente ficava por visitar
+    # sem ninguém ser avisado.
+    if not utente_ids:
+        raise HTTPException(status_code=400, detail="Seleciona pelo menos um utente para criar a volta.")
+
     if len(set(utente_ids)) != len(utente_ids):
         raise HTTPException(status_code=400, detail="A lista de utentes contém duplicados.")
 
@@ -45,13 +58,39 @@ def _agrupar_utentes_por_local(utente_ids: list[int], conn) -> dict[int, list[in
     local_por_utente = {utente["id"]: utente["local_id"] for utente in utentes}
     agrupado: dict[int, list[int]] = {}
 
+    inexistentes = []
+    sem_local = []
+
+    # A ordem das paragens segue a ordem de utente_ids (ordem de seleção no
+    # frontend): o SELECT acima não garante nenhuma ordem (ANY(%s) não
+    # preserva a ordem do array em Postgres), por isso itera-se sobre
+    # utente_ids e não sobre o resultado da query.
     for utente_id in utente_ids:
-        local_id = local_por_utente.get(utente_id)
+        if utente_id not in local_por_utente:
+            inexistentes.append(utente_id)
+            continue
+        local_id = local_por_utente[utente_id]
         if local_id is None:
+            sem_local.append(utente_id)
             continue
         agrupado.setdefault(local_id, []).append(utente_id)
 
+    if inexistentes or sem_local:
+        # Mensagem só com as partes que se aplicam; ids e não nomes, porque o
+        # erro pode chegar a quem não tem acesso aos dados do utente.
+        frases = []
+        if inexistentes:
+            frases.append(f"Utentes inexistentes: {', '.join(str(i) for i in inexistentes)}.")
+        if sem_local:
+            frases.append(f"Utentes sem local associado: {', '.join(str(i) for i in sem_local)}.")
+        raise HTTPException(status_code=400, detail=" ".join(frases))
+
     return agrupado
+
+
+def _hora_local(instante: datetime) -> time:
+    # Hora de parede em Lisboa (sem fuso), para o contrato do prever-horarios.
+    return instante.astimezone(LISBOA).time()
 
 
 def _tempos_viagem_planeados(rota: dict, conn) -> list[int]:
@@ -65,6 +104,8 @@ def _validar_horarios_personalizados(
     agrupado: dict[int, list[int]],
     partida: datetime,
     tempos_viagem_min: list[int],
+    duracao_min: int,
+    duracao_max: int,
 ) -> tuple[list[list[tuple[datetime, datetime]]], datetime]:
     pedidos = dados.horarios_visitas or []
     horarios_por_utente = {horario.utente_id: horario for horario in pedidos}
@@ -90,6 +131,15 @@ def _validar_horarios_personalizados(
                 raise HTTPException(
                     status_code=400,
                     detail=f"A hora de fim da visita do utente {utente_id} tem de ser posterior à hora de início.",
+                )
+            duracao = (fim - inicio) / timedelta(minutes=1)
+            if not duracao_min <= duracao <= duracao_max:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"A visita do utente {utente_id} dura {duracao:.0f} min; "
+                        f"tem de durar entre {duracao_min} e {duracao_max} min."
+                    ),
                 )
             if inicio < inicio_minimo:
                 raise HTTPException(
@@ -121,18 +171,12 @@ def prever_horarios(
     conn=Depends(get_conn),
 ):
     agrupado = _agrupar_utentes_por_local(dados.utente_ids, conn)
-    total_visitas = sum(len(utente_ids) for utente_ids in agrupado.values())
-    if total_visitas != len(dados.utente_ids):
-        raise HTTPException(status_code=400, detail="Um ou mais utentes selecionados não existem ou não têm local.")
-
+    # Sem rota por estrada (ORS em baixo, sem quota, local sem coordenadas),
+    # a previsão degrada como o criar: horários seguidos sem deslocação e
+    # campos da rota a None, para o frontend avisar mas deixar criar a volta.
     rota = estimar_rota_volta(conn, list(agrupado))
-    if rota is None:
-        raise HTTPException(
-            status_code=503,
-            detail="Não foi possível calcular os tempos de deslocação por estrada. Verifica as coordenadas e tenta novamente.",
-        )
-
-    tempos_viagem_min = _tempos_viagem_planeados(rota, conn)
+    tempos_viagem_min = _tempos_viagem_planeados(rota, conn) if rota is not None else None
+    duracao_min, duracao_max = obter_limites_duracao_visita(conn)
     partida = datetime.combine(dados.data, dados.hora_partida, tzinfo=LISBOA)
     horarios, regresso_previsto = planear_horarios_volta(
         partida=partida,
@@ -144,19 +188,23 @@ def prever_horarios(
         {
             "utente_id": utente_id,
             "paragem_ordem": indice + 1,
-            "inicio": inicio,
-            "fim": fim,
+            "inicio": _hora_local(inicio),
+            "fim": _hora_local(fim),
         }
         for indice, utente_ids in enumerate(agrupado.values())
         for utente_id, (inicio, fim) in zip(utente_ids, horarios[indice])
     ]
 
     return {
-        "distancia_km": rota["distancia_km"],
-        "geometria": rota["geometria"],
+        "distancia_km": rota["distancia_km"] if rota is not None else None,
+        "geometria": rota["geometria"] if rota is not None else None,
         "tempos_viagem_min": tempos_viagem_min,
         "horarios_visitas": horarios_visitas,
-        "regresso_previsto": regresso_previsto,
+        "regresso_previsto": _hora_local(regresso_previsto),
+        # Limites que o criar vai aplicar aos horários editados, para o
+        # frontend avisar logo em vez de só falhar ao agendar.
+        "duracao_visita_min": duracao_min,
+        "duracao_visita_max": duracao_max,
     }
 
 
@@ -321,16 +369,14 @@ def criar(dados: VoltaCriar, conn=Depends(get_conn), utilizador: dict = Depends(
     # os utentes por local (várias visitas no mesmo local tornam-se uma
     # única paragem), gera o horário sequencial de cada visita e já atribui
     # a equipa inteira como escala por omissão.
-    # Agrupa os utentes pelo local onde vivem: utentes no mesmo local_id
-    # partilham uma única paragem física (não faz sentido criar duas
-    # paragens para a mesma morada).
     agrupado = _agrupar_utentes_por_local(dados.utente_ids, conn)
 
+    # A hora de partida é hora local de Portugal: tem de ficar associada ao
+    # fuso (Europe/Lisbon), senão o psycopg envia-a "nua" e o Postgres (sessão
+    # em UTC) grava-a como se já fosse UTC — desvio de 1h no horário de verão.
     partida = datetime.combine(dados.data, dados.hora_partida, tzinfo=LISBOA)
 
     total_visitas = sum(len(utente_ids) for utente_ids in agrupado.values())
-    if total_visitas == 0:
-        raise HTTPException(status_code=400, detail="Seleciona pelo menos um utente para criar a volta.")
 
     # Deslocações por estrada (OpenRouteService): Base -> paragens -> Base,
     # com o tempo corrigido por FATOR_TEMPO_VIAGEM. Se não for possível
@@ -351,11 +397,14 @@ def criar(dados: VoltaCriar, conn=Depends(get_conn), utilizador: dict = Depends(
                 status_code=503,
                 detail="Não foi possível validar os tempos de deslocação por estrada desta volta.",
             )
+        duracao_min, duracao_max = obter_limites_duracao_visita(conn)
         horarios, regresso_previsto = _validar_horarios_personalizados(
             dados=dados,
             agrupado=agrupado,
             partida=partida,
             tempos_viagem_min=tempos_viagem_min,
+            duracao_min=duracao_min,
+            duracao_max=duracao_max,
         )
     else:
         horarios, regresso_previsto = planear_horarios_volta(
@@ -405,12 +454,13 @@ def criar(dados: VoltaCriar, conn=Depends(get_conn), utilizador: dict = Depends(
         volta_id = conn.execute(
             """
             INSERT INTO volta (data, equipa_id, viatura_id, partida_prevista, regresso_previsto, criada_por,
-                               distancia_estimada_km, metodo_distancia, tempo_deslocacao_estimado_min)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s::metodo_distancia, %s)
+                               distancia_estimada_km, metodo_distancia, tempo_deslocacao_estimado_min,
+                               percurso_estimado)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s::metodo_distancia, %s, ST_GeogFromText(%s))
             RETURNING id
             """,
             (dados.data, dados.equipa_id, dados.viatura_id, partida, regresso_previsto, utilizador["id"],
-             distancia_estimada_km, metodo_distancia, tempo_deslocacao_min),
+             distancia_estimada_km, metodo_distancia, tempo_deslocacao_min, percurso_wkt(rota)),
         ).fetchone()["id"]
     except psycopg.Error as erro:
         conn.rollback()
@@ -569,6 +619,7 @@ def obter(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_
                v.distancia_estimada_km, v.metodo_distancia,
                v.distancia_real_km, v.fonte_distancia_real,
                v.tempo_deslocacao_estimado_min,
+               ST_AsGeoJSON(v.percurso_estimado) AS percurso_geojson,
                (%s AND {MEMBRO_VOLTA_SQL} AND v.estado IN ('CONFIRMADA','EM_CURSO')) AS pode_registar_horarios,
                -- Ocorrências gerais da volta: mesmos estados aceites em POST /ocorrencias.
                (%s AND {MEMBRO_VOLTA_SQL} AND v.estado IN ('CONFIRMADA','EM_CURSO','CONCLUIDA')) AS pode_registar_ocorrencias
@@ -665,6 +716,9 @@ def obter(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_
     hora_limite_beja = obter_hora_limite_beja(conn)
 
     volta["paragens"] = lista_paragens
+    # Percurso por estrada gravado no planeamento, já em [lat, lng] para o
+    # Leaflet; None nas voltas sem rota (o mapa usa então a linha reta).
+    volta["percurso"] = percurso_de_geojson(volta.pop("percurso_geojson", None))
     volta["resumo"] = calcular_resumo_volta(
         data_volta=volta["data"],
         partida_prevista=volta["partida_prevista"],

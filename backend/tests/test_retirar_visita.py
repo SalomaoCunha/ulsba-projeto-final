@@ -180,7 +180,7 @@ def test_retirar_refaz_horario_pela_rota_que_sobra(sem_obter, rota):
         (h(10, 28), h(10, 58), 3),
     ]
     assert conn.escritas("UPDATE volta SET regresso_previsto") == [(h(11, 12), 10)]
-    assert conn.escritas("UPDATE volta SET distancia_estimada_km") == [(30.0, 42, 10)]
+    assert conn.escritas("UPDATE volta SET distancia_estimada_km") == [(30.0, 42, None, 10)]  # geometria vazia
     assert conn.escritas("UPDATE paragem SET distancia_desde_anterior_km") == [(10.0, 101), (10.0, 103)]
     assert conn.commits == 1
 
@@ -216,6 +216,8 @@ def test_sem_rota_as_seguintes_avancam_so_a_duracao(sem_obter, monkeypatch):
     assert conn.escritas("UPDATE visita SET inicio_previsto") == [(h(10), h(10, 30), 2)]
     assert conn.escritas("UPDATE volta SET regresso_previsto") == [(h(13), 10)]
     assert conn.escritas("UPDATE volta SET distancia_estimada_km") == []
+    # O percurso guardado ainda passava pela visita retirada: é apagado.
+    assert conn.escritas("UPDATE volta SET percurso_estimado = NULL") == [(10,)]
 
 
 @pytest.mark.parametrize("linhas, visita_id, estado_volta, codigo", [

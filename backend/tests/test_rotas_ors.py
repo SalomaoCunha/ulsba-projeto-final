@@ -68,7 +68,8 @@ def test_converte_coordenadas_e_unidades(ors):
     enviado = pedidos[0]
     assert enviado["json"]["coordinates"][0] == [-7.872, 38.016]  # ORS usa [lng, lat]
     assert enviado["json"]["radiuses"] == [-1] * len(enviado["json"]["coordinates"])
-    assert enviado["json"]["preference"] == "recommended"
+    # Sem "preference", o ORS usa "recommended" (os tempos dependem disto).
+    assert "preference" not in enviado["json"]
     assert enviado["headers"] == {"Authorization": "chave-teste"}
     assert enviado["timeout"] == rotas_ors.TIMEOUT_SEGUNDOS
 
@@ -127,6 +128,98 @@ def test_distancia_zero_omitida_pelo_ors(ors):
     assert resultado["trocos"] == [{"distancia_km": 0, "duracao_min": 0}]
 
 
+# --- cache -------------------------------------------------------------------
+
+def test_mesma_rota_so_pede_ao_ors_uma_vez(ors):
+    pedidos, _ = ors
+    primeira = calcular_rota([BASE, UTENTE, BASE])
+    segunda = calcular_rota([BASE, UTENTE, BASE])
+
+    assert len(pedidos) == 1
+    assert segunda == primeira
+
+
+def test_rotas_diferentes_nao_partilham_cache(ors):
+    pedidos, _ = ors
+    calcular_rota([BASE, UTENTE, BASE])
+    calcular_rota([UTENTE, BASE, UTENTE])  # outra sequência de pontos
+
+    assert len(pedidos) == 2
+
+
+def test_falha_nao_fica_em_cache(ors):
+    pedidos, estado = ors
+    estado["resposta"] = _Resposta(500)
+    with pytest.raises(RotaIndisponivel):
+        calcular_rota([BASE, UTENTE, BASE])
+
+    estado["resposta"] = _Resposta(200, GEOJSON)
+    resultado = calcular_rota([BASE, UTENTE, BASE])
+
+    assert len(pedidos) == 2
+    assert resultado["distancia_km"] == 52.34
+
+
+def test_alterar_o_resultado_nao_estraga_a_cache(ors):
+    resultado = calcular_rota([BASE, UTENTE, BASE])
+    resultado["trocos"].pop()
+    resultado["distancia_km"] = 0
+
+    de_novo = calcular_rota([BASE, UTENTE, BASE])
+
+    assert len(de_novo["trocos"]) == 2
+    assert de_novo["distancia_km"] == 52.34
+
+
+def test_entrada_expirada_volta_a_pedir_ao_ors(ors, monkeypatch):
+    pedidos, _ = ors
+    agora = [1000.0]
+    monkeypatch.setattr(rotas_ors.time, "monotonic", lambda: agora[0])
+
+    calcular_rota([BASE, UTENTE, BASE])
+    agora[0] += rotas_ors.CACHE_VALIDADE_SEGUNDOS + 1
+    calcular_rota([BASE, UTENTE, BASE])
+
+    assert len(pedidos) == 2
+
+
+def test_cache_respeita_o_limite_de_entradas(ors, monkeypatch):
+    pedidos, _ = ors
+    monkeypatch.setattr(rotas_ors, "CACHE_MAX_ENTRADAS", 2)
+    a = [BASE, UTENTE, BASE]
+    b = [BASE, UTENTE, UTENTE, BASE]
+    c = [UTENTE, BASE]
+    # O GEOJSON falso tem 2 segmentos: c (1 troço) falharia a validação, por
+    # isso usa-se uma resposta própria para cada número de pontos.
+    estado_respostas = {2: _Resposta(200, _geojson_com_trocos(1)), 3: _Resposta(200, GEOJSON),
+                        4: _Resposta(200, _geojson_com_trocos(3))}
+
+    def post_por_tamanho(url, json, headers, timeout):
+        pedidos.append({"json": json})
+        return estado_respostas[len(json["coordinates"])]
+
+    monkeypatch.setattr(rotas_ors.httpx, "post", post_por_tamanho)
+    calcular_rota(a)
+    calcular_rota(b)
+    calcular_rota(c)  # cheia: sai a mais antiga (a)
+    calcular_rota(b)  # ainda em cache
+    calcular_rota(a)  # foi removida: pede outra vez
+
+    assert len(pedidos) == 4
+
+
+def _geojson_com_trocos(n):
+    return {
+        "features": [{
+            "properties": {
+                "summary": {"distance": 1000.0 * n, "duration": 60.0 * n},
+                "segments": [{"distance": 1000.0, "duration": 60.0}] * n,
+            },
+            "geometry": {"coordinates": [[-7.872, 38.016]] * (n + 1)},
+        }]
+    }
+
+
 # --- endpoint ----------------------------------------------------------------
 
 @pytest.fixture
@@ -146,7 +239,6 @@ def _corpo(*pontos):
 def test_endpoint_devolve_estimativa(ors, cliente):
     resposta = cliente.post("/api/v1/rotas/estimativa", json=_corpo(BASE, UTENTE, BASE))
     assert resposta.status_code == 200
-    assert ors[0][0]["json"]["preference"] == "shortest"
     dados = resposta.json()
     assert dados["distancia_km"] == 52.34
     assert len(dados["trocos"]) == 2

@@ -1,9 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, ZoomControl, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import type { ParagemDetalhe } from '../types/volta';
 import { getNivelPrioridade } from '@/config/niveis';
-import { getRotaPorEstrada, type RotaPorEstrada } from '../services/rotaService';
 
 // Força o Leaflet a recalcular o tamanho do mapa sempre que o seu contentor
 // muda de dimensão (ex.: painel lateral a abrir/fechar). Sem isto o mapa
@@ -29,63 +28,10 @@ interface Props {
   // Paragens da volta, já ordenadas pelo backend (campo `ordem`); cada
   // paragem pode agrupar várias visitas no mesmo local.
   paragens: ParagemDetalhe[];
+  // Percurso por estrada gravado no planeamento (Base -> paragens -> Base),
+  // em [lat, lng]; null quando não foi possível calcular a rota.
+  percurso: [number, number][] | null;
 }
-
-interface ResultadoPercurso {
-  chave: string;
-  rota: RotaPorEstrada | null;
-}
-
-const PercursoEstrada: React.FC<{ pontos: [number, number][] }> = ({ pontos }) => {
-  const chave = JSON.stringify(pontos);
-  const [resultado, setResultado] = useState<ResultadoPercurso | null>(null);
-
-  useEffect(() => {
-    let ativo = true;
-
-    const temporizador = window.setTimeout(() => {
-      getRotaPorEstrada(pontos)
-        .then((rota) => {
-          if (ativo) setResultado({ chave, rota });
-        })
-        .catch((erro: unknown) => {
-          console.error('Percurso por estrada indisponível:', erro);
-          if (ativo) setResultado({ chave, rota: null });
-        });
-    }, 500);
-
-    return () => {
-      ativo = false;
-      window.clearTimeout(temporizador);
-    };
-  }, [chave, pontos]);
-
-  const resultadoAtual = resultado?.chave === chave ? resultado : null;
-  const indisponivel = resultadoAtual !== null && resultadoAtual.rota === null;
-
-  return (
-    <>
-      {resultadoAtual?.rota && (
-        <>
-          <Polyline positions={resultadoAtual.rota.geometria} color="#0d6efd" />
-          <div className="position-absolute top-0 start-0 m-2 rounded bg-white px-2 py-1 small shadow-sm" role="status">
-            Distância pelas estradas: {resultadoAtual.rota.distanciaKm.toLocaleString('pt-PT')} km
-          </div>
-        </>
-      )}
-      {resultadoAtual === null && (
-        <div className="position-absolute top-0 start-0 m-2 rounded bg-white px-2 py-1 small shadow-sm" role="status">
-          A calcular percurso pelas estradas…
-        </div>
-      )}
-      {indisponivel && (
-        <div className="position-absolute top-0 start-0 m-2 rounded bg-white px-2 py-1 small shadow-sm" role="status">
-          Não foi possível calcular o percurso por estrada. A linha não será apresentada.
-        </div>
-      )}
-    </>
-  );
-};
 
 // Cria um pino numerado (número da ordem da paragem na rota) na cor da
 // urgência mais prioritária das visitas dessa paragem.
@@ -123,21 +69,17 @@ const corDaParagem = (paragem: ParagemDetalhe) => {
   return maisUrgente.urgenciaCor ?? '#0d6efd';
 };
 
-// Mapa que desenha o percurso rodoviário de uma volta já criada, com um pino
-// numerado por paragem.
-const MapaPercursoVolta: React.FC<Props> = ({ paragens }) => {
+// Mapa de uma volta já criada: um pino numerado por paragem e o percurso por
+// estrada guardado na volta. Não chama o ORS: o percurso vem do backend, da
+// mesma rota que deu a distância e os tempos. Sem percurso, liga as paragens
+// por uma linha reta tracejada (só indicativa).
+const MapaPercursoVolta: React.FC<Props> = ({ paragens, percurso }) => {
   // O type guard garante ao TypeScript que, a partir daqui, lat/lng não são
   // null — necessário porque nem todas as paragens têm coordenadas válidas.
-  const paragensComCoordenadas = useMemo(
-    () => paragens.filter(
-      (p): p is ParagemDetalhe & { lat: number; lng: number } => p.lat !== null && p.lng !== null,
-    ),
-    [paragens],
+  const paragensComCoordenadas = paragens.filter(
+    (p): p is ParagemDetalhe & { lat: number; lng: number } => p.lat !== null && p.lng !== null,
   );
-  const pontos = useMemo<[number, number][]>(
-    () => paragensComCoordenadas.map((p) => [p.lat, p.lng]),
-    [paragensComCoordenadas],
-  );
+  const pontos: [number, number][] = paragensComCoordenadas.map((p) => [p.lat, p.lng]);
 
   if (paragensComCoordenadas.length === 0) {
     return (
@@ -171,8 +113,17 @@ const MapaPercursoVolta: React.FC<Props> = ({ paragens }) => {
           </Marker>
         ))}
 
-        {pontos.length > 1 && <PercursoEstrada pontos={pontos} />}
+        {percurso && percurso.length > 1 ? (
+          <Polyline positions={percurso} color="#0d6efd" />
+        ) : (
+          pontos.length > 1 && <Polyline positions={pontos} color="#0d6efd" dashArray="6 6" />
+        )}
       </MapContainer>
+      {!percurso && pontos.length > 1 && (
+        <div className="position-absolute top-0 start-0 m-2 rounded bg-white px-2 py-1 small shadow-sm" role="status" style={{ zIndex: 1000 }}>
+          Percurso por estrada indisponível: linha reta entre paragens, só indicativa.
+        </div>
+      )}
     </div>
   );
 };
