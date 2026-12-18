@@ -324,6 +324,47 @@ def _exigir_inicio(visita_id, inicio, referencia, descricao, minutos, estimativa
     )
 
 
+def validar_regresso_real_apos_deslocacao(
+    conn,
+    *,
+    volta_id: int,
+    visitas: list[VisitaAgendaItem],
+    novo_regresso_real: datetime,
+) -> None:
+    # O regresso real a Beja não pode ser antes do fim real da última visita
+    # (não cancelada) + deslocação estimada da sua paragem até à Base, menos
+    # a margem. Sem fim real nessa visita, se ela não estiver na última
+    # paragem (as seguintes só têm canceladas) ou sem rota, não se bloqueia.
+    ultima = next((v for v in reversed(visitas) if v.estado != "CANCELADA"), None)
+    if ultima is None or ultima.fim_real is None:
+        return
+    paragens = conn.execute(
+        "SELECT ordem, local_id FROM paragem WHERE volta_id = %s ORDER BY ordem",
+        (volta_id,),
+    ).fetchall()
+    if not paragens or paragens[-1]["ordem"] != ultima.paragem_ordem:
+        return
+    rota = estimar_rota_volta(conn, [p["local_id"] for p in paragens])
+    if rota is None:
+        return
+    # O último troço é sempre última paragem -> Base.
+    estimada = rota["trocos"][len(paragens)]["duracao_min"] * obter_fator_tempo_viagem(conn)
+    margem = obter_margem_deslocacao_real(conn)
+    minima = int(estimada * (100 - margem) / 100)
+    referencia = _garantir_tz(ultima.fim_real)
+    minimo = referencia + timedelta(minutes=minima)
+    if _garantir_tz(novo_regresso_real) >= minimo:
+        return
+    raise HTTPException(
+        status_code=400,
+        detail=(
+            f"O regresso real não pode ser antes das {_hora_lisboa(minimo)}: o fim real da "
+            f"última visita ({ultima.visita_id}) foi às {_hora_lisboa(referencia)} e a deslocação "
+            f"estimada até Beja é de {round(estimada)} min (aceita-se até {margem}% menos)."
+        ),
+    )
+
+
 def carregar_visitas_para_ajuste(volta_id: int, conn) -> list[VisitaAgendaItem]:
     # Carrega todas as visitas da volta (de todas as paragens) no formato
     # VisitaAgendaItem esperado pelas funções de ajuste de horário do

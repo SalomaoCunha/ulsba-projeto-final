@@ -817,3 +817,56 @@ def test_paragens_nao_seguidas_nao_bloqueiam(rota_fixa):
     visitas = _visitas_reais()
     visitas[1].paragem_ordem = 3
     _validar(visitas, 2, _dt(10, 31))
+
+
+# ---------------------------------------------------------------------
+# Regresso real: fim da última visita + deslocação até Beja - margem
+# ---------------------------------------------------------------------
+def _visitas_ate_p3():
+    # Última visita na paragem 3 acabou às 12:00; P3->Base 30 min ORS,
+    # 21 estimados, mínimo 14 -> regresso não antes das 12:14.
+    return [
+        VisitaAgendaItem(visita_id=1, paragem_ordem=1, estado="CONCLUIDA",
+                         inicio_previsto=_dt(10, 0), fim_previsto=_dt(10, 30),
+                         inicio_real=_dt(10, 0), fim_real=_dt(10, 30)),
+        VisitaAgendaItem(visita_id=3, paragem_ordem=3, estado="CONCLUIDA",
+                         inicio_previsto=_dt(11, 30), fim_previsto=_dt(12, 0),
+                         inicio_real=_dt(11, 30), fim_real=_dt(12, 0)),
+    ]
+
+
+def _validar_regresso(visitas, regresso):
+    voltas_comum.validar_regresso_real_apos_deslocacao(
+        _ConnParagens(), volta_id=53, visitas=visitas, novo_regresso_real=regresso,
+    )
+
+
+def test_regresso_real_antes_da_deslocacao_ate_beja_e_recusado(rota_fixa):
+    with pytest.raises(HTTPException) as exc:
+        _validar_regresso(_visitas_ate_p3(), _dt(12, 5))
+    assert exc.value.status_code == 400
+    detalhe = exc.value.detail
+    assert "12:14" in detalhe and "12:00" in detalhe and "21 min" in detalhe and "(3)" in detalhe
+
+
+def test_regresso_real_dentro_da_margem_e_aceite(rota_fixa):
+    _validar_regresso(_visitas_ate_p3(), _dt(12, 14))
+    _validar_regresso(_visitas_ate_p3(), _dt(12, 30))
+
+
+def test_regresso_ignora_canceladas_no_fim(rota_fixa):
+    # A última visita é cancelada: conta a anterior, que não está na última
+    # paragem -> não há troço direto até Beja, não se bloqueia.
+    visitas = _visitas_ate_p3()
+    visitas[1].estado = "CANCELADA"
+    _validar_regresso(visitas, _dt(10, 35))
+    assert rota_fixa == []
+
+
+def test_regresso_sem_fim_real_ou_sem_rota_nao_bloqueia(monkeypatch, rota_fixa):
+    visitas = _visitas_ate_p3()
+    visitas[1].fim_real = None
+    _validar_regresso(visitas, _dt(12, 1))
+
+    monkeypatch.setattr(voltas_comum, "estimar_rota_volta", lambda conn, ids: None)
+    _validar_regresso(_visitas_ate_p3(), _dt(12, 1))
