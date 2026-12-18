@@ -439,3 +439,46 @@ def test_prever_horarios_sem_rota_degrada_como_o_criar(monkeypatch):
         (2, time(10, 0), time(10, 30)),
     ]
     assert resultado["regresso_previsto"] == time(10, 30)
+
+
+def test_criar_reutiliza_a_rota_do_prever_sem_novo_pedido_ao_ors(monkeypatch):
+    # Com a cache de rotas, o criar valida os horários editados com os mesmos
+    # tempos que o prever mostrou, sem segunda chamada ao ORS.
+    from app.services import rotas_ors
+
+    pedidos = []
+
+    class _Resposta:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            segmento = {"distance": 10000.0, "duration": 1200.0}
+            return {"features": [{
+                "properties": {"summary": {"distance": 30000.0, "duration": 3600.0},
+                               "segments": [segmento] * 3},
+                "geometry": {"coordinates": [[-7.87, 38.01], [-7.6, 37.9]]},
+            }]}
+
+    def post_falso(url, json, headers, timeout):
+        pedidos.append(json)
+        return _Resposta()
+
+    monkeypatch.setenv("ORS_API_KEY", "chave-teste")
+    monkeypatch.setattr(rotas_ors.httpx, "post", post_falso)
+    conn = ConnComLocais(utentes=[{"id": 1, "local_id": 1}, {"id": 2, "local_id": 2}], locais=LOCAIS)
+
+    previsao = voltas.prever_horarios(VoltaHorariosPrever(data=DIA, utente_ids=[1, 2]), conn=conn)
+    voltas.criar(
+        VoltaCriar(
+            data=DIA, equipa_id=1, viatura_id=1, utente_ids=[1, 2],
+            horarios_visitas=[
+                HorarioVisitaCriar(utente_id=h["utente_id"], inicio=h["inicio"], fim=h["fim"])
+                for h in previsao["horarios_visitas"]
+            ],
+        ),
+        conn=conn,
+        utilizador={"id": 7},
+    )
+
+    assert len(pedidos) == 1
