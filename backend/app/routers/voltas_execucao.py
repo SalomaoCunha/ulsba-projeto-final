@@ -31,6 +31,7 @@ from app.services.voltas_comum import (
     percurso_wkt,
     tratar_erro_bd,
     validar_horarios_reais_coerentes,
+    validar_inicio_real_apos_deslocacao,
 )
 
 router = APIRouter(prefix="/voltas", tags=["voltas"])
@@ -224,6 +225,16 @@ def registar_horarios_reais_visita(
             )
         ],
     )
+
+    if dados.inicio_real is not None:
+        validar_inicio_real_apos_deslocacao(
+            conn,
+            volta_id=volta_id,
+            partida_real=volta["partida_real"],
+            visitas=visitas,
+            visita_id=visita_id,
+            novo_inicio_real=dados.inicio_real,
+        )
 
     hora_limite_beja = obter_hora_limite_beja(conn)
 

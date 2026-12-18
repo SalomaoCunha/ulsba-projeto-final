@@ -6,7 +6,7 @@ viatura, mensagens de conflito e o commit explícito com erro devolvido ao clien
 """
 import json
 from contextlib import contextmanager
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from typing import Optional
 from zoneinfo import ZoneInfo
 
@@ -233,6 +233,95 @@ def validar_horarios_reais_coerentes(
                     f"da volta ({_hora_lisboa(regresso)}). Corrija o regresso real ou o horário da visita."
                 ),
             )
+
+
+# Margem sobre a deslocação estimada ao validar o início real de uma visita:
+# a estimativa do ORS (já com o fator) pode ser mais longa do que a viagem
+# real, e não se pode impedir o registo da hora certa. Com 30%, uma deslocação
+# estimada de 20 min exige pelo menos 14 min entre visitas. Configurável em
+# parametro_sistema (MARGEM_DESLOCACAO_REAL_PCT, 0-90).
+MARGEM_DESLOCACAO_REAL_PADRAO_PCT = 30
+
+
+def obter_margem_deslocacao_real(conn) -> int:
+    margem = _parametro_inteiro(conn, "MARGEM_DESLOCACAO_REAL_PCT")
+    if margem is None or not 0 <= margem <= 90:
+        return MARGEM_DESLOCACAO_REAL_PADRAO_PCT
+    return margem
+
+
+def validar_inicio_real_apos_deslocacao(
+    conn,
+    *,
+    volta_id: int,
+    partida_real: Optional[datetime],
+    visitas: list[VisitaAgendaItem],
+    visita_id: int,
+    novo_inicio_real: datetime,
+) -> None:
+    # O início real de uma visita não pode ser antes de: fim real da visita
+    # anterior (ou saída real da volta, se for a primeira) + deslocação
+    # estimada até este local, menos uma margem. Na mesma paragem (mesmo
+    # local) não há deslocação. Só se valida quando se sabe a referência e o
+    # troço: visita anterior sem fim real, paragens não seguidas (ex.: uma
+    # paragem pelo meio só com visitas canceladas) ou rota indisponível não
+    # bloqueiam o registo.
+    indice = next((i for i, v in enumerate(visitas) if v.visita_id == visita_id), None)
+    if indice is None:
+        return
+    alvo = visitas[indice]
+    anterior = next((v for v in reversed(visitas[:indice]) if v.estado != "CANCELADA"), None)
+
+    paragens = conn.execute(
+        "SELECT ordem, local_id FROM paragem WHERE volta_id = %s ORDER BY ordem",
+        (volta_id,),
+    ).fetchall()
+    posicao = {p["ordem"]: i for i, p in enumerate(paragens)}
+    pos_alvo = posicao.get(alvo.paragem_ordem)
+    if pos_alvo is None:
+        return
+
+    if anterior is None:
+        referencia, descricao = _garantir_tz(partida_real), "a saída real da volta"
+        if referencia is None or pos_alvo != 0:
+            return
+    else:
+        referencia, descricao = _garantir_tz(anterior.fim_real), "o fim real da visita anterior"
+        pos_anterior = posicao.get(anterior.paragem_ordem)
+        if referencia is None or pos_anterior is None:
+            return
+        if pos_anterior == pos_alvo:
+            _exigir_inicio(alvo.visita_id, novo_inicio_real, referencia, descricao, 0, None)
+            return
+        if pos_alvo != pos_anterior + 1:
+            return
+
+    rota = estimar_rota_volta(conn, [p["local_id"] for p in paragens])
+    if rota is None:
+        return
+    # trocos[0] = Base -> 1.ª paragem; trocos[k] = paragem k-1 -> paragem k.
+    estimada = rota["trocos"][pos_alvo]["duracao_min"] * obter_fator_tempo_viagem(conn)
+    margem = obter_margem_deslocacao_real(conn)
+    minima = int(estimada * (100 - margem) / 100)
+    _exigir_inicio(alvo.visita_id, novo_inicio_real, referencia, descricao, minima, (round(estimada), margem))
+
+
+def _exigir_inicio(visita_id, inicio, referencia, descricao, minutos, estimativa) -> None:
+    minimo = referencia + timedelta(minutes=minutos)
+    if _garantir_tz(inicio) >= minimo:
+        return
+    if estimativa is None:
+        motivo = f"{descricao} foi às {_hora_lisboa(referencia)} (mesmo local, sem deslocação)"
+    else:
+        estimada, margem = estimativa
+        motivo = (
+            f"{descricao} foi às {_hora_lisboa(referencia)} e a deslocação estimada até este local "
+            f"é de {estimada} min (aceita-se até {margem}% menos)"
+        )
+    raise HTTPException(
+        status_code=400,
+        detail=f"A visita {visita_id} não pode começar antes das {_hora_lisboa(minimo)}: {motivo}.",
+    )
 
 
 def carregar_visitas_para_ajuste(volta_id: int, conn) -> list[VisitaAgendaItem]:
