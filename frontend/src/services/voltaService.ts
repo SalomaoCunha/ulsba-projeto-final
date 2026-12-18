@@ -327,13 +327,15 @@ export async function preverHorariosVolta(
     distanciaKm: dto.distancia_km,
     geometria: dto.geometria,
     temposViagemMin: dto.tempos_viagem_min,
+    // O backend devolve horas locais "HH:MM:SS"; a UI (inputs type="time")
+    // trabalha com "HH:MM".
     horariosVisitas: dto.horarios_visitas.map((horario) => ({
       utenteId: horario.utente_id,
       paragemOrdem: horario.paragem_ordem,
-      inicio: horario.inicio,
-      fim: horario.fim,
+      inicio: horario.inicio.slice(0, 5),
+      fim: horario.fim.slice(0, 5),
     })),
-    regressoPrevisto: dto.regresso_previsto,
+    regressoPrevisto: dto.regresso_previsto.slice(0, 5),
   };
 }
 

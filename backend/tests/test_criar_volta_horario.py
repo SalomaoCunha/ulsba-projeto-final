@@ -291,10 +291,10 @@ def test_prever_horarios_inclui_deslocacoes_e_hora_de_partida_editavel(monkeypat
 
     assert resultado["tempos_viagem_min"] == [23, 28, 35]
     assert [(h["utente_id"], h["inicio"], h["fim"]) for h in resultado["horarios_visitas"]] == [
-        (1, _dt_lisboa(10, 23), _dt_lisboa(10, 53)),
-        (2, _dt_lisboa(11, 21), _dt_lisboa(11, 51)),
+        (1, time(10, 23), time(10, 53)),
+        (2, time(11, 21), time(11, 51)),
     ]
-    assert resultado["regresso_previsto"] == _dt_lisboa(12, 26)
+    assert resultado["regresso_previsto"] == time(12, 26)
 
 
 def test_criar_volta_guarda_horarios_editados_e_valida_deslocacao(monkeypatch):
@@ -435,7 +435,7 @@ def test_prever_horarios_sem_rota_degrada_como_o_criar(monkeypatch):
     assert resultado["geometria"] is None
     assert resultado["tempos_viagem_min"] is None
     assert [(h["utente_id"], h["inicio"], h["fim"]) for h in resultado["horarios_visitas"]] == [
-        (1, _dt_lisboa(9, 30), _dt_lisboa(10, 0)),
-        (2, _dt_lisboa(10, 0), _dt_lisboa(10, 30)),
+        (1, time(9, 30), time(10, 0)),
+        (2, time(10, 0), time(10, 30)),
     ]
-    assert resultado["regresso_previsto"] == _dt_lisboa(10, 30)
+    assert resultado["regresso_previsto"] == time(10, 30)

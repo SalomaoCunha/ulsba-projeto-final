@@ -398,11 +398,13 @@ class VoltaHorariosPrever(BaseModel):
     hora_partida: time = time(9, 30)
 
 
+# Horas locais (Europe/Lisbon) do dia da volta, no mesmo formato que o
+# HorarioVisitaCriar recebe: o frontend não tem de interpretar fusos.
 class HorarioVisitaPrevisto(BaseModel):
     utente_id: int
     paragem_ordem: int
-    inicio: datetime
-    fim: datetime
+    inicio: time
+    fim: time
 
 
 class VoltaHorariosPrevisao(BaseModel):
@@ -412,7 +414,7 @@ class VoltaHorariosPrevisao(BaseModel):
     geometria: Optional[list[list[float]]]
     tempos_viagem_min: Optional[list[int]]
     horarios_visitas: list[HorarioVisitaPrevisto]
-    regresso_previsto: datetime
+    regresso_previsto: time
 
 
 # complexidadeAlterar

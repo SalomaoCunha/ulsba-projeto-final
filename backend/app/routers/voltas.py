@@ -3,7 +3,7 @@
 O registo da execução (horários reais, cancelar e retirar visitas) está em
 voltas_execucao.py; as funções partilhadas em app/services/voltas_comum.py.
 """
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Optional
 
 import psycopg
@@ -83,6 +83,11 @@ def _agrupar_utentes_por_local(utente_ids: list[int], conn) -> dict[int, list[in
         raise HTTPException(status_code=400, detail=" ".join(frases))
 
     return agrupado
+
+
+def _hora_local(instante: datetime) -> time:
+    # Hora de parede em Lisboa (sem fuso), para o contrato do prever-horarios.
+    return instante.astimezone(LISBOA).time()
 
 
 def _tempos_viagem_planeados(rota: dict, conn) -> list[int]:
@@ -168,8 +173,8 @@ def prever_horarios(
         {
             "utente_id": utente_id,
             "paragem_ordem": indice + 1,
-            "inicio": inicio,
-            "fim": fim,
+            "inicio": _hora_local(inicio),
+            "fim": _hora_local(fim),
         }
         for indice, utente_ids in enumerate(agrupado.values())
         for utente_id, (inicio, fim) in zip(utente_ids, horarios[indice])
@@ -180,7 +185,7 @@ def prever_horarios(
         "geometria": rota["geometria"] if rota is not None else None,
         "tempos_viagem_min": tempos_viagem_min,
         "horarios_visitas": horarios_visitas,
-        "regresso_previsto": regresso_previsto,
+        "regresso_previsto": _hora_local(regresso_previsto),
     }
 
 

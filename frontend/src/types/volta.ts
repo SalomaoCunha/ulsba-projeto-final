@@ -88,6 +88,7 @@ export interface HorarioVisitaVoltaCriar {
   fim: string;
 }
 
+// Horas locais "HH:MM" do dia da volta.
 export interface HorarioVisitaPrevisao {
   utenteId: number;
   paragemOrdem: number;

@@ -453,8 +453,8 @@ const PainelConstrucaoRota = ({
             horarios: previsao.horariosVisitas.map((horario) => ({
               utenteId: horario.utenteId,
               paragemOrdem: horario.paragemOrdem,
-              inicio: horario.inicio.slice(11, 16),
-              fim: horario.fim.slice(11, 16),
+              inicio: horario.inicio,
+              fim: horario.fim,
             })),
           });
           setErroHorario(null);
@@ -492,7 +492,7 @@ const PainelConstrucaoRota = ({
     ? null
     : temposViagemMin !== null
       ? calcularRegressoPrevisto(horariosPrevistos, temposViagemMin)
-      : previsao.regressoPrevisto.slice(11, 16);
+      : previsao.regressoPrevisto;
 
   // Alterna a seleção de um utente (checkbox); adicionar insere-o no fim da
   // lista de selecionados, o que o torna o novo `pontoReferencia` para o
