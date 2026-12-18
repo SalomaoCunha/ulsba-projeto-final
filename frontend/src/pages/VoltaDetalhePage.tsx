@@ -567,7 +567,7 @@ const VoltaDetalhePage = () => {
               leitura mais acima. */}
           {volta.podeRegistarHorarios && (
             <form onSubmit={handleGuardarHorariosVolta} className="bg-light rounded-3 p-2 px-3 mt-3 d-print-none">
-              <div className="row g-2 align-items-end">
+              <div className="row g-2 align-items-start">
                 <div className="col-12 col-md-4">
                   <div className="small fw-semibold text-dark">
                     <i className="bi bi-stopwatch me-1 text-success"></i>
@@ -602,6 +602,9 @@ const VoltaDetalhePage = () => {
                   <AjudaLimite erro={erroRegresso} limite={limiteRegresso} />
                 </div>
                 <div className="col-12 col-md-2">
+                  {/* Espaço da etiqueta dos campos, para o botão ficar à altura deles;
+                      o texto de ajuda por baixo dos campos não mexe no alinhamento. */}
+                  <div className="form-label mb-1 d-none d-md-block invisible" style={{ fontSize: '0.72rem' }} aria-hidden="true">&nbsp;</div>
                   <button
                     type="submit"
                     className="btn btn-success btn-sm w-100"
@@ -716,7 +719,7 @@ const VoltaDetalhePage = () => {
                   {/* A autorização é calculada e validada pelo backend. */}
                   {visitaSelecionada.podeRegistarHorarios && (
                       <form onSubmit={handleGuardarHorariosVisita} className="bg-light rounded-3 p-2 mb-3 d-print-none">
-                        <div className="row g-2 align-items-end">
+                        <div className="row g-2 align-items-start">
                           <div className="col-6">
                             <label className="form-label mb-1 text-muted" style={{ fontSize: '0.72rem' }}>Início real</label>
                             <input
