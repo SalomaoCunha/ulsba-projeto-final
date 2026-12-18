@@ -132,7 +132,7 @@ def estimar_rota_volta(conn, local_ids: list[int]) -> Optional[dict]:
     ponto_base = (base["lat"], base["lng"])
     pontos = [ponto_base, *(coordenadas[local_id] for local_id in local_ids), ponto_base]
     try:
-        return calcular_rota(pontos, preferencia="shortest")
+        return calcular_rota(pontos)
     except RotaIndisponivel:
         return None
 

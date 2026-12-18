@@ -68,7 +68,8 @@ def test_converte_coordenadas_e_unidades(ors):
     enviado = pedidos[0]
     assert enviado["json"]["coordinates"][0] == [-7.872, 38.016]  # ORS usa [lng, lat]
     assert enviado["json"]["radiuses"] == [-1] * len(enviado["json"]["coordinates"])
-    assert enviado["json"]["preference"] == "recommended"
+    # Sem "preference", o ORS usa "recommended" (os tempos dependem disto).
+    assert "preference" not in enviado["json"]
     assert enviado["headers"] == {"Authorization": "chave-teste"}
     assert enviado["timeout"] == rotas_ors.TIMEOUT_SEGUNDOS
 
@@ -146,7 +147,6 @@ def _corpo(*pontos):
 def test_endpoint_devolve_estimativa(ors, cliente):
     resposta = cliente.post("/api/v1/rotas/estimativa", json=_corpo(BASE, UTENTE, BASE))
     assert resposta.status_code == 200
-    assert ors[0][0]["json"]["preference"] == "shortest"
     dados = resposta.json()
     assert dados["distancia_km"] == 52.34
     assert len(dados["trocos"]) == 2

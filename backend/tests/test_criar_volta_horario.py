@@ -183,7 +183,7 @@ def test_horarios_incluem_deslocacao_com_fator(monkeypatch):
     # Base -> Serpa (33 min ORS) -> Mértola (40) -> Base (50); fator 0,7.
     pontos_enviados = []
 
-    def rota_falsa(pontos, **kwargs):
+    def rota_falsa(pontos):
         pontos_enviados.extend(pontos)
         return _rota((29.95, 33.0), (30.0, 40.0), (55.0, 50.0))
 
@@ -209,7 +209,7 @@ def test_horarios_incluem_deslocacao_com_fator(monkeypatch):
 
 
 def test_fator_configurado_em_parametro_sistema(monkeypatch):
-    monkeypatch.setattr(voltas_comum, "calcular_rota", lambda pontos, **kwargs: _rota((30.0, 30.0), (30.0, 30.0)))
+    monkeypatch.setattr(voltas_comum, "calcular_rota", lambda pontos: _rota((30.0, 30.0), (30.0, 30.0)))
     conn = ConnComLocais(utentes=[{"id": 1, "local_id": 1}], locais=LOCAIS, fator="1")
 
     voltas.criar(VoltaCriar(data=DIA, equipa_id=1, viatura_id=1, utente_ids=[1]), conn=conn, utilizador={"id": 7})
@@ -220,7 +220,7 @@ def test_fator_configurado_em_parametro_sistema(monkeypatch):
 
 
 def test_ors_indisponivel_cria_volta_sem_deslocacao(monkeypatch):
-    def rota_falha(pontos, **kwargs):
+    def rota_falha(pontos):
         raise RotaIndisponivel("teste")
 
     monkeypatch.setattr(voltas_comum, "calcular_rota", rota_falha)
@@ -235,7 +235,7 @@ def test_ors_indisponivel_cria_volta_sem_deslocacao(monkeypatch):
 
 def test_local_sem_coordenadas_nao_chama_ors(monkeypatch):
     chamadas = []
-    monkeypatch.setattr(voltas_comum, "calcular_rota", lambda pontos, **kwargs: chamadas.append(pontos))
+    monkeypatch.setattr(voltas_comum, "calcular_rota", lambda pontos: chamadas.append(pontos))
     sem_coords = [l for l in LOCAIS if l["id"] != 2]
     conn = ConnComLocais(utentes=[{"id": 1, "local_id": 1}, {"id": 2, "local_id": 2}], locais=sem_coords)
 
@@ -249,7 +249,7 @@ def test_deslocacao_conta_para_a_hora_limite(monkeypatch):
     # 10 visitas (5h) cabem sozinhas antes das 16:00 (acabam às 14:30), mas
     # com 2h de deslocação já não.
     utentes = [{"id": i, "local_id": 1} for i in range(1, 11)]
-    monkeypatch.setattr(voltas_comum, "calcular_rota", lambda pontos, **kwargs: _rota((60.0, 90.0), (60.0, 90.0)))
+    monkeypatch.setattr(voltas_comum, "calcular_rota", lambda pontos: _rota((60.0, 90.0), (60.0, 90.0)))
     conn = ConnComLocais(utentes=utentes, locais=LOCAIS)
 
     with pytest.raises(HTTPException) as exc:
@@ -280,7 +280,7 @@ def test_prever_horarios_inclui_deslocacoes_e_hora_de_partida_editavel(monkeypat
     monkeypatch.setattr(
         voltas_comum,
         "calcular_rota",
-        lambda pontos, **kwargs: _rota((29.95, 33.0), (30.0, 40.0), (55.0, 50.0)),
+        lambda pontos: _rota((29.95, 33.0), (30.0, 40.0), (55.0, 50.0)),
     )
     conn = ConnComLocais(utentes=[{"id": 1, "local_id": 1}, {"id": 2, "local_id": 2}], locais=LOCAIS)
 
@@ -301,7 +301,7 @@ def test_criar_volta_guarda_horarios_editados_e_valida_deslocacao(monkeypatch):
     monkeypatch.setattr(
         voltas_comum,
         "calcular_rota",
-        lambda pontos, **kwargs: _rota((29.95, 33.0), (30.0, 40.0), (55.0, 50.0)),
+        lambda pontos: _rota((29.95, 33.0), (30.0, 40.0), (55.0, 50.0)),
     )
     conn = ConnComLocais(utentes=[{"id": 1, "local_id": 1}, {"id": 2, "local_id": 2}], locais=LOCAIS)
     dados = VoltaCriar(
@@ -331,7 +331,7 @@ def test_criar_volta_rejeita_horario_sem_tempo_de_deslocacao(monkeypatch):
     monkeypatch.setattr(
         voltas_comum,
         "calcular_rota",
-        lambda pontos, **kwargs: _rota((29.95, 33.0), (30.0, 40.0), (55.0, 50.0)),
+        lambda pontos: _rota((29.95, 33.0), (30.0, 40.0), (55.0, 50.0)),
     )
     conn = ConnComLocais(utentes=[{"id": 1, "local_id": 1}], locais=LOCAIS)
     dados = VoltaCriar(
