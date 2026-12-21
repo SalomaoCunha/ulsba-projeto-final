@@ -33,6 +33,9 @@ router = APIRouter(prefix="/utentes", tags=["utentes"])
 # JOINs em cada query.
 @router.get("", response_model=list[UtenteResumo])
 def listar(nome: str | None = None, numero: str | None = None, incluir_inativos: bool = False, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+    # A opção ampliada só é usada por contas com vista geral; outras contas
+    # mantêm o âmbito habitual de utentes acompanháveis.
+    incluir_inativos = incluir_inativos and utilizador["vista_geral"]
     # RF03/RF07: um utente inativado sai do planeamento por omissão.
     condicoes = [] if incluir_inativos else ["estado != 'INATIVO'"]
     parametros = []
