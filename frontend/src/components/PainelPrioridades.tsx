@@ -61,7 +61,7 @@ const PainelPrioridades: React.FC<Props> = ({
               className="btn d-flex align-items-center gap-2 text-start py-2 px-3"
               style={{
                 // Fundo claro da cor do nível: o texto escuro sobre a cor viva não se lia (RNF08).
-                backgroundColor: `color-mix(in srgb, ${nivel.corDot} 18%, white)`,
+                backgroundColor: nivel.corBg,
                 border: `1px solid ${nivel.corDot}`,
                 color: nivel.corTexto,
                 borderRadius: '999px',

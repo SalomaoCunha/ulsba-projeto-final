@@ -24,25 +24,25 @@
   --ulsba-card-padding: 1.25rem;
 
   /* Prioridade — do mais urgente ao menos urgente */
-  --prioridade-1-bg: #fde3e1;
-  --prioridade-1-texto: #9a2a1f;
-  --prioridade-1-dot: #e0392b;
+  --prioridade-1-bg: #f7b8b2;
+  --prioridade-1-texto: #7f1d1d;
+  --prioridade-1-dot: #dc2626;
 
-  --prioridade-2-bg: #fde8d2;
-  --prioridade-2-texto: #9a5712;
-  --prioridade-2-dot: #ef8a1c;
+  --prioridade-2-bg: #ffd09b;
+  --prioridade-2-texto: #7c2d12;
+  --prioridade-2-dot: #ea580c;
 
-  --prioridade-3-bg: #fdf1c7;
-  --prioridade-3-texto: #7a5f0d;
-  --prioridade-3-dot: #eec11d;
+  --prioridade-3-bg: #ffe58a;
+  --prioridade-3-texto: #674d00;
+  --prioridade-3-dot: #ca8a04;
 
-  --prioridade-4-bg: #fbf6d6;
-  --prioridade-4-texto: #7c7020;
-  --prioridade-4-dot: #e8d968;
+  --prioridade-4-bg: #ffeb91;
+  --prioridade-4-texto: #62520b;
+  --prioridade-4-dot: #b89400;
 
-  --prioridade-5-bg: #dcf3ec;
-  --prioridade-5-texto: #1b6b59;
-  --prioridade-5-dot: #38b89a;
+  --prioridade-5-bg: #a6e5d5;
+  --prioridade-5-texto: #075e50;
+  --prioridade-5-dot: #0f9f7a;
 
   /* Complexidade */
   --complexidade-alta-bg: #fde8d2;
@@ -625,6 +625,75 @@ h1, h2, h3, h4, h5, h6 {
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--ulsba-texto-secundario);
+}
+
+/* Utentes: trazer de volta os acentos de cor aos filtros e à tabela. */
+.utentes-toolbar,
+.utentes-filtros-barra {
+  background: linear-gradient(110deg, #f0faf4 0%, #fff 72%);
+}
+
+.utentes-search-icon {
+  background: #e3f5ec;
+  color: #167447;
+  border-color: #b9e3ca;
+}
+
+.utentes-search-input {
+  background: #fff;
+  border-color: #b9e3ca;
+}
+
+.utentes-search-input:focus {
+  border-color: #2f9e63;
+  box-shadow: 0 0 0 .2rem rgba(47, 158, 99, .16);
+}
+
+.utentes-filter-button {
+  color: #167447;
+  border: 1px solid #65bd88;
+  background: #e3f5ec;
+  font-weight: 600;
+}
+
+.utentes-filter-button:hover,
+.utentes-filter-button.is-open {
+  color: #fff;
+  border-color: #218653;
+  background: #218653;
+}
+
+.utentes-filtro-toggle {
+  color: #19784a;
+  background: #fff;
+  border: 1px solid #7bc797;
+  font-weight: 600;
+}
+
+.utentes-filtro-toggle:hover,
+.utentes-filtro-toggle.is-active {
+  color: #fff;
+  background: #218653;
+  border-color: #218653;
+}
+
+.utentes-prioridade-dot {
+  display: inline-block;
+  width: .65rem;
+  height: .65rem;
+  flex: 0 0 .65rem;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, .08);
+}
+
+.utentes-table thead th {
+  color: #176b45;
+  background: #e9f7ee;
+  border-bottom: 2px solid #9ed5b2;
+}
+
+.utentes-table tbody tr:hover > * {
+  --bs-table-accent-bg: #f0faf4;
 }
 
 /* ===== Impressão do relatório da volta ===== */

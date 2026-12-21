@@ -95,12 +95,12 @@ const FiltrosUtentesPainel: React.FC<Props> = ({
   };
 
   return (
-    <div className="card-header bg-white border-bottom p-3">
+    <div className="card-header utentes-filtros-barra border-bottom p-3">
       <div className="d-flex gap-3 flex-wrap align-items-end">
         <div>
           <label className="form-label text-muted small fw-medium mb-1 d-block">Prioridade</label>
           <Dropdown autoClose="outside">
-            <Dropdown.Toggle variant="outline-secondary" size="sm" aria-label="Filtrar por prioridade">
+            <Dropdown.Toggle className={`utentes-filtro-toggle ${filtros.prioridades.length ? 'is-active' : ''}`} size="sm" aria-label="Filtrar por prioridade">
               {filtros.prioridades.length === 0 ? 'Todas' : `${filtros.prioridades.length} selecionada(s)`}
             </Dropdown.Toggle>
             <Dropdown.Menu className="p-2">
@@ -117,7 +117,7 @@ const FiltrosUtentesPainel: React.FC<Props> = ({
                   key={nivel.valor}
                   id={`filtro-utentes-prioridade-${nivel.ordem}`}
                   type="checkbox"
-                  label={nivel.label}
+                  label={<span className="d-flex align-items-center gap-2"><span className="utentes-prioridade-dot" style={{ backgroundColor: nivel.corDot }} />{nivel.label}</span>}
                   checked={filtros.prioridades.includes(nivel.valor)}
                   onChange={() => alternarPrioridade(nivel.valor)}
                 />
@@ -190,7 +190,7 @@ const FiltrosUtentesPainel: React.FC<Props> = ({
         <div>
           <label className="form-label text-muted small fw-medium mb-1 d-block">Localidade</label>
           <Dropdown autoClose="outside">
-            <Dropdown.Toggle variant="outline-secondary" size="sm" aria-label="Filtrar por localidade">
+            <Dropdown.Toggle className={`utentes-filtro-toggle ${filtros.localidades.length ? 'is-active' : ''}`} size="sm" aria-label="Filtrar por localidade">
               {filtros.localidades.length === 0
                 ? 'Todas'
                 : `${filtros.localidades.length} selecionada(s)`}
@@ -221,7 +221,7 @@ const FiltrosUtentesPainel: React.FC<Props> = ({
         <div>
           <label className="form-label text-muted small fw-medium mb-1 d-block">Concelho</label>
           <Dropdown autoClose="outside">
-            <Dropdown.Toggle variant="outline-secondary" size="sm" aria-label="Filtrar por concelho">
+            <Dropdown.Toggle className={`utentes-filtro-toggle ${filtros.concelhos.length ? 'is-active' : ''}`} size="sm" aria-label="Filtrar por concelho">
               {filtros.concelhos.length === 0
                 ? 'Todos'
                 : `${filtros.concelhos.length} selecionado(s)`}
@@ -270,7 +270,7 @@ const FiltrosUtentesPainel: React.FC<Props> = ({
         </div>
 
         <button
-          className="btn btn-sm btn-outline-secondary"
+          className="btn btn-sm btn-outline-danger"
           onClick={() => onChange(filtrosVazios)}
         >
           Limpar filtros

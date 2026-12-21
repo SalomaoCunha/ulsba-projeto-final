@@ -171,14 +171,14 @@ const UtentesPage: React.FC = () => {
       <div className="card shadow-sm border-0 flex-grow-1 bg-white d-flex flex-column overflow-hidden ulsba-table-card-shell">
 
         {/* Barra de Ferramentas (Filtros) */}
-        <div className="card-header bg-white border-bottom p-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div className="card-header utentes-toolbar border-bottom p-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
           <div className="input-group flex-grow-1" style={{ minWidth: '220px', maxWidth: '420px' }}>
-            <span className="input-group-text bg-light border-end-0 text-muted">
+            <span className="input-group-text utentes-search-icon border-end-0">
               <i className="bi bi-search"></i>
             </span>
             <input
               type="text"
-              className="form-control bg-light border-start-0"
+              className="form-control utentes-search-input border-start-0"
               placeholder="Pesquisar por nome, número ou localidade..."
               value={termoPesquisa}
               onChange={(e) => {
@@ -189,8 +189,8 @@ const UtentesPage: React.FC = () => {
           </div>
 
           <div className="d-flex gap-2">
-            <button className="btn btn-outline-secondary d-flex align-items-center gap-2" onClick={() => setFiltrosAbertos(!filtrosAbertos)}>
-              <i className="bi bi-funnel"></i> Filtros
+            <button className={`btn utentes-filter-button d-flex align-items-center gap-2 ${filtrosAbertos ? 'is-open' : ''}`} onClick={() => setFiltrosAbertos(!filtrosAbertos)}>
+              <i className="bi bi-funnel-fill"></i> Filtros
             </button>
           </div>
         </div>
@@ -250,7 +250,7 @@ const UtentesPage: React.FC = () => {
 
         {/* Tabela de Dados — a partir de md */}
         <div className="table-responsive flex-grow-1 d-none d-md-block">
-          <table className="table table-hover align-middle mb-0">
+          <table className="table table-hover align-middle mb-0 utentes-table">
             <thead className="table-light text-muted small">
               <tr>
                 <th className="fw-medium border-bottom-0 ps-4 py-3">N.º Utente</th>
