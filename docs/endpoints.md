@@ -37,7 +37,7 @@ todas as equipas em vez de só às suas.
 | PUT | /utentes/{id}/coordenadas | Corrigir manualmente lat/lng do utente (ex. a partir do ecrã de Mapa) | coordenador, admin |
 | POST | /utentes/{id}/prioridade | Registar nova avaliação de prioridade/urgência | coordenador, enfermeiro |
 | GET | /utentes/{id}/historico-prioridade | Histórico de avaliações de prioridade | todos |
-| POST | /utentes/{id}/complexidade | Registar nova avaliação de complexidade (IPCPAL) | coordenador, enfermeiro |
+| POST | /utentes/{id}/complexidade | Registar nova avaliação de complexidade (IDC-Pal) | coordenador, enfermeiro |
 | GET | /utentes/{id}/historico-complexidade | Histórico de avaliações de complexidade | todos |
 | POST | /utentes/{id}/equipa | Atribuir equipa responsável (fecha o período anterior automaticamente) | coordenador |
 | GET | /utentes/{id}/historico-equipa | Histórico de equipas responsáveis | todos |
