@@ -61,9 +61,11 @@ const PainelPrioridades: React.FC<Props> = ({
               type="button"
               aria-pressed={selecionado}
               onClick={() => alternarPrioridade(nivel.valor)}
-              className="btn border-0 d-flex align-items-center gap-2 text-start py-2 px-3"
+              className="btn d-flex align-items-center gap-2 text-start py-2 px-3"
               style={{
-                backgroundColor: nivel.corDot,
+                // Fundo claro da cor do nível: o texto escuro sobre a cor viva não se lia (RNF08).
+                backgroundColor: `color-mix(in srgb, ${nivel.corDot} 18%, white)`,
+                border: `1px solid ${nivel.corDot}`,
                 color: nivel.corTexto,
                 borderRadius: '999px',
                 opacity: !filtros.prioridades.length || selecionado ? 1 : 0.45,

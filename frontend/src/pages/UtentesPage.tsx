@@ -66,7 +66,7 @@ const UtentesPage: React.FC = () => {
     }
 
     return (
-      <span className='badge fw-normal px-2 py-1' style={{ backgroundColor: nivel.corDot, color: nivel.corTexto }}>
+      <span className='badge fw-normal px-2 py-1' style={{ backgroundColor: nivel.corBg, color: nivel.corTexto }}>
         {nivel.label}
       </span>
     );
@@ -156,7 +156,7 @@ const UtentesPage: React.FC = () => {
       <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
         <div>
           <h1 className="h4 fw-bold text-dark mb-1">Lista de Utentes</h1>
-          <p className="text-muted mb-0 small">Gestão e consulta do diretório de pacientes</p>
+          <p className="text-muted mb-0 small">Gestão e consulta do diretório de utentes</p>
         </div>
         <button
           className="btn btn-success d-flex align-items-center gap-2 shadow-sm"

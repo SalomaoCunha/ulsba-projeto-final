@@ -361,7 +361,7 @@ const NovoUtentePage: React.FC = () => {
       <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
         <div>
           <h1 className="h4 fw-bold text-dark mb-1">Registar Novo Utente</h1>
-          <p className="text-muted mb-0 small">Preencha os dados para adicionar um paciente ao sistema</p>
+          <p className="text-muted mb-0 small">Preencha os dados para adicionar um utente ao sistema</p>
         </div>
         <button
           className="btn btn-outline-secondary d-flex align-items-center gap-2 shadow-sm"
@@ -374,7 +374,7 @@ const NovoUtentePage: React.FC = () => {
 
       <div className="card shadow-sm border-0 flex-grow-1 bg-white p-4 overflow-auto">
         <form onSubmit={handleGuardar}>
-          <h5 className="fw-bold text-dark mb-4"><i className="bi bi-person-lines-fill me-2"></i>Dados do Paciente</h5>
+          <h5 className="fw-bold text-dark mb-4"><i className="bi bi-person-lines-fill me-2"></i>Dados do Utente</h5>
 
           {erro && <div className="alert alert-danger">{erro}</div>}
 
