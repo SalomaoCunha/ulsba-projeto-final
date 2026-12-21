@@ -318,11 +318,6 @@ const MapaPage: React.FC = () => {
             filtros={filtros}
             onChange={setFiltros}
             situacaoVisitas={situacaoVisitas}
-            onEscolherReferencia={() => {
-              setModoEdicao(false);
-              setAEscolherReferencia((atual) => !atual);
-            }}
-            aEscolherReferencia={aEscolherReferencia}
           />
         </div>
       )}

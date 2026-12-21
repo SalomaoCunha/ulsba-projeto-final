@@ -5,7 +5,6 @@ import { NIVEIS_COMPLEXIDADE } from '@/config/niveis';
 import { useNiveisPrioridade } from '../hooks/useNiveisPrioridade';
 import type { SituacaoVisitas } from '../hooks/useSituacaoVisitas';
 import FiltroEstadoVisitas from './FiltroEstadoVisitas';
-import FiltroProximidade from './FiltroProximidade';
 import { filtrosVazios, type FiltrosUtentes } from '../utils/filtrosUtentes';
 
 interface Props {
@@ -20,8 +19,6 @@ interface Props {
   situacaoVisitas: SituacaoVisitas;
   // Rótulo da opção sem filtro de estado (a lista de utentes esconde os inativos).
   rotuloTodosEstados?: string;
-  onEscolherReferencia?: () => void;
-  aEscolherReferencia?: boolean;
 }
 
 // Painel de filtros da lista/mapa de utentes (prioridade, complexidade,
@@ -29,7 +26,7 @@ interface Props {
 // componente controlado: não guarda o estado dos filtros, só o reporta via
 // `onChange` — quem decide o que fazer com eles é o componente pai.
 const FiltrosUtentesPainel: React.FC<Props> = ({
-  utentes, filtros, onChange, situacaoVisitas, rotuloTodosEstados = 'Todos', onEscolherReferencia, aEscolherReferencia,
+  utentes, filtros, onChange, situacaoVisitas, rotuloTodosEstados = 'Todos',
 }) => {
   const niveis = useNiveisPrioridade();
   // Atualiza um único campo do objeto de filtros, mantendo os restantes.
@@ -189,14 +186,6 @@ const FiltrosUtentesPainel: React.FC<Props> = ({
         </div>
 
         <FiltroEstadoVisitas id="filtro-utentes-visitas" filtros={filtros} onChange={onChange} situacao={situacaoVisitas} />
-
-        <FiltroProximidade
-          id="filtro-utentes-proximidade"
-          filtros={filtros}
-          onChange={onChange}
-          onEscolherNoMapa={onEscolherReferencia}
-          aEscolherNoMapa={aEscolherReferencia}
-        />
 
         <div>
           <label className="form-label text-muted small fw-medium mb-1 d-block">Localidade</label>
