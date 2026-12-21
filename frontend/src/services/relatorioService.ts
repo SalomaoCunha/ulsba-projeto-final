@@ -33,6 +33,8 @@ export async function getRelatorioDashboard(filtros: {
   dataInicio: string;
   dataFim: string;
   agrupamento: AgrupamentoRelatorio;
+  equipa?: string;
+  concelho?: string;
 }): Promise<RelatorioDashboard> {
   const parametros = new URLSearchParams({
     data_inicio: filtros.dataInicio,
