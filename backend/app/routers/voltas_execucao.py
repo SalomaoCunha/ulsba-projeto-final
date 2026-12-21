@@ -24,10 +24,12 @@ from app.services.horarios_volta import (
 )
 from app.services.permissoes_visitas import LEITURA_VOLTA_SQL, exigir_execucao_visita, exigir_execucao_volta
 from app.services.voltas_comum import (
+    LISBOA,
     auditar_horarios_reais,
     carregar_visitas_para_ajuste,
     commit_ou_erro,
     estimar_rota_volta,
+    hora_lisboa,
     normalizar_dt,
     obter_fator_tempo_viagem,
     obter_hora_limite_beja,
@@ -41,30 +43,155 @@ from app.services.voltas_comum import (
 router = APIRouter(prefix="/voltas", tags=["voltas"])
 
 
-def _conflitos_horarios_propostos(conn, volta_id: int, alteradas: list[VisitaAgendaItem]) -> list[str]:
-    """Deteta colisões entre visitas do mesmo utente dentro da volta, sem gravar a proposta."""
+def _conflitos_utente(linhas: list[dict], alteradas: list[VisitaAgendaItem]) -> list[str]:
+    """Colisões entre visitas do mesmo utente dentro da volta, com os horários propostos."""
     if not alteradas:
         return []
-    rows = conn.execute(
-        """SELECT vis.id, vis.utente_id, vis.estado, vis.inicio_previsto, vis.fim_previsto
-           FROM visita vis JOIN paragem p ON p.id = vis.paragem_id
-           WHERE p.volta_id = %s AND vis.estado IN ('PLANEADA', 'EM_CURSO')""",
-        (volta_id,),
-    ).fetchall()
     propostas = {item.visita_id: item for item in alteradas}
     intervalos = []
-    for row in rows:
-        proposta = propostas.get(row["id"])
-        inicio = proposta.inicio_previsto if proposta else row["inicio_previsto"]
-        fim = proposta.fim_previsto if proposta else row["fim_previsto"]
+    for linha in linhas:
+        if linha["estado"] not in ("PLANEADA", "EM_CURSO"):
+            continue
+        origem = propostas.get(linha["id"])
+        inicio = origem.inicio_previsto if origem else linha["inicio_previsto"]
+        fim = origem.fim_previsto if origem else linha["fim_previsto"]
         if inicio is not None and fim is not None:
-            intervalos.append((row["id"], row["utente_id"], inicio, fim))
+            intervalos.append((linha, inicio, fim))
     conflitos = []
-    for indice, atual in enumerate(intervalos):
-        for seguinte in intervalos[indice + 1:]:
-            if atual[1] == seguinte[1] and atual[2] < seguinte[3] and seguinte[2] < atual[3]:
-                conflitos.append(f"Visitas #{atual[0]} e #{seguinte[0]} ficam sobrepostas.")
+    for indice, (atual, inicio, fim) in enumerate(intervalos):
+        for seguinte, inicio_seg, fim_seg in intervalos[indice + 1:]:
+            if atual["utente_id"] == seguinte["utente_id"] and inicio < fim_seg and inicio_seg < fim:
+                conflitos.append(
+                    f"As visitas #{atual['id']} e #{seguinte['id']} de {atual['utente_nome']} ficam sobrepostas."
+                )
     return conflitos
+
+
+def _conflitos_recursos(conn, volta_id: int, novo_regresso) -> list[str]:
+    """Conflitos de viatura, equipa e profissionais com o regresso proposto.
+
+    São as mesmas regras que a BD aplica ao gravar (restrições EXCLUDE da
+    migração 0001 e fn_validar_volta_atual da 0003). Verificá-las aqui permite
+    mostrá-las na pré-visualização, em vez de só falharem na confirmação.
+    """
+    if novo_regresso is None:
+        return []
+    conflitos = []
+    voltas = conn.execute(
+        """
+        SELECT * FROM (
+            SELECT outra.id, outra.partida_prevista, outra.regresso_previsto,
+                   (outra.estado IN ('CONFIRMADA', 'EM_CURSO') AND outra.viatura_id = v.viatura_id) AS mesma_viatura,
+                   (outra.estado IN ('CONFIRMADA', 'EM_CURSO') AND outra.equipa_id = v.equipa_id) AS mesma_equipa,
+                   EXISTS (
+                       SELECT 1 FROM volta_profissional a
+                       JOIN volta_profissional b ON b.profissional_id = a.profissional_id
+                       WHERE a.volta_id = v.id AND b.volta_id = outra.id
+                   ) AS mesmos_profissionais
+            FROM volta v
+            JOIN volta outra ON outra.id <> v.id
+            WHERE v.id = %s
+              AND outra.estado IN ('CONFIRMADA', 'EM_CURSO', 'CONCLUIDA')
+              AND outra.partida_prevista < %s
+              AND outra.regresso_previsto > v.partida_prevista
+        ) sobrepostas
+        WHERE mesma_viatura OR mesma_equipa OR mesmos_profissionais
+        ORDER BY partida_prevista
+        """,
+        (volta_id, novo_regresso),
+    ).fetchall()
+    for outra in voltas:
+        recursos = [
+            nome for campo, nome in (
+                ("mesma_viatura", "a viatura"), ("mesma_equipa", "a equipa"), ("mesmos_profissionais", "profissionais"),
+            ) if outra[campo]
+        ]
+        conflitos.append(
+            f"A Volta #{outra['id']} ({hora_lisboa(outra['partida_prevista'])}–{hora_lisboa(outra['regresso_previsto'])}) "
+            f"partilha {' e '.join(recursos)} e fica sobreposta."
+        )
+
+    indisponibilidades = conn.execute(
+        """
+        SELECT i.inicio, i.fim
+        FROM volta v JOIN viatura_indisponibilidade i ON i.viatura_id = v.viatura_id
+        WHERE v.id = %s AND i.inicio < %s AND i.fim > v.partida_prevista
+        ORDER BY i.inicio
+        """,
+        (volta_id, novo_regresso),
+    ).fetchall()
+    for bloqueio in indisponibilidades:
+        conflitos.append(
+            f"A viatura está indisponível a partir de {bloqueio['inicio'].astimezone(LISBOA).strftime('%d/%m %H:%M')}."
+        )
+
+    fora_da_equipa = conn.execute(
+        """
+        SELECT pr.nome
+        FROM volta v
+        JOIN volta_profissional vp ON vp.volta_id = v.id
+        JOIN profissional pr ON pr.id = vp.profissional_id
+        WHERE v.id = %s
+          AND NOT EXISTS (
+              SELECT 1 FROM equipa_membro em
+              WHERE em.equipa_id = v.equipa_id AND em.profissional_id = vp.profissional_id
+                AND em.valido_desde <= v.partida_prevista
+                AND (em.valido_ate IS NULL OR em.valido_ate >= %s)
+          )
+        ORDER BY pr.nome
+        """,
+        (volta_id, novo_regresso),
+    ).fetchall()
+    for profissional in fora_da_equipa:
+        conflitos.append(f"{profissional['nome']} não pertence à equipa durante todo o horário proposto.")
+    return conflitos
+
+
+def _preparar_previsao(
+    conn, volta_id: int, alteradas: list[VisitaAgendaItem], regresso, compromete: bool, aviso: Optional[str], token: str
+) -> dict:
+    """Proposta mostrada ao coordenador antes de gravar (RF47). Não escreve nada."""
+    linhas = conn.execute(
+        """
+        SELECT vis.id, vis.utente_id, u.nome AS utente_nome, vis.estado, vis.inicio_previsto, vis.fim_previsto
+        FROM visita vis
+        JOIN paragem p ON p.id = vis.paragem_id
+        JOIN utente u ON u.id = vis.utente_id
+        WHERE p.volta_id = %s
+        """,
+        (volta_id,),
+    ).fetchall()
+    atuais = {linha["id"]: linha for linha in linhas}
+    visitas_alteradas = []
+    for item in alteradas:
+        atual = atuais.get(item.visita_id) or {}
+        visitas_alteradas.append({
+            "visita_id": item.visita_id,
+            "utente_nome": atual.get("utente_nome"),
+            "inicio_atual": atual.get("inicio_previsto"),
+            "fim_atual": atual.get("fim_previsto"),
+            "inicio_previsto": item.inicio_previsto,
+            "fim_previsto": item.fim_previsto,
+        })
+    return {
+        "visitas_alteradas": visitas_alteradas,
+        "regresso_previsto": regresso,
+        "compromete_regresso_beja": compromete,
+        "aviso_regresso_beja": aviso,
+        "conflitos": _conflitos_utente(linhas, alteradas) + _conflitos_recursos(conn, volta_id, regresso),
+        "token_previsao": token,
+    }
+
+
+def _exigir_previsao_atual(token_recebido: Optional[str], previsao: dict) -> None:
+    """Só deixa gravar a proposta que o coordenador viu, e sem conflitos."""
+    if not token_recebido or not hmac.compare_digest(token_recebido.encode(), previsao["token_previsao"].encode()):
+        raise HTTPException(
+            status_code=409,
+            detail="A agenda mudou desde a pré-visualização. Volte a calcular os horários antes de confirmar.",
+        )
+    if previsao["conflitos"]:
+        raise HTTPException(status_code=409, detail=" ".join(previsao["conflitos"]))
 
 
 def _token_previsao(volta: dict, visitas: list[VisitaAgendaItem], pedido: dict) -> str:
@@ -171,25 +298,20 @@ def registar_horarios_reais_volta(
 
         novo_regresso_previsto = ajuste.novo_regresso_previsto
 
-    propostas_horarios = ajuste.visitas_ajustadas if ajuste else []
-    conflitos = _conflitos_horarios_propostos(conn, volta_id, propostas_horarios)
+    previsao = _preparar_previsao(
+        conn,
+        volta_id,
+        ajuste.visitas_ajustadas if ajuste else [],
+        novo_regresso_previsto,
+        bool(ajuste and ajuste.compromete_regresso_beja),
+        ajuste.aviso_regresso_beja if ajuste else None,
+        token_proposta,
+    )
     if not dados.confirmar:
-        return {
-            "visitas_alteradas": [
-                {"visita_id": item.visita_id, "inicio_previsto": item.inicio_previsto, "fim_previsto": item.fim_previsto}
-                for item in (ajuste.visitas_ajustadas if ajuste else [])
-            ],
-            "regresso_previsto": novo_regresso_previsto,
-            "compromete_regresso_beja": bool(ajuste and ajuste.compromete_regresso_beja),
-            "aviso_regresso_beja": ajuste.aviso_regresso_beja if ajuste else None,
-            "conflitos": conflitos,
-            "token_previsao": token_proposta,
-        }
-    if not dados.token_previsao or not hmac.compare_digest(dados.token_previsao, token_proposta):
-        raise HTTPException(status_code=409, detail="A agenda mudou desde a pré-visualização. Volte a calcular os horários antes de confirmar.")
-    if conflitos:
-        raise HTTPException(status_code=409, detail="; ".join(conflitos))
+        return previsao
+    _exigir_previsao_atual(dados.token_previsao, previsao)
 
+    if ajuste is not None and ajuste.visitas_ajustadas:
         # Atualiza por ordem inversa para nunca provocar sobreposição transitória no trigger de participantes.
         # Ao avançar os horários previstos um a um na ordem normal (primeiro a visita mais antiga), existiria
         # um instante em que essa visita já teria o novo horário (mais tarde) enquanto a visita seguinte ainda
@@ -325,23 +447,18 @@ def registar_horarios_reais_visita(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    conflitos = _conflitos_horarios_propostos(conn, volta_id, ajuste.visitas_ajustadas)
+    previsao = _preparar_previsao(
+        conn,
+        volta_id,
+        ajuste.visitas_ajustadas,
+        ajuste.novo_regresso_previsto,
+        ajuste.compromete_regresso_beja,
+        ajuste.aviso_regresso_beja,
+        token_proposta,
+    )
     if not dados.confirmar:
-        return {
-            "visitas_alteradas": [
-                {"visita_id": item.visita_id, "inicio_previsto": item.inicio_previsto, "fim_previsto": item.fim_previsto}
-                for item in ajuste.visitas_ajustadas
-            ],
-            "regresso_previsto": ajuste.novo_regresso_previsto,
-            "compromete_regresso_beja": ajuste.compromete_regresso_beja,
-            "aviso_regresso_beja": ajuste.aviso_regresso_beja,
-            "conflitos": conflitos,
-            "token_previsao": token_proposta,
-        }
-    if not dados.token_previsao or not hmac.compare_digest(dados.token_previsao, token_proposta):
-        raise HTTPException(status_code=409, detail="A agenda mudou desde a pré-visualização. Volte a calcular os horários antes de confirmar.")
-    if conflitos:
-        raise HTTPException(status_code=409, detail="; ".join(conflitos))
+        return previsao
+    _exigir_previsao_atual(dados.token_previsao, previsao)
 
     with tratar_erro_bd(conn):
         for v_ajustada in reversed(ajuste.visitas_ajustadas):

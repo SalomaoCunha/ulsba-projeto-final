@@ -527,6 +527,13 @@ class _FakeConn:
         return _FakeCursor([])
 
 
+def _prever_e_confirmar(client, url: str, dados: dict):
+    # Fluxo do RF47: primeiro a proposta (não grava), depois a confirmação.
+    previsao = client.put(url, json=dados)
+    assert previsao.status_code == 200
+    return client.put(url, json={**dados, "confirmar": True, "token_previsao": previsao.json()["token_previsao"]})
+
+
 def test_api_atraso_saida_e_visita_intermedia_nao_bloqueia_e_emite_aviso():
     # Isola o router para testar o comportamento HTTP sem depender de CORS.
     app = FastAPI()
@@ -546,10 +553,23 @@ def test_api_atraso_saida_e_visita_intermedia_nao_bloqueia_e_emite_aviso():
         client = TestClient(app)
 
         # 1) Atraso na saída de 45 min (09:30 -> 10:15): regresso passa de 15:30 para 16:15 (compromete 16:00)
-        resp_saida = client.put(
-            "/api/v1/voltas/10/horarios-reais",
-            json={"partida_real": _dt(10, 15).isoformat()},
-        )
+        pedido_saida = {"partida_real": _dt(10, 15).isoformat()}
+        antes = [(v["inicio_previsto"], v["fim_previsto"]) for v in fake_conn.visitas]
+        previsao = client.put("/api/v1/voltas/10/horarios-reais", json=pedido_saida).json()
+        assert len(previsao["visitas_alteradas"]) == 2
+        # Só com a pré-visualização (ou cancelando) nada é gravado.
+        assert [(v["inicio_previsto"], v["fim_previsto"]) for v in fake_conn.visitas] == antes
+        assert fake_conn.volta["partida_real"] is None
+        # Sem token, ou com um token de outra proposta, também não.
+        for token in (None, "outro-token-ç"):
+            recusado = client.put(
+                "/api/v1/voltas/10/horarios-reais",
+                json={**pedido_saida, "confirmar": True, "token_previsao": token},
+            )
+            assert recusado.status_code == 409
+        assert fake_conn.volta["partida_real"] is None
+
+        resp_saida = _prever_e_confirmar(client, "/api/v1/voltas/10/horarios-reais", pedido_saida)
         assert resp_saida.status_code == 200
         dados_saida = resp_saida.json()
         assert dados_saida["resumo"]["atraso_saida_min"] == 45
@@ -559,9 +579,10 @@ def test_api_atraso_saida_e_visita_intermedia_nao_bloqueia_e_emite_aviso():
         assert dados_saida["paragens"][1]["visitas"][0]["inicio_previsto"].startswith("2026-11-12T12:00")
 
         # 2) Atraso adicional de 20 min na visita 1 (prevista terminar 11:30, terminou 11:50)
-        resp_visita = client.put(
+        resp_visita = _prever_e_confirmar(
+            client,
             "/api/v1/voltas/10/visitas/101/horarios-reais",
-            json={
+            {
                 "inicio_real": _dt(10, 45).isoformat(),
                 "fim_real": _dt(11, 50).isoformat(),
             },

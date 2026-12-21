@@ -106,8 +106,24 @@ def test_relatorio_aplica_ambito_de_leitura_das_visitas():
     assert resposta.status_code == 200
     assert "equipa_membro" in conn.queries[0][0]
     assert "equipa_membro" in conn.queries[1][0]
-    assert conn.queries[0][1] == [8, 8, 8, 8]
-    assert conn.queries[1][1][-2:] == [8, 8]
+    sem_filtros = [None, None, None, None]
+    assert conn.queries[0][1] == [*sem_filtros, 8, 8, *sem_filtros, 8, 8, *sem_filtros]
+    assert conn.queries[1][1][-6:] == [8, 8, *sem_filtros]
+
+
+def test_relatorio_aplica_filtros_de_equipa_e_concelho_a_todas_as_metricas():
+    conn = _Conn()
+    with _criar_cliente(conn) as cliente:
+        resposta = cliente.get(
+            "/api/v1/relatorios/resumo",
+            params={"data_inicio": "2026-12-01", "data_fim": "2026-12-31", "equipa": "Equipa A", "concelho": "Beja"},
+        )
+
+    assert resposta.status_code == 200
+    filtros = ["Equipa A", "Equipa A", "Beja", "Beja"]
+    assert conn.queries[0][1] == filtros * 3
+    assert conn.queries[1][1][-4:] == filtros
+    assert conn.queries[2][1] == filtros * 2
 
 
 def test_relatorio_rejeita_intervalo_invertido_sem_consultar_bd():

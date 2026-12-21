@@ -206,7 +206,7 @@ def estimar_rota_volta(conn, local_ids: list[int]) -> Optional[dict]:
         return None
 
 
-def _hora_lisboa(instante: datetime) -> str:
+def hora_lisboa(instante: datetime) -> str:
     return _garantir_tz(instante).astimezone(LISBOA).strftime("%H:%M")
 
 
@@ -231,16 +231,16 @@ def validar_horarios_reais_coerentes(
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    f"A visita {v.visita_id} tem início real às {_hora_lisboa(inicio)}, antes da saída real "
-                    f"da volta ({_hora_lisboa(partida)}). Corrija a saída real ou o horário da visita."
+                    f"A visita {v.visita_id} tem início real às {hora_lisboa(inicio)}, antes da saída real "
+                    f"da volta ({hora_lisboa(partida)}). Corrija a saída real ou o horário da visita."
                 ),
             )
         if regresso is not None and fim is not None and fim > regresso:
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    f"A visita {v.visita_id} tem fim real às {_hora_lisboa(fim)}, depois do regresso real "
-                    f"da volta ({_hora_lisboa(regresso)}). Corrija o regresso real ou o horário da visita."
+                    f"A visita {v.visita_id} tem fim real às {hora_lisboa(fim)}, depois do regresso real "
+                    f"da volta ({hora_lisboa(regresso)}). Corrija o regresso real ou o horário da visita."
                 ),
             )
 
@@ -321,7 +321,7 @@ def _limite_inicio_real(
         if referencia is None or pos_anterior is None:
             return None
         if pos_anterior == pos_alvo:
-            return referencia, f"{descricao} foi às {_hora_lisboa(referencia)} (mesmo local, sem deslocação)"
+            return referencia, f"{descricao} foi às {hora_lisboa(referencia)} (mesmo local, sem deslocação)"
         if pos_alvo != pos_anterior + 1:
             return None
 
@@ -330,7 +330,7 @@ def _limite_inicio_real(
         return None
     estimada, margem = troco
     return _minimo_com_margem(referencia, troco), (
-        f"{descricao} foi às {_hora_lisboa(referencia)} e a deslocação estimada até este local "
+        f"{descricao} foi às {hora_lisboa(referencia)} e a deslocação estimada até este local "
         f"é de {round(estimada)} min (aceita-se até {margem}% menos)"
     )
 
@@ -351,7 +351,7 @@ def _limite_regresso_real(desl: _Deslocacoes, visitas: list[VisitaAgendaItem]) -
     referencia = _garantir_tz(ultima.fim_real)
     estimada, margem = troco
     return _minimo_com_margem(referencia, troco), (
-        f"o fim real da última visita ({ultima.visita_id}) foi às {_hora_lisboa(referencia)} e a "
+        f"o fim real da última visita ({ultima.visita_id}) foi às {hora_lisboa(referencia)} e a "
         f"deslocação estimada até Beja é de {round(estimada)} min (aceita-se até {margem}% menos)"
     )
 
@@ -374,7 +374,7 @@ def validar_inicio_real_apos_deslocacao(
     minimo, motivo = limite
     raise HTTPException(
         status_code=400,
-        detail=f"A visita {visita_id} não pode começar antes das {_hora_lisboa(minimo)}: {motivo}.",
+        detail=f"A visita {visita_id} não pode começar antes das {hora_lisboa(minimo)}: {motivo}.",
     )
 
 
@@ -391,7 +391,7 @@ def validar_regresso_real_apos_deslocacao(
     minimo, motivo = limite
     raise HTTPException(
         status_code=400,
-        detail=f"O regresso real não pode ser antes das {_hora_lisboa(minimo)}: {motivo}.",
+        detail=f"O regresso real não pode ser antes das {hora_lisboa(minimo)}: {motivo}.",
     )
 
 

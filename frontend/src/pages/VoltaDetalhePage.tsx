@@ -858,8 +858,6 @@ const VoltaDetalhePage = () => {
         aberto={recalculoPendente !== null}
         titulo={recalculoPendente?.dados.tipo === 'visita' ? `Confirmar recálculo — ${recalculoPendente.dados.utenteNome}` : 'Confirmar recálculo da volta'}
         proposta={recalculoPendente?.proposta ?? null}
-        nomesUtentes={new Map(visitas.map((visita) => [visita.visitaId, visita.utenteNome]))}
-        horariosAtuais={new Map(visitas.map((visita) => [visita.visitaId, { inicio: visita.inicioPrevisto, fim: visita.fimPrevisto }]))}
         aProcessar={aConfirmarRecalculo}
         onConfirmar={confirmarRecalculoHorarios}
         onCancelar={() => setRecalculoPendente(null)}

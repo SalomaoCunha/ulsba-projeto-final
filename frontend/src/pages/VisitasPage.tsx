@@ -40,7 +40,8 @@ function HorariosVisita({ visita, onGuardado }: { visita: VisitaAgenda; onGuarda
     if (!confirmacao) return;
     setAGuardar(true);
     try { await registarHorariosReaisVisita(visita.voltaId, visita.visitaId, confirmacao.dados); setConfirmacao(null); onGuardado(); }
-    catch (e: unknown) { setErro(e instanceof Error ? e.message : 'Não foi possível guardar os horários.'); }
+    // Fecha o modal: a mensagem aparece no formulário e a proposta já não é válida.
+    catch (e: unknown) { setConfirmacao(null); setErro(e instanceof Error ? e.message : 'Não foi possível guardar os horários.'); }
     finally { setAGuardar(false); }
   }
   return <section className="mb-3">
@@ -58,7 +59,7 @@ function HorariosVisita({ visita, onGuardado }: { visita: VisitaAgenda; onGuarda
       <p className="text-muted small mb-2">Registe a entrada quando iniciar a visita e a saída quando terminar. O fim real conclui a visita; se não houver participantes individualizados, considera a tripulação escalada.</p>
       <button className="btn btn-success btn-sm" type="submit" disabled={aGuardar}>{aGuardar ? 'A guardar...' : 'Guardar horários reais'}</button>
     </form> : <p className="text-muted small mb-0">Horários em modo de consulta. O registo é reservado aos profissionais da execução enquanto a visita estiver aberta.</p>}
-    <ModalPrevisaoHorarios aberto={confirmacao !== null} titulo={`Confirmar recálculo — ${visita.utenteNome}`} proposta={confirmacao?.proposta ?? null} nomesUtentes={new Map([[visita.visitaId, visita.utenteNome]])} horariosAtuais={new Map([[visita.visitaId, { inicio: visita.inicioPrevisto, fim: visita.fimPrevisto }]])} aProcessar={aGuardar} onConfirmar={confirmar} onCancelar={() => setConfirmacao(null)} />
+    <ModalPrevisaoHorarios aberto={confirmacao !== null} titulo={`Confirmar recálculo — ${visita.utenteNome}`} proposta={confirmacao?.proposta ?? null} aProcessar={aGuardar} onConfirmar={confirmar} onCancelar={() => setConfirmacao(null)} />
   </section>;
 }
 

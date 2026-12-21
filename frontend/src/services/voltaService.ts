@@ -374,7 +374,7 @@ export async function registarHorariosReaisVolta(
 }
 
 export interface PrevisaoRecalculoHorarios {
-  visitas_alteradas: Array<{ visita_id: number; inicio_previsto: string | null; fim_previsto: string | null }>;
+  visitas_alteradas: Array<{ visita_id: number; utente_nome: string | null; inicio_atual: string | null; fim_atual: string | null; inicio_previsto: string | null; fim_previsto: string | null }>;
   regresso_previsto: string | null;
   compromete_regresso_beja: boolean;
   aviso_regresso_beja: string | null;

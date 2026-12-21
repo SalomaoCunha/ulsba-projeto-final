@@ -199,11 +199,20 @@ def test_concluir_so_atualiza_estado(monkeypatch):
     assert escritas == ["UPDATE volta SET estado = 'CONCLUIDA' WHERE id = %s"]
 
 
+def confirmar(registar, *alvo, schema, conn, **horas):
+    # RF47: a primeira chamada só propõe; a segunda grava com o token recebido.
+    previsao = registar(*alvo, schema(**horas), conn=conn, utilizador=user())
+    assert conn.commits == 0
+    assert not any(q.startswith(("INSERT", "UPDATE")) for q, _ in conn.queries)
+    dados = schema(**horas, confirmar=True, token_previsao=previsao["token_previsao"])
+    return registar(*alvo, dados, conn=conn, utilizador=user())
+
+
 def test_horas_visita_autorizadas_e_auditadas(monkeypatch):
     conn=Conn()
     monkeypatch.setattr(voltas_execucao,"obter",lambda *args:{"id":10})
     monkeypatch.setattr(voltas_execucao,"carregar_visitas_para_ajuste",lambda *args:[VisitaAgendaItem(visita_id=100,paragem_ordem=1,estado="PLANEADA",inicio_previsto=DT0,fim_previsto=DT2)])
-    assert voltas_execucao.registar_horarios_reais_visita(10,100,VisitaHorariosReaisAtualizar(inicio_real=DT0,fim_real=DT2),conn=conn,utilizador=user()) == {"id":10}
+    assert confirmar(voltas_execucao.registar_horarios_reais_visita,10,100,schema=VisitaHorariosReaisAtualizar,conn=conn,inicio_real=DT0,fim_real=DT2) == {"id":10}
     assert any(q.startswith("UPDATE visita SET inicio_real") and p[2] == "CONCLUIDA" for q,p in conn.queries)
     assert any(q.startswith("INSERT INTO auditoria") and p[:3] == ("visita","100",11) for q,p in conn.queries)
     assert conn.commits == 1
@@ -213,8 +222,9 @@ def test_concluir_visita_sem_escala_devolve_409_sem_commit(monkeypatch):
     conn=Conn(escalados=0)
     monkeypatch.setattr(voltas_execucao,"carregar_visitas_para_ajuste",lambda *args:[VisitaAgendaItem(visita_id=100,paragem_ordem=1,estado="PLANEADA",inicio_previsto=DT0,fim_previsto=DT2)])
     with pytest.raises(HTTPException) as e:
-        voltas_execucao.registar_horarios_reais_visita(10,100,VisitaHorariosReaisAtualizar(inicio_real=DT0,fim_real=DT2),conn=conn,utilizador=user())
+        confirmar(voltas_execucao.registar_horarios_reais_visita,10,100,schema=VisitaHorariosReaisAtualizar,conn=conn,inicio_real=DT0,fim_real=DT2)
     assert e.value.status_code == 409
+    assert "profissionais escalados" in e.value.detail
     assert conn.commits == 0
 
 
@@ -222,7 +232,7 @@ def test_horas_volta_autorizadas_e_auditadas(monkeypatch):
     conn=Conn()
     monkeypatch.setattr(voltas_execucao,"obter",lambda *args:{"id":10})
     monkeypatch.setattr(voltas_execucao,"carregar_visitas_para_ajuste",lambda *args:[])
-    assert voltas_execucao.registar_horarios_reais_volta(10,VoltaHorariosReaisAtualizar(partida_real=DT0,regresso_real=DT2),conn=conn,utilizador=user()) == {"id":10}
+    assert confirmar(voltas_execucao.registar_horarios_reais_volta,10,schema=VoltaHorariosReaisAtualizar,conn=conn,partida_real=DT0,regresso_real=DT2) == {"id":10}
     assert any(q.startswith("INSERT INTO auditoria") and p[:3] == ("volta","10",11) for q,p in conn.queries)
     assert conn.commits == 1
 
