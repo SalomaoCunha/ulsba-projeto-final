@@ -4,8 +4,9 @@ import { Offcanvas } from 'react-bootstrap';
 import { format, startOfMonth, endOfMonth } from 'date-fns';
 import type { EstadoVisita, VisitaAgenda } from '../types/volta';
 import { LABEL_ESTADO_VISITA, COR_ESTADO_VISITA } from '../config/estadoVisita';
-import { getVisitasAgenda, registarHorariosReaisVisita } from '../services/voltaService';
+import { getVisitasAgenda, registarHorariosReaisVisita, preverHorariosReaisVisita } from '../services/voltaService';
 import { formatarHora } from '../utils/formatarHora';
+import ModalPrevisaoHorarios from '../components/ModalPrevisaoHorarios';
 import OcorrenciasVisita from '../components/OcorrenciasVisita';
 
 // Inputs datetime-local permitem distinguir o dia de início do dia de fim.
@@ -20,6 +21,7 @@ function HorariosVisita({ visita, onGuardado }: { visita: VisitaAgenda; onGuarda
   const [fim, setFim] = useState(paraInput(visita.fimReal));
   const [aGuardar, setAGuardar] = useState(false);
   const [erro, setErro] = useState('');
+  const [confirmacao, setConfirmacao] = useState<{ proposta: Awaited<ReturnType<typeof preverHorariosReaisVisita>>; dados: { inicioReal: string | null; fimReal: string | null } } | null>(null);
   async function guardar(e: FormEvent) {
     e.preventDefault();
     if (!visita.podeRegistarHorarios || aGuardar) return;
@@ -28,12 +30,17 @@ function HorariosVisita({ visita, onGuardado }: { visita: VisitaAgenda; onGuarda
     if (inicio && fim && new Date(fim) <= new Date(inicio)) { setErro('A saída real tem de ser posterior à entrada real.'); return; }
     setErro(''); setAGuardar(true);
     try {
-      await registarHorariosReaisVisita(visita.voltaId, visita.visitaId, {
-        inicioReal: inicio ? new Date(inicio).toISOString() : null,
-        fimReal: fim ? new Date(fim).toISOString() : null,
-      });
-      onGuardado();
+      const dados = { inicioReal: inicio ? new Date(inicio).toISOString() : null, fimReal: fim ? new Date(fim).toISOString() : null };
+      const proposta = await preverHorariosReaisVisita(visita.voltaId, visita.visitaId, dados);
+      setConfirmacao({ proposta, dados });
     } catch (e: unknown) { setErro(e instanceof Error ? e.message : 'Não foi possível guardar os horários.'); }
+    finally { setAGuardar(false); }
+  }
+  async function confirmar() {
+    if (!confirmacao) return;
+    setAGuardar(true);
+    try { await registarHorariosReaisVisita(visita.voltaId, visita.visitaId, confirmacao.dados); setConfirmacao(null); onGuardado(); }
+    catch (e: unknown) { setErro(e instanceof Error ? e.message : 'Não foi possível guardar os horários.'); }
     finally { setAGuardar(false); }
   }
   return <section className="mb-3">
@@ -51,6 +58,7 @@ function HorariosVisita({ visita, onGuardado }: { visita: VisitaAgenda; onGuarda
       <p className="text-muted small mb-2">Registe a entrada quando iniciar a visita e a saída quando terminar. O fim real conclui a visita; se não houver participantes individualizados, considera a tripulação escalada.</p>
       <button className="btn btn-success btn-sm" type="submit" disabled={aGuardar}>{aGuardar ? 'A guardar...' : 'Guardar horários reais'}</button>
     </form> : <p className="text-muted small mb-0">Horários em modo de consulta. O registo é reservado aos profissionais da execução enquanto a visita estiver aberta.</p>}
+    <ModalPrevisaoHorarios aberto={confirmacao !== null} titulo={`Confirmar recálculo — ${visita.utenteNome}`} proposta={confirmacao?.proposta ?? null} nomesUtentes={new Map([[visita.visitaId, visita.utenteNome]])} horariosAtuais={new Map([[visita.visitaId, { inicio: visita.inicioPrevisto, fim: visita.fimPrevisto }]])} aProcessar={aGuardar} onConfirmar={confirmar} onCancelar={() => setConfirmacao(null)} />
   </section>;
 }
 

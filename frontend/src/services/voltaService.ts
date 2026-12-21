@@ -366,9 +366,26 @@ export async function registarHorariosReaisVolta(
     body: JSON.stringify({
       partida_real: dados.partidaReal ?? null,
       regresso_real: dados.regressoReal ?? null,
+      confirmar: true,
     }),
   });
   return mapearVoltaDetalhe(dto);
+}
+
+export interface PrevisaoRecalculoHorarios {
+  visitas_alteradas: Array<{ visita_id: number; inicio_previsto: string | null; fim_previsto: string | null }>;
+  regresso_previsto: string | null;
+  compromete_regresso_beja: boolean;
+  aviso_regresso_beja: string | null;
+  conflitos: string[];
+}
+
+export async function preverHorariosReaisVolta(voltaId: number, dados: { partidaReal?: string | null; regressoReal?: string | null }): Promise<PrevisaoRecalculoHorarios> {
+  return apiFetch(`/voltas/${voltaId}/horarios-reais`, { method: 'PUT', body: JSON.stringify({ partida_real: dados.partidaReal ?? null, regresso_real: dados.regressoReal ?? null, confirmar: false }) });
+}
+
+export async function preverHorariosReaisVisita(voltaId: number, visitaId: number, dados: { inicioReal?: string | null; fimReal?: string | null }): Promise<PrevisaoRecalculoHorarios> {
+  return apiFetch(`/voltas/${voltaId}/visitas/${visitaId}/horarios-reais`, { method: 'PUT', body: JSON.stringify({ inicio_real: dados.inicioReal ?? null, fim_real: dados.fimReal ?? null, confirmar: false }) });
 }
 
 // Regista os horários reais de início/fim de uma visita específica dentro da volta.
@@ -384,6 +401,7 @@ export async function registarHorariosReaisVisita(
       body: JSON.stringify({
         inicio_real: dados.inicioReal ?? null,
         fim_real: dados.fimReal ?? null,
+        confirmar: true,
       }),
     },
   );

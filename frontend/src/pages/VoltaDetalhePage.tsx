@@ -5,6 +5,9 @@ import {
   getVoltaDetalhe,
   registarHorariosReaisVisita,
   registarHorariosReaisVolta,
+  preverHorariosReaisVolta,
+  preverHorariosReaisVisita,
+  type PrevisaoRecalculoHorarios,
   confirmarVolta,
   concluirVolta,
   cancelarVisita,
@@ -14,6 +17,7 @@ import { LABEL_ESTADO_VISITA, COR_ESTADO_VISITA } from '../config/estadoVisita';
 import EcraCarregamento from '../components/EcraCarregamento';
 import MapaPercursoVolta from '../components/MapaPercursoVolta';
 import ModalConfirmacao from '../components/ModalConfirmacao';
+import ModalPrevisaoHorarios from '../components/ModalPrevisaoHorarios';
 import ModalAjustarRegresso from '../components/ModalAjustarRegresso';
 import OcorrenciasVisita from '../components/OcorrenciasVisita';
 import { formatarHora } from '../utils/formatarHora';
@@ -27,6 +31,10 @@ interface VisitaComLocal extends VisitaDetalhe {
   localNome: string | null;
   localMorada: string;
 }
+
+type DadosRecalculoPendente =
+  | { tipo: 'volta'; voltaId: number; partidaReal: string | null; regressoReal: string | null }
+  | { tipo: 'visita'; voltaId: number; visitaId: number; inicioReal: string | null; fimReal: string | null; utenteNome: string };
 
 // Extrai só a parte HH:MM de uma data/hora ISO, para preencher um input
 // type="time". Devolve '' se a data for nula/inválida (ex.: horário real
@@ -88,6 +96,8 @@ const VoltaDetalhePage = () => {
   const [mensagemErro, setMensagemErro] = useState<string | null>(null);
   const [mensagemSucesso, setMensagemSucesso] = useState<string | null>(null);
   const [aAtualizarEstado, setAAtualizarEstado] = useState(false);
+  const [recalculoPendente, setRecalculoPendente] = useState<{ proposta: PrevisaoRecalculoHorarios; dados: DadosRecalculoPendente } | null>(null);
+  const [aConfirmarRecalculo, setAConfirmarRecalculo] = useState(false);
 
   // Cancelar visita (exige motivo — RF29)
   const [visitaParaCancelar, setVisitaParaCancelar] = useState<VisitaComLocal | null>(null);
@@ -224,18 +234,8 @@ const VoltaDetalhePage = () => {
 
     setAGuardarVolta(true);
     try {
-      const atualizada = await registarHorariosReaisVolta(volta.id, {
-        partidaReal: partidaIso,
-        regressoReal: regressoIso,
-      });
-      setVolta(atualizada);
-      setPartidaRealHora(extrairHoraInput(atualizada.partidaReal));
-      setRegressoRealHora(extrairHoraInput(atualizada.regressoReal));
-      setMensagemSucesso(
-        atualizada.resumo && atualizada.resumo.atrasoSaidaMin > 0
-          ? `Saída real registada (+${formatarDuracao(atualizada.resumo.atrasoSaidaMin)}). Os horários previstos seguintes e o regresso foram ajustados automaticamente.`
-          : 'Horários reais da volta guardados com sucesso.',
-      );
+      const proposta = await preverHorariosReaisVolta(volta.id, { partidaReal: partidaIso, regressoReal: regressoIso });
+      setRecalculoPendente({ proposta, dados: { tipo: 'volta', voltaId: volta.id, partidaReal: partidaIso, regressoReal: regressoIso } });
     } catch (erro) {
       setMensagemErro(erro instanceof Error ? erro.message : 'Não foi possível guardar os horários da volta.');
     } finally {
@@ -263,18 +263,40 @@ const VoltaDetalhePage = () => {
 
     setAGuardarVisita(true);
     try {
-      const atualizada = await registarHorariosReaisVisita(volta.id, visitaSelecionada.visitaId, {
-        inicioReal: inicioIso,
-        fimReal: fimIso,
-      });
-      setVolta(atualizada);
-      setMensagemSucesso(
-        `Horários reais de ${visitaSelecionada.utenteNome} guardados. Eventuais atrasos foram propagados para as visitas seguintes e para o regresso previsto.`,
-      );
+      const proposta = await preverHorariosReaisVisita(volta.id, visitaSelecionada.visitaId, { inicioReal: inicioIso, fimReal: fimIso });
+      setRecalculoPendente({ proposta, dados: { tipo: 'visita', voltaId: volta.id, visitaId: visitaSelecionada.visitaId, inicioReal: inicioIso, fimReal: fimIso, utenteNome: visitaSelecionada.utenteNome } });
     } catch (erro) {
       setMensagemErro(erro instanceof Error ? erro.message : 'Não foi possível guardar os horários da visita.');
     } finally {
       setAGuardarVisita(false);
+    }
+  };
+
+  const confirmarRecalculoHorarios = async () => {
+    if (!recalculoPendente) return;
+    setAConfirmarRecalculo(true);
+    setMensagemErro(null);
+    setMensagemSucesso(null);
+    try {
+      const { dados } = recalculoPendente;
+      const atualizada = dados.tipo === 'volta'
+        ? await registarHorariosReaisVolta(dados.voltaId, { partidaReal: dados.partidaReal, regressoReal: dados.regressoReal })
+        : await registarHorariosReaisVisita(dados.voltaId, dados.visitaId, { inicioReal: dados.inicioReal, fimReal: dados.fimReal });
+      setVolta(atualizada);
+      if (dados.tipo === 'volta') {
+        setPartidaRealHora(extrairHoraInput(atualizada.partidaReal));
+        setRegressoRealHora(extrairHoraInput(atualizada.regressoReal));
+        setMensagemSucesso(atualizada.resumo && atualizada.resumo.atrasoSaidaMin > 0
+          ? `Saída real registada (+${formatarDuracao(atualizada.resumo.atrasoSaidaMin)}). Horários seguintes e regresso recalculados.`
+          : 'Horários reais da volta guardados com sucesso.');
+      } else {
+        setMensagemSucesso(`Horários reais de ${dados.utenteNome} guardados e recálculo confirmado.`);
+      }
+    } catch (erro) {
+      setMensagemErro(erro instanceof Error ? erro.message : 'Não foi possível guardar os horários.');
+    } finally {
+      setAConfirmarRecalculo(false);
+      setRecalculoPendente(null);
     }
   };
 
@@ -832,6 +854,16 @@ const VoltaDetalhePage = () => {
       {/* Modal de confirmação de cancelamento de visita — o botão de
           confirmar fica desativado enquanto não houver motivo escrito
           (confirmarDesabilitado), por ser obrigatório (RF29). */}
+      <ModalPrevisaoHorarios
+        aberto={recalculoPendente !== null}
+        titulo={recalculoPendente?.dados.tipo === 'visita' ? `Confirmar recálculo — ${recalculoPendente.dados.utenteNome}` : 'Confirmar recálculo da volta'}
+        proposta={recalculoPendente?.proposta ?? null}
+        nomesUtentes={new Map(visitas.map((visita) => [visita.visitaId, visita.utenteNome]))}
+        horariosAtuais={new Map(visitas.map((visita) => [visita.visitaId, { inicio: visita.inicioPrevisto, fim: visita.fimPrevisto }]))}
+        aProcessar={aConfirmarRecalculo}
+        onConfirmar={confirmarRecalculoHorarios}
+        onCancelar={() => setRecalculoPendente(null)}
+      />
       <ModalConfirmacao
         aberto={visitaParaCancelar !== null}
         titulo="Cancelar visita"

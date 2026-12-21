@@ -38,6 +38,32 @@ from app.services.voltas_comum import (
 router = APIRouter(prefix="/voltas", tags=["voltas"])
 
 
+def _conflitos_horarios_propostos(conn, volta_id: int, alteradas: list[VisitaAgendaItem]) -> list[str]:
+    """Deteta colisões entre visitas do mesmo utente dentro da volta, sem gravar a proposta."""
+    if not alteradas:
+        return []
+    rows = conn.execute(
+        """SELECT vis.id, vis.utente_id, vis.estado, vis.inicio_previsto, vis.fim_previsto
+           FROM visita vis JOIN paragem p ON p.id = vis.paragem_id
+           WHERE p.volta_id = %s AND vis.estado IN ('PLANEADA', 'EM_CURSO')""",
+        (volta_id,),
+    ).fetchall()
+    propostas = {item.visita_id: item for item in alteradas}
+    intervalos = []
+    for row in rows:
+        proposta = propostas.get(row["id"])
+        inicio = proposta.inicio_previsto if proposta else row["inicio_previsto"]
+        fim = proposta.fim_previsto if proposta else row["fim_previsto"]
+        if inicio is not None and fim is not None:
+            intervalos.append((row["id"], row["utente_id"], inicio, fim))
+    conflitos = []
+    for indice, atual in enumerate(intervalos):
+        for seguinte in intervalos[indice + 1:]:
+            if atual[1] == seguinte[1] and atual[2] < seguinte[3] and seguinte[2] < atual[3]:
+                conflitos.append(f"Visitas #{atual[0]} e #{seguinte[0]} ficam sobrepostas.")
+    return conflitos
+
+
 @router.put("/{volta_id}/horarios-reais")
 def registar_horarios_reais_volta(
     volta_id: int,
@@ -109,6 +135,7 @@ def registar_horarios_reais_volta(
 
     hora_limite_beja = obter_hora_limite_beja(conn)
     novo_regresso_previsto = volta["regresso_previsto"]
+    ajuste = None
 
     if dados.partida_real is not None and volta["partida_prevista"] is not None:
         visitas = carregar_visitas_para_ajuste(volta_id, conn)
@@ -126,6 +153,22 @@ def registar_horarios_reais_volta(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         novo_regresso_previsto = ajuste.novo_regresso_previsto
+
+    propostas_horarios = ajuste.visitas_ajustadas if ajuste else []
+    conflitos = _conflitos_horarios_propostos(conn, volta_id, propostas_horarios)
+    if not dados.confirmar:
+        return {
+            "visitas_alteradas": [
+                {"visita_id": item.visita_id, "inicio_previsto": item.inicio_previsto, "fim_previsto": item.fim_previsto}
+                for item in (ajuste.visitas_ajustadas if ajuste else [])
+            ],
+            "regresso_previsto": novo_regresso_previsto,
+            "compromete_regresso_beja": bool(ajuste and ajuste.compromete_regresso_beja),
+            "aviso_regresso_beja": ajuste.aviso_regresso_beja if ajuste else None,
+            "conflitos": conflitos,
+        }
+    if conflitos:
+        raise HTTPException(status_code=409, detail="; ".join(conflitos))
 
         # Atualiza por ordem inversa para nunca provocar sobreposição transitória no trigger de participantes.
         # Ao avançar os horários previstos um a um na ordem normal (primeiro a visita mais antiga), existiria
@@ -260,6 +303,21 @@ def registar_horarios_reais_visita(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    conflitos = _conflitos_horarios_propostos(conn, volta_id, ajuste.visitas_ajustadas)
+    if not dados.confirmar:
+        return {
+            "visitas_alteradas": [
+                {"visita_id": item.visita_id, "inicio_previsto": item.inicio_previsto, "fim_previsto": item.fim_previsto}
+                for item in ajuste.visitas_ajustadas
+            ],
+            "regresso_previsto": ajuste.novo_regresso_previsto,
+            "compromete_regresso_beja": ajuste.compromete_regresso_beja,
+            "aviso_regresso_beja": ajuste.aviso_regresso_beja,
+            "conflitos": conflitos,
+        }
+    if conflitos:
+        raise HTTPException(status_code=409, detail="; ".join(conflitos))
 
     with tratar_erro_bd(conn):
         for v_ajustada in reversed(ajuste.visitas_ajustadas):
