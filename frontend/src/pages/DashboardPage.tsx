@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import FichaUtenteCard from '../components/FichaUtenteCard';
 import MapaLeaflet from '../components/MapaLeaflet';
 import PesquisaUtente from '../components/PesquisaUtente';
@@ -9,10 +9,9 @@ import EditarUtenteModal from '../components/EditarUtenteModal';
 import EcraCarregamento from '../components/EcraCarregamento';
 import { comAtrasoMinimo } from '../utils/comAtrasoMinimo';
 import { calcularResumoUtentes } from '../utils/calcularResumoUtentes';
-import { getVisitasAgenda } from '../services/voltaService';
-import { classificarVisitasMapa } from '../utils/estadoVisitasMapa';
+import { useSituacaoVisitas } from '../hooks/useSituacaoVisitas';
 import type { Utente } from '../types/utente';
-import { filtrarUtentes, filtrosVazios, type FiltrosUtentes } from '../utils/filtrosUtentes';
+import { filtrarUtentes, filtrosMapaIniciais, type FiltrosUtentes } from '../utils/filtrosUtentes';
 
 
 // Página principal (Dashboard): mostra a ficha do utente selecionado, o mapa
@@ -23,25 +22,21 @@ import { filtrarUtentes, filtrosVazios, type FiltrosUtentes } from '../utils/fil
 const DashboardPage: React.FC = () => {
   const [utentes, setUtentes] = useState<Utente[]>([]);
   const [utenteSelecionado, setUtenteSelecionado] = useState<Utente | null>(null);
-  const [filtros, setFiltros] = useState<FiltrosUtentes>(filtrosVazios);
+  const [filtros, setFiltros] = useState<FiltrosUtentes>(filtrosMapaIniciais);
+  const [aEscolherReferencia, setAEscolherReferencia] = useState(false);
   const [modalAberto, setModalAberto] = useState(false);
   const [carregando, setCarregando] = useState(true);
-  const [estadoVisitas, setEstadoVisitas] = useState<Record<string, string>>({});
+  const situacaoVisitas = useSituacaoVisitas();
 
   // Carrega a lista de utentes uma única vez ao montar a página e seleciona
-  // o primeiro como utente em destaque por defeito (para a ficha não
+  // o primeiro ativo como utente em destaque por defeito (para a ficha não
   // aparecer vazia). comAtrasoMinimo garante um tempo mínimo de ecrã de
   // carregamento, evitando um "flash" quando a resposta é muito rápida.
   useEffect(() => {
-    const hoje = new Date();
-    const passado = new Date(hoje); passado.setDate(passado.getDate() - 365);
-    const futuro = new Date(hoje); futuro.setDate(futuro.getDate() + 365);
-    const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    Promise.all([getUtentes({ incluirInativos: true }), getVisitasAgenda({ dataInicio: iso(passado), dataFim: iso(futuro) }).catch(() => [])])
-      .then(([lista, visitas]) => {
+    comAtrasoMinimo(getUtentes({ incluirInativos: true }))
+      .then((lista) => {
         setUtentes(lista);
-        setUtenteSelecionado(lista[0] ?? null);
-        setEstadoVisitas(classificarVisitasMapa(visitas, hoje));
+        setUtenteSelecionado(lista.find((utente) => utente.estado === 'Ativo') ?? lista[0] ?? null);
       })
       .catch(() => {
         setUtentes([]);
@@ -61,18 +56,18 @@ const DashboardPage: React.FC = () => {
     }
   };
 
-  // Callback do PainelPrioridades: atualiza o filtro partilhado com o mapa
-  // quando o utilizador seleciona (ou limpa) uma prioridade.
-  const aplicarFiltroMapa = (prioridade: string | null) => {
-    setFiltros((atuais) => {
-      if (prioridade === null) return { ...atuais, prioridade: null, prioridades: [] };
-      const selecionadas = atuais.prioridades.length ? atuais.prioridades : atuais.prioridade ? [atuais.prioridade] : [];
-      return { ...atuais, prioridade: null, prioridades: selecionadas.includes(prioridade) ? selecionadas.filter((item) => item !== prioridade) : [...selecionadas, prioridade] };
-    });
+  // Novo ponto de referência do filtro de proximidade; sem raio, aplica 10 km.
+  const definirReferencia = (referencia: NonNullable<FiltrosUtentes['referencia']>) => {
+    setFiltros((atuais) => ({ ...atuais, referencia, raioKm: atuais.raioKm ?? 10 }));
+    setAEscolherReferencia(false);
   };
 
-  // Utentes inativos não entram no planeamento nem no mapa (RF03)
-  const utentesFiltrados = filtrarUtentes(utentes, filtros, estadoVisitas);
+  // Conjunto visível: alimenta o mapa e os indicadores (RF16/RF17). Por omissão
+  // só inclui os ativos (RF03).
+  const utentesFiltrados = useMemo(
+    () => filtrarUtentes(utentes, filtros, situacaoVisitas.porUtente),
+    [utentes, filtros, situacaoVisitas.porUtente],
+  );
   const resumoUtentes = calcularResumoUtentes(utentesFiltrados);
 
   // Abre o modal de edição da ficha do utente atualmente selecionado.
@@ -108,12 +103,24 @@ const DashboardPage: React.FC = () => {
         </div>
 
         <div className="col-12 col-md-5 h-100 dashboard-col dashboard-col-mapa">
-          {/* Passamos a lista (sem inativos) e o filtro para o mapa */}
-          <MapaLeaflet utentes={utentesFiltrados} onSelecionarUtente={setUtenteSelecionado} />
+          <MapaLeaflet
+            utentes={utentesFiltrados}
+            onSelecionarUtente={setUtenteSelecionado}
+            proximidade={filtros}
+            aEscolherReferencia={aEscolherReferencia}
+            onEscolherReferencia={definirReferencia}
+          />
         </div>
 
         <div className="col-12 col-md-3 h-100 dashboard-col dashboard-col-prioridades">
-          <PainelPrioridades filtroAtivo={filtros.prioridade} onAlterarFiltro={aplicarFiltroMapa} utentes={utentes} filtros={filtros} onAlterarFiltros={setFiltros} />
+          <PainelPrioridades
+            utentes={utentes}
+            filtros={filtros}
+            onAlterarFiltros={setFiltros}
+            situacaoVisitas={situacaoVisitas}
+            onEscolherReferencia={() => setAEscolherReferencia((atual) => !atual)}
+            aEscolherReferencia={aEscolherReferencia}
+          />
         </div>
       </div>
 

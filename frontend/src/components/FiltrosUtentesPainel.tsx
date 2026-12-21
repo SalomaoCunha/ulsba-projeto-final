@@ -1,7 +1,11 @@
 import React, { useMemo } from 'react';
 import { Dropdown, Form } from 'react-bootstrap';
 import type { Utente } from '../types/utente';
-import { NIVEIS_PRIORIDADE, NIVEIS_COMPLEXIDADE } from '@/config/niveis';
+import { NIVEIS_COMPLEXIDADE } from '@/config/niveis';
+import { useNiveisPrioridade } from '../hooks/useNiveisPrioridade';
+import type { SituacaoVisitas } from '../hooks/useSituacaoVisitas';
+import FiltroEstadoVisitas from './FiltroEstadoVisitas';
+import FiltroProximidade from './FiltroProximidade';
 import { filtrosVazios, type FiltrosUtentes } from '../utils/filtrosUtentes';
 
 interface Props {
@@ -13,15 +17,23 @@ interface Props {
   // Chamado com o novo objeto de filtros sempre que algum campo muda; o
   // componente pai é que aplica os filtros à lista de utentes.
   onChange: (filtros: FiltrosUtentes) => void;
+  situacaoVisitas: SituacaoVisitas;
+  // Rótulo da opção sem filtro de estado (a lista de utentes esconde os inativos).
+  rotuloTodosEstados?: string;
+  onEscolherReferencia?: () => void;
+  aEscolherReferencia?: boolean;
 }
 
 // Painel de filtros da lista/mapa de utentes (prioridade, complexidade,
 // estado, equipa, localidade e intervalo de datas da última visita). É um
 // componente controlado: não guarda o estado dos filtros, só o reporta via
 // `onChange` — quem decide o que fazer com eles é o componente pai.
-const FiltrosUtentesPainel: React.FC<Props> = ({ utentes, filtros, onChange }) => {
+const FiltrosUtentesPainel: React.FC<Props> = ({
+  utentes, filtros, onChange, situacaoVisitas, rotuloTodosEstados = 'Todos', onEscolherReferencia, aEscolherReferencia,
+}) => {
+  const niveis = useNiveisPrioridade();
   // Atualiza um único campo do objeto de filtros, mantendo os restantes.
-  const atualizar = (campo: 'prioridade' | 'complexidade' | 'estado' | 'equipa' | 'tipoLocal' | 'dataDe' | 'dataAte', valor: string | null) => {
+  const atualizar = (campo: 'complexidade' | 'estado' | 'equipa' | 'tipoLocal' | 'dataDe' | 'dataAte', valor: string | null) => {
     onChange({ ...filtros, [campo]: valor });
   };
 
@@ -64,6 +76,16 @@ const FiltrosUtentesPainel: React.FC<Props> = ({ utentes, filtros, onChange }) =
     });
   };
 
+  const alternarPrioridade = (prioridade: string) => {
+    const atuais = filtros.prioridades;
+    onChange({
+      ...filtros,
+      prioridades: atuais.includes(prioridade)
+        ? atuais.filter((item) => item !== prioridade)
+        : [...atuais, prioridade],
+    });
+  };
+
   // Equivalente a alternarLocalidade, mas para o filtro de concelho.
   const alternarConcelho = (concelho: string) => {
     const atuais = filtros.concelhos;
@@ -79,17 +101,32 @@ const FiltrosUtentesPainel: React.FC<Props> = ({ utentes, filtros, onChange }) =
     <div className="card-header bg-white border-bottom p-3">
       <div className="d-flex gap-3 flex-wrap align-items-end">
         <div>
-          <label className="form-label text-muted small fw-medium mb-1">Prioridade</label>
-          <select
-            className="form-select form-select-sm"
-            value={filtros.prioridade ?? ''}
-            onChange={(e) => atualizar('prioridade', e.target.value || null)}
-          >
-            <option value="">Todas</option>
-            {NIVEIS_PRIORIDADE.map((n) => (
-              <option key={n.valor} value={n.valor}>{n.label}</option>
-            ))}
-          </select>
+          <label className="form-label text-muted small fw-medium mb-1 d-block">Prioridade</label>
+          <Dropdown autoClose="outside">
+            <Dropdown.Toggle variant="outline-secondary" size="sm" aria-label="Filtrar por prioridade">
+              {filtros.prioridades.length === 0 ? 'Todas' : `${filtros.prioridades.length} selecionada(s)`}
+            </Dropdown.Toggle>
+            <Dropdown.Menu className="p-2">
+              <Form.Check
+                id="filtro-utentes-todas-prioridades"
+                type="checkbox"
+                label="Todas"
+                checked={filtros.prioridades.length === 0}
+                onChange={() => onChange({ ...filtros, prioridades: [] })}
+              />
+              <hr className="my-2" />
+              {niveis.map((nivel) => (
+                <Form.Check
+                  key={nivel.valor}
+                  id={`filtro-utentes-prioridade-${nivel.ordem}`}
+                  type="checkbox"
+                  label={nivel.label}
+                  checked={filtros.prioridades.includes(nivel.valor)}
+                  onChange={() => alternarPrioridade(nivel.valor)}
+                />
+              ))}
+            </Dropdown.Menu>
+          </Dropdown>
         </div>
 
         <div>
@@ -113,7 +150,7 @@ const FiltrosUtentesPainel: React.FC<Props> = ({ utentes, filtros, onChange }) =
             value={filtros.estado ?? ''}
             onChange={(e) => atualizar('estado', e.target.value || null)}
           >
-            <option value="">Todos</option>
+            <option value="">{rotuloTodosEstados}</option>
             <option value="Ativo">Ativo</option>
             <option value="Referenciado">Referenciado</option>
             <option value="Inativo">Inativo</option>
@@ -151,20 +188,15 @@ const FiltrosUtentesPainel: React.FC<Props> = ({ utentes, filtros, onChange }) =
           </select>
         </div>
 
-        <div>
-          <label className="form-label text-muted small fw-medium mb-1">Estado das visitas</label>
-          <select className="form-select form-select-sm" value={filtros.estadoVisitas ?? ''} onChange={(e) => onChange({ ...filtros, estadoVisitas: (e.target.value || null) as FiltrosUtentes['estadoVisitas'] })}>
-            <option value="">Todos</option><option value="ATRASADAS">Visitas atrasadas</option><option value="HOJE">Agendadas para hoje</option><option value="PROXIMOS">Próximos 7 dias</option><option value="FUTUROS">Depois dos próximos 7 dias</option><option value="SEM_VISITA">Sem visita agendada</option>
-          </select>
-        </div>
+        <FiltroEstadoVisitas id="filtro-utentes-visitas" filtros={filtros} onChange={onChange} situacao={situacaoVisitas} />
 
-        <div>
-          <label className="form-label text-muted small fw-medium mb-1">Proximidade da base de Beja</label>
-          <select className="form-select form-select-sm" value={filtros.raioKm ?? ''} onChange={(e) => onChange({ ...filtros, raioKm: e.target.value ? Number(e.target.value) : null })}>
-            <option value="">Todas as distâncias</option>{[5, 10, 20, 50].map((km) => <option key={km} value={km}>Até {km} km</option>)}
-          </select>
-          {filtros.raioKm !== null && <small className="text-muted">Referência: Base de Beja (38.015, -7.863)</small>}
-        </div>
+        <FiltroProximidade
+          id="filtro-utentes-proximidade"
+          filtros={filtros}
+          onChange={onChange}
+          onEscolherNoMapa={onEscolherReferencia}
+          aEscolherNoMapa={aEscolherReferencia}
+        />
 
         <div>
           <label className="form-label text-muted small fw-medium mb-1 d-block">Localidade</label>

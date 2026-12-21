@@ -7,6 +7,7 @@ import VerUtenteModal from '../components/VerUtenteModal';
 import EditarUtenteModal from '../components/EditarUtenteModal';
 import FiltrosUtentesPainel from '../components/FiltrosUtentesPainel';
 import EcraCarregamento from '../components/EcraCarregamento';
+import { useSituacaoVisitas } from '../hooks/useSituacaoVisitas';
 import { comAtrasoMinimo } from '../utils/comAtrasoMinimo';
 import { filtrarUtentes, filtrosVazios, type FiltrosUtentes } from '../utils/filtrosUtentes';
 import { formatarData } from '../utils/formatarData';
@@ -19,6 +20,7 @@ const UtentesPage: React.FC = () => {
 
   const [filtros, setFiltros] = useState<FiltrosUtentes>(filtrosVazios);
 
+  const situacaoVisitas = useSituacaoVisitas();
   const [filtrosAbertos, setFiltrosAbertos] = useState(false);
 
   const [utenteEmFoco, setUtenteEmFoco] = useState<Utente | null>(null);
@@ -34,7 +36,7 @@ const UtentesPage: React.FC = () => {
   // comAtrasoMinimo garante um tempo mínimo no ecrã de carregamento, para não
   // "piscar" quando a resposta do servidor é demasiado rápida.
   useEffect(() => {
-    comAtrasoMinimo(getUtentes())
+    comAtrasoMinimo(getUtentes({ incluirInativos: true }))
       .then(setUtentes)
       .catch(() => setUtentes([]))
       .finally(() => setCarregando(false));
@@ -95,10 +97,12 @@ const UtentesPage: React.FC = () => {
   };
 
   // Aplica primeiro os filtros avançados (painel de filtros) e depois a
-  // pesquisa livre por nome ou número de utente, só no texto já filtrado.
+  // pesquisa livre por nome, número de utente ou localidade, só no texto já filtrado.
   const termo = termoPesquisa.trim().toLowerCase();
-  const utentesFiltrados = filtrarUtentes(utentes, filtros).filter((u) =>
-    !termo || u.nome.toLowerCase().includes(termo) || u.numeroUtente.toLowerCase().includes(termo),
+  const utentesFiltrados = filtrarUtentes(utentes, filtros, situacaoVisitas.porUtente).filter((u) =>
+    // Os inativos só aparecem quando se pedem explicitamente (RF03).
+    (u.estado !== 'Inativo' || filtros.estado === 'Inativo') &&
+    (!termo || u.nome.toLowerCase().includes(termo) || u.numeroUtente.toLowerCase().includes(termo) || u.localidade.toLowerCase().includes(termo)),
   );
 
   // Paginação client-side sobre a lista já filtrada. paginaValida garante que,
@@ -175,7 +179,7 @@ const UtentesPage: React.FC = () => {
             <input
               type="text"
               className="form-control bg-light border-start-0"
-              placeholder="Pesquisar por nome ou número..."
+              placeholder="Pesquisar por nome, número ou localidade..."
               value={termoPesquisa}
               onChange={(e) => {
                 setTermoPesquisa(e.target.value);
@@ -195,6 +199,8 @@ const UtentesPage: React.FC = () => {
           <FiltrosUtentesPainel
             utentes={utentes}
             filtros={filtros}
+            situacaoVisitas={situacaoVisitas}
+            rotuloTodosEstados="Todos (exceto inativos)"
             onChange={(novosFiltros) => {
               setFiltros(novosFiltros);
               setPaginaAtual(1);

@@ -1,3 +1,4 @@
+import { BASE_BEJA } from '@/config/baseBeja';
 import { useEffect, useMemo, useState } from 'react';
 import { differenceInCalendarDays, format, parseISO } from 'date-fns';
 import { Dropdown, Form } from 'react-bootstrap';
@@ -42,15 +43,6 @@ interface Props {
   // página pai poder recarregar a lista/calendário.
   onCriada: () => void;
 }
-
-// Ponto de partida e regresso de todas as voltas (sede/base operacional em
-// Beja). Usado como origem da pré-visualização de rota e como referência de
-// proximidade quando ainda não há nenhum utente selecionado.
-const BASE_BEJA: { lat: number; lng: number; nome: string } = {
-  lat: 38.016,
-  lng: -7.872,
-  nome: 'Base Beja',
-};
 
 // Resultado do pedido de previsão para uma dada `chave` (seleção + partida).
 // `previsao` null = o pedido falhou (ex.: utente sem local) e `erro` diz porquê.

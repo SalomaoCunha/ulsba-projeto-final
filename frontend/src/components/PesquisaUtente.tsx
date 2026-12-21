@@ -39,7 +39,7 @@ const PesquisaUtente: React.FC<Props> = ({ utentes, onPesquisar }) => {
   };
 
   // --- Lógica para o campo do Nome ---
-  // Igual ao campo do número, mas filtra por nome e ignora maiúsculas/minúsculas.
+  // Igual ao campo do número, mas filtra por nome ou localidade e ignora maiúsculas/minúsculas.
   const handleNomeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
     setNome(val);
@@ -109,6 +109,7 @@ const PesquisaUtente: React.FC<Props> = ({ utentes, onPesquisar }) => {
                 >
                   <span className="text-muted" style={{ width: '45px' }}>{ut.numeroUtente}</span>
                   <span className="fw-medium text-dark">{ut.nome}</span>
+                  <span className="text-muted ms-auto">{ut.localidade}</span>
                 </button>
               ))}
             </div>
@@ -124,7 +125,7 @@ const PesquisaUtente: React.FC<Props> = ({ utentes, onPesquisar }) => {
 
         {/* --- Pesquisa por Nome --- */}
         <div className="position-relative">
-          <label className="form-label text-muted small fw-medium mb-1">Nome do Utente</label>
+          <label className="form-label text-muted small fw-medium mb-1">Nome ou localidade</label>
           <div className="input-group">
             <input 
               type="text" 
@@ -156,6 +157,7 @@ const PesquisaUtente: React.FC<Props> = ({ utentes, onPesquisar }) => {
                 >
                   <span className="text-muted" style={{ width: '45px' }}>{ut.numeroUtente}</span>
                   <span className="fw-medium text-dark">{ut.nome}</span>
+                  <span className="text-muted ms-auto">{ut.localidade}</span>
                 </button>
               ))}
             </div>

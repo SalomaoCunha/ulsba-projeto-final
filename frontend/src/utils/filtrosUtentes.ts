@@ -1,15 +1,20 @@
 import type { Utente } from '../types/utente';
+import { BASE_BEJA } from '@/config/baseBeja';
+import { distanciaKm, type Coordenadas } from './distancia';
+import type { EstadoVisitasMapa } from './estadoVisitasMapa';
 
 // Conjunto de filtros aplicáveis à listagem de utentes (todos opcionais/nulos = sem filtro).
 export interface FiltrosUtentes {
-  prioridade: string | null;
+  // Vários níveis em simultâneo (OR entre eles); vazio = todos.
   prioridades: string[];
   complexidade: string | null;
   estado: string | null;
   equipa: string | null;
   tipoLocal: string | null;
-  estadoVisitas: 'ATRASADAS' | 'HOJE' | 'PROXIMOS' | 'SEM_VISITA' | null;
+  estadoVisitas: EstadoVisitasMapa | null;
   raioKm: number | null;
+  // Ponto a partir do qual se mede o raio; null = Base de Beja.
+  referencia: (Coordenadas & { nome: string }) | null;
   // Várias localidades selecionáveis em simultâneo (OR entre elas); vazio = todas.
   // "Localidade" é o texto livre da morada (ex.: freguesia/povoação); é
   // diferente de "concelho" (abaixo), que é o concelho administrativo —
@@ -23,7 +28,6 @@ export interface FiltrosUtentes {
 
 // Estado inicial/"sem filtros" de FiltrosUtentes, usado para repor a listagem completa.
 export const filtrosVazios: FiltrosUtentes = {
-  prioridade: null,
   prioridades: [],
   complexidade: null,
   estado: null,
@@ -31,21 +35,32 @@ export const filtrosVazios: FiltrosUtentes = {
   tipoLocal: null,
   estadoVisitas: null,
   raioKm: null,
+  referencia: null,
   localidades: [],
   concelhos: [],
   dataDe: '',
   dataAte: '',
 };
 
+// Os mapas abrem só com os utentes ativos (RF03); os inativos e referenciados
+// continuam acessíveis no filtro de estado ou limpando os filtros.
+export const filtrosMapaIniciais: FiltrosUtentes = { ...filtrosVazios, estado: 'Ativo' };
+
+// Número de critérios ativos (vários valores no mesmo critério contam um).
+export function contarFiltrosAtivos(filtros: FiltrosUtentes): number {
+  return [
+    filtros.prioridades.length, filtros.complexidade, filtros.estado, filtros.equipa, filtros.tipoLocal,
+    filtros.estadoVisitas, filtros.raioKm, filtros.localidades.length, filtros.concelhos.length,
+    filtros.dataDe, filtros.dataAte,
+  ].filter(Boolean).length;
+}
+
 // Aplica o conjunto de FiltrosUtentes a uma lista de utentes, devolvendo apenas os
 // que cumprem todas as condições ativas (prioridade, complexidade, estado, equipa,
 // localidades e intervalo de datas da última visita).
-export function filtrarUtentes(utentes: Utente[], filtros: FiltrosUtentes, visitasPorUtente?: Record<string, string>): Utente[] {
+export function filtrarUtentes(utentes: Utente[], filtros: FiltrosUtentes, visitasPorUtente: Record<string, EstadoVisitasMapa>): Utente[] {
   return utentes.filter((u) => {
     if (filtros.prioridades.length > 0 && !filtros.prioridades.includes(u.prioridade)) {
-      return false;
-    }
-    if (filtros.prioridades.length === 0 && filtros.prioridade && u.prioridade !== filtros.prioridade) {
       return false;
     }
     if (filtros.complexidade && u.complexidade !== filtros.complexidade) {
@@ -63,15 +78,12 @@ export function filtrarUtentes(utentes: Utente[], filtros: FiltrosUtentes, visit
     if (filtros.tipoLocal && u.tipoLocal !== filtros.tipoLocal) {
       return false;
     }
-    if (filtros.estadoVisitas && visitasPorUtente && (visitasPorUtente[String(u.id)] ?? 'SEM_VISITA') !== filtros.estadoVisitas) return false;
+    if (filtros.estadoVisitas && (visitasPorUtente[String(u.id)] ?? 'SEM_VISITA') !== filtros.estadoVisitas) {
+      return false;
+    }
     if (filtros.raioKm !== null) {
       if (u.lat === null || u.lng === null) return false;
-      const rad = Math.PI / 180;
-      const dLat = (u.lat - 38.015) * rad;
-      const dLng = (u.lng - -7.863) * rad;
-      const a = Math.sin(dLat / 2) ** 2 + Math.cos(38.015 * rad) * Math.cos(u.lat * rad) * Math.sin(dLng / 2) ** 2;
-      const distancia = 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-      if (distancia > filtros.raioKm) return false;
+      if (distanciaKm(filtros.referencia ?? BASE_BEJA, { lat: u.lat, lng: u.lng }) > filtros.raioKm) return false;
     }
     if (filtros.localidades.length > 0 && !filtros.localidades.includes(u.localidade)) {
       return false;

@@ -332,6 +332,15 @@ h1, h2, h3, h4, h5, h6 {
   overflow: hidden;
 }
 
+/* Lado a lado, as colunas ocupam 100% da altura: o espaçamento vertical do
+   .g-3 excedia a grelha em 16px. O fundo ficava cortado e o primeiro clique
+   num marcador (que dá foco ao mapa) fazia a grelha saltar, perdendo o clique. */
+@media (min-width: 768px) {
+  .dashboard-row.dashboard-row {
+    --bs-gutter-y: 0;
+  }
+}
+
 .dashboard-col {
   min-height: 0;
   max-height: 100%;
@@ -619,4 +628,19 @@ h1, h2, h3, h4, h5, h6 {
     border-radius: 0;
     min-height: 100%;
   }
+}
+
+
+/* Mapa — grupo de marcadores próximos, com o número de utentes */
+.ulsba-grupo-marcadores {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background-color: #0b5e55;
+  color: #fff;
+  font-size: 0.85rem;
+  font-weight: 700;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
 }
