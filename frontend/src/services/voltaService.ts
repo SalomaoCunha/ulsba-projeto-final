@@ -359,7 +359,7 @@ export async function getVoltaDetalhe(id: number): Promise<VoltaDetalhe> {
 // terreno), distintos dos horários previstos calculados antecipadamente.
 export async function registarHorariosReaisVolta(
   voltaId: number,
-  dados: { partidaReal?: string | null; regressoReal?: string | null },
+  dados: { partidaReal?: string | null; regressoReal?: string | null; tokenPrevisao?: string },
 ): Promise<VoltaDetalhe> {
   const dto = await apiFetch<VoltaDetalheDTO>(`/voltas/${voltaId}/horarios-reais`, {
     method: 'PUT',
@@ -367,6 +367,7 @@ export async function registarHorariosReaisVolta(
       partida_real: dados.partidaReal ?? null,
       regresso_real: dados.regressoReal ?? null,
       confirmar: true,
+      token_previsao: dados.tokenPrevisao,
     }),
   });
   return mapearVoltaDetalhe(dto);
@@ -378,6 +379,7 @@ export interface PrevisaoRecalculoHorarios {
   compromete_regresso_beja: boolean;
   aviso_regresso_beja: string | null;
   conflitos: string[];
+  token_previsao: string;
 }
 
 export async function preverHorariosReaisVolta(voltaId: number, dados: { partidaReal?: string | null; regressoReal?: string | null }): Promise<PrevisaoRecalculoHorarios> {
@@ -392,7 +394,7 @@ export async function preverHorariosReaisVisita(voltaId: number, visitaId: numbe
 export async function registarHorariosReaisVisita(
   voltaId: number,
   visitaId: number,
-  dados: { inicioReal?: string | null; fimReal?: string | null },
+  dados: { inicioReal?: string | null; fimReal?: string | null; tokenPrevisao?: string },
 ): Promise<VoltaDetalhe> {
   const dto = await apiFetch<VoltaDetalheDTO>(
     `/voltas/${voltaId}/visitas/${visitaId}/horarios-reais`,
@@ -402,6 +404,7 @@ export async function registarHorariosReaisVisita(
         inicio_real: dados.inicioReal ?? null,
         fim_real: dados.fimReal ?? null,
         confirmar: true,
+        token_previsao: dados.tokenPrevisao,
       }),
     },
   );

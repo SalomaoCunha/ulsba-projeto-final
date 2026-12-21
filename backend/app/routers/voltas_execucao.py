@@ -4,6 +4,9 @@ cancelamento e retirada de visitas (com o replaneamento do resto da volta).
 Todas as operações devolvem a ficha atualizada através de voltas.obter().
 """
 from dataclasses import replace
+import hashlib
+import hmac
+import json
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -64,6 +67,19 @@ def _conflitos_horarios_propostos(conn, volta_id: int, alteradas: list[VisitaAge
     return conflitos
 
 
+def _token_previsao(volta: dict, visitas: list[VisitaAgendaItem], pedido: dict) -> str:
+    estado = {
+        "volta": {campo: volta.get(campo) for campo in ("id", "estado", "partida_prevista", "regresso_previsto", "partida_real", "regresso_real")},
+        "visitas": [
+            {campo: getattr(visita, campo) for campo in ("visita_id", "paragem_ordem", "estado", "inicio_previsto", "fim_previsto", "inicio_real", "fim_real")}
+            for visita in visitas
+        ],
+        "pedido": pedido,
+    }
+    conteudo = json.dumps(estado, sort_keys=True, default=str, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(conteudo).hexdigest()
+
+
 @router.put("/{volta_id}/horarios-reais")
 def registar_horarios_reais_volta(
     volta_id: int,
@@ -119,6 +135,7 @@ def registar_horarios_reais_volta(
     # A saída/regresso reais não podem deixar de fora horas reais já registadas
     # nas visitas (ex.: saída às 10:40 com uma visita começada às 10:23).
     visitas_volta = carregar_visitas_para_ajuste(volta_id, conn)
+    token_proposta = _token_previsao(volta, visitas_volta, {"partida_real": dados.partida_real, "regresso_real": dados.regresso_real})
     validar_horarios_reais_coerentes(
         partida_real=nova_partida_real,
         regresso_real=novo_regresso_real,
@@ -166,7 +183,10 @@ def registar_horarios_reais_volta(
             "compromete_regresso_beja": bool(ajuste and ajuste.compromete_regresso_beja),
             "aviso_regresso_beja": ajuste.aviso_regresso_beja if ajuste else None,
             "conflitos": conflitos,
+            "token_previsao": token_proposta,
         }
+    if not dados.token_previsao or not hmac.compare_digest(dados.token_previsao, token_proposta):
+        raise HTTPException(status_code=409, detail="A agenda mudou desde a pré-visualização. Volte a calcular os horários antes de confirmar.")
     if conflitos:
         raise HTTPException(status_code=409, detail="; ".join(conflitos))
 
@@ -259,6 +279,7 @@ def registar_horarios_reais_visita(
 
     exigir_execucao_visita(conn, utilizador, visita_id, volta_id=volta_id)
     visitas = carregar_visitas_para_ajuste(volta_id, conn)
+    token_proposta = _token_previsao(volta, visitas, {"inicio_real": dados.inicio_real, "fim_real": dados.fim_real, "visita_id": visita_id})
     alvo = next((v for v in visitas if v.visita_id == visita_id), None)
     if alvo is None:
         raise HTTPException(status_code=404, detail="Visita não encontrada nesta volta")
@@ -315,7 +336,10 @@ def registar_horarios_reais_visita(
             "compromete_regresso_beja": ajuste.compromete_regresso_beja,
             "aviso_regresso_beja": ajuste.aviso_regresso_beja,
             "conflitos": conflitos,
+            "token_previsao": token_proposta,
         }
+    if not dados.token_previsao or not hmac.compare_digest(dados.token_previsao, token_proposta):
+        raise HTTPException(status_code=409, detail="A agenda mudou desde a pré-visualização. Volte a calcular os horários antes de confirmar.")
     if conflitos:
         raise HTTPException(status_code=409, detail="; ".join(conflitos))
 

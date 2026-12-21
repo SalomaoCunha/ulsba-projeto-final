@@ -315,6 +315,7 @@ class VoltaHorariosReaisAtualizar(BaseModel):
     partida_real: Optional[datetime] = None
     regresso_real: Optional[datetime] = None
     confirmar: bool = False
+    token_previsao: Optional[str] = None
 
 
 # Corpo para registar o início/fim reais de uma visita (paragem de uma
@@ -323,6 +324,7 @@ class VisitaHorariosReaisAtualizar(BaseModel):
     inicio_real: Optional[datetime] = None
     fim_real: Optional[datetime] = None
     confirmar: bool = False
+    token_previsao: Optional[str] = None
 
 
 # Visitas no Calendário (Vista Utente)

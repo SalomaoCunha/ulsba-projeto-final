@@ -33,8 +33,8 @@ interface VisitaComLocal extends VisitaDetalhe {
 }
 
 type DadosRecalculoPendente =
-  | { tipo: 'volta'; voltaId: number; partidaReal: string | null; regressoReal: string | null }
-  | { tipo: 'visita'; voltaId: number; visitaId: number; inicioReal: string | null; fimReal: string | null; utenteNome: string };
+  | { tipo: 'volta'; voltaId: number; partidaReal: string | null; regressoReal: string | null; tokenPrevisao: string }
+  | { tipo: 'visita'; voltaId: number; visitaId: number; inicioReal: string | null; fimReal: string | null; utenteNome: string; tokenPrevisao: string };
 
 // Extrai só a parte HH:MM de uma data/hora ISO, para preencher um input
 // type="time". Devolve '' se a data for nula/inválida (ex.: horário real
@@ -235,7 +235,7 @@ const VoltaDetalhePage = () => {
     setAGuardarVolta(true);
     try {
       const proposta = await preverHorariosReaisVolta(volta.id, { partidaReal: partidaIso, regressoReal: regressoIso });
-      setRecalculoPendente({ proposta, dados: { tipo: 'volta', voltaId: volta.id, partidaReal: partidaIso, regressoReal: regressoIso } });
+      setRecalculoPendente({ proposta, dados: { tipo: 'volta', voltaId: volta.id, partidaReal: partidaIso, regressoReal: regressoIso, tokenPrevisao: proposta.token_previsao } });
     } catch (erro) {
       setMensagemErro(erro instanceof Error ? erro.message : 'Não foi possível guardar os horários da volta.');
     } finally {
@@ -264,7 +264,7 @@ const VoltaDetalhePage = () => {
     setAGuardarVisita(true);
     try {
       const proposta = await preverHorariosReaisVisita(volta.id, visitaSelecionada.visitaId, { inicioReal: inicioIso, fimReal: fimIso });
-      setRecalculoPendente({ proposta, dados: { tipo: 'visita', voltaId: volta.id, visitaId: visitaSelecionada.visitaId, inicioReal: inicioIso, fimReal: fimIso, utenteNome: visitaSelecionada.utenteNome } });
+      setRecalculoPendente({ proposta, dados: { tipo: 'visita', voltaId: volta.id, visitaId: visitaSelecionada.visitaId, inicioReal: inicioIso, fimReal: fimIso, utenteNome: visitaSelecionada.utenteNome, tokenPrevisao: proposta.token_previsao } });
     } catch (erro) {
       setMensagemErro(erro instanceof Error ? erro.message : 'Não foi possível guardar os horários da visita.');
     } finally {
@@ -280,8 +280,8 @@ const VoltaDetalhePage = () => {
     try {
       const { dados } = recalculoPendente;
       const atualizada = dados.tipo === 'volta'
-        ? await registarHorariosReaisVolta(dados.voltaId, { partidaReal: dados.partidaReal, regressoReal: dados.regressoReal })
-        : await registarHorariosReaisVisita(dados.voltaId, dados.visitaId, { inicioReal: dados.inicioReal, fimReal: dados.fimReal });
+        ? await registarHorariosReaisVolta(dados.voltaId, { partidaReal: dados.partidaReal, regressoReal: dados.regressoReal, tokenPrevisao: dados.tokenPrevisao })
+        : await registarHorariosReaisVisita(dados.voltaId, dados.visitaId, { inicioReal: dados.inicioReal, fimReal: dados.fimReal, tokenPrevisao: dados.tokenPrevisao });
       setVolta(atualizada);
       if (dados.tipo === 'volta') {
         setPartidaRealHora(extrairHoraInput(atualizada.partidaReal));

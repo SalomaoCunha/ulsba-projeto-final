@@ -21,7 +21,7 @@ function HorariosVisita({ visita, onGuardado }: { visita: VisitaAgenda; onGuarda
   const [fim, setFim] = useState(paraInput(visita.fimReal));
   const [aGuardar, setAGuardar] = useState(false);
   const [erro, setErro] = useState('');
-  const [confirmacao, setConfirmacao] = useState<{ proposta: Awaited<ReturnType<typeof preverHorariosReaisVisita>>; dados: { inicioReal: string | null; fimReal: string | null } } | null>(null);
+  const [confirmacao, setConfirmacao] = useState<{ proposta: Awaited<ReturnType<typeof preverHorariosReaisVisita>>; dados: { inicioReal: string | null; fimReal: string | null; tokenPrevisao: string } } | null>(null);
   async function guardar(e: FormEvent) {
     e.preventDefault();
     if (!visita.podeRegistarHorarios || aGuardar) return;
@@ -32,7 +32,7 @@ function HorariosVisita({ visita, onGuardado }: { visita: VisitaAgenda; onGuarda
     try {
       const dados = { inicioReal: inicio ? new Date(inicio).toISOString() : null, fimReal: fim ? new Date(fim).toISOString() : null };
       const proposta = await preverHorariosReaisVisita(visita.voltaId, visita.visitaId, dados);
-      setConfirmacao({ proposta, dados });
+      setConfirmacao({ proposta, dados: { ...dados, tokenPrevisao: proposta.token_previsao } });
     } catch (e: unknown) { setErro(e instanceof Error ? e.message : 'Não foi possível guardar os horários.'); }
     finally { setAGuardar(false); }
   }
