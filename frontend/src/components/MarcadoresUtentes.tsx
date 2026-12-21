@@ -1,27 +1,18 @@
-import React, { useMemo, useState } from 'react';
-import { Marker, Popup, useMap, useMapEvents } from 'react-leaflet';
+import React, { useMemo } from 'react';
+import { Marker, Popup } from 'react-leaflet';
 import L from 'leaflet';
 import { getNivelPrioridade, type NivelPrioridade } from '@/config/niveis';
 import type { Utente } from '../types/utente';
-import { agruparMarcadores } from '../utils/agruparMarcadores';
 
 export type UtenteNoMapa = Utente & { lat: number; lng: number };
 
 interface Props {
   utentes: UtenteNoMapa[];
   niveis: NivelPrioridade[];
-  // Margem superior esquerda a deixar livre ao aproximar um grupo (legenda).
-  obterMargem: () => [number, number];
   onSelecionarUtente?: (utente: Utente) => void;
   onIniciarEdicaoUtente?: (utente: Utente) => void;
   onUsarComoReferencia?: (utente: UtenteNoMapa) => void;
 }
-
-// Abaixo deste zoom agrupam-se os marcadores próximos; a partir dele só ficam
-// juntos os que têm o mesmo local (ex.: utentes do mesmo lar).
-const ZOOM_SEM_GRUPOS = 16;
-const RAIO_GRUPO_PX = 40;
-const RAIO_MESMO_LOCAL_PX = 2;
 
 // Ícones reutilizados entre renders, para o Leaflet não refazer o elemento de
 // todos os marcadores sempre que a página atualiza.
@@ -57,31 +48,24 @@ const criarIconePersonalizado = (prioridade: string, niveis: NivelPrioridade[]) 
   }));
 };
 
-const criarIconeGrupo = (total: number) => obterIcone(`grupo-${total}`, () => L.divIcon({
-  html: `<span>${total}</span>`,
-  className: 'ulsba-grupo-marcadores',
-  iconSize: [38, 38],
-  iconAnchor: [19, 19],
-  popupAnchor: [0, -19],
-}));
-
-// Marcadores dos utentes, agrupados quando ficam sobrepostos no ecrã
-// (RF15/RNF09). Clicar num grupo aproxima o mapa; se os utentes partilham o
-// mesmo local, mostra a lista em vez disso. Os popups só têm o nome e ações,
-// sem informação clínica (RNF24).
-const MarcadoresUtentes: React.FC<Props> = ({ utentes, niveis, obterMargem, onSelecionarUtente, onIniciarEdicaoUtente, onUsarComoReferencia }) => {
-  const map = useMap();
-  const [zoom, setZoom] = useState(() => map.getZoom());
-  useMapEvents({ zoomend: () => setZoom(map.getZoom()) });
-
-  const grupos = useMemo(
-    () => agruparMarcadores(
-      utentes,
-      (utente) => map.project([utente.lat, utente.lng], zoom),
-      zoom >= ZOOM_SEM_GRUPOS ? RAIO_MESMO_LOCAL_PX : RAIO_GRUPO_PX,
-    ),
-    [map, utentes, zoom],
-  );
+// Um pino por local. Utentes com a mesma morada (ex.: um lar) ficariam uns por
+// baixo dos outros, por isso partilham o pino: tem a cor do mais urgente e o
+// popup lista-os a todos. Os popups só têm o nome e ações, sem informação
+// clínica (RNF24).
+const MarcadoresUtentes: React.FC<Props> = ({ utentes, niveis, onSelecionarUtente, onIniciarEdicaoUtente, onUsarComoReferencia }) => {
+  const locais = useMemo(() => {
+    const ordem = (utente: UtenteNoMapa) => niveis.find((nivel) => nivel.valor === utente.prioridade)?.ordem ?? Infinity;
+    const porLocal = new Map<string, UtenteNoMapa[]>();
+    for (const utente of utentes) {
+      const chave = `${utente.lat.toFixed(5)},${utente.lng.toFixed(5)}`;
+      porLocal.set(chave, [...(porLocal.get(chave) ?? []), utente]);
+    }
+    return [...porLocal].map(([chave, itens]) => ({
+      chave,
+      itens,
+      maisUrgente: itens.reduce((a, b) => (ordem(b) < ordem(a) ? b : a)),
+    }));
+  }, [niveis, utentes]);
 
   const conteudo = (utente: UtenteNoMapa) => (
     <div key={utente.id} className="small mb-2">
@@ -100,29 +84,12 @@ const MarcadoresUtentes: React.FC<Props> = ({ utentes, niveis, obterMargem, onSe
 
   return (
     <>
-      {grupos.map((grupo) => {
-        const [primeiro] = grupo;
-        if (grupo.length === 1) {
-          return (
-            <Marker key={primeiro.id} position={[primeiro.lat, primeiro.lng]} title={primeiro.nome} icon={criarIconePersonalizado(primeiro.prioridade, niveis)}>
-              <Popup>{conteudo(primeiro)}</Popup>
-            </Marker>
-          );
-        }
-
-        const limites = L.latLngBounds(grupo.map((utente) => [utente.lat, utente.lng]));
-        const mesmoLocal = zoom >= ZOOM_SEM_GRUPOS
-          || grupo.every((utente) => Math.abs(utente.lat - primeiro.lat) < 1e-5 && Math.abs(utente.lng - primeiro.lng) < 1e-5);
+      {locais.map(({ chave, itens, maisUrgente }) => {
+        const nomes = itens.map((utente) => utente.nome).join(', ');
         return (
-          <Marker
-            // O prefixo muda a key quando o grupo passa a ter popup, para o Leaflet refazer os eventos.
-            key={`${mesmoLocal ? 'local' : 'zona'}-${grupo.map((utente) => utente.id).join('-')}`}
-            position={limites.getCenter()}
-            title={`${grupo.length} utentes ${mesmoLocal ? 'neste local' : 'nesta zona'}`}
-            icon={criarIconeGrupo(grupo.length)}
-            eventHandlers={mesmoLocal ? {} : { click: () => map.fitBounds(limites, { paddingTopLeft: obterMargem(), paddingBottomRight: [40, 40], maxZoom: 18 }) }}
-          >
-            {mesmoLocal && <Popup maxHeight={260}>{grupo.map(conteudo)}</Popup>}
+          // O Leaflet só aplica o title ao criar o marcador, daí entrar na key.
+          <Marker key={`${chave}-${nomes}`} position={[itens[0].lat, itens[0].lng]} title={nomes} icon={criarIconePersonalizado(maisUrgente.prioridade, niveis)}>
+            <Popup maxHeight={260}>{itens.map(conteudo)}</Popup>
           </Marker>
         );
       })}

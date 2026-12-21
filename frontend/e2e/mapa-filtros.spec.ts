@@ -54,13 +54,12 @@ test('dashboard: filtrar enquadra o mapa e o popup abre a ficha', async ({ page 
   await expect(page.getByRole('heading', { name: 'Legenda' })).toBeVisible();
 });
 
-test('dashboard: utentes do mesmo lar ficam num grupo com a lista', async ({ page }) => {
+test('dashboard: utentes do mesmo lar partilham um pino com a lista', async ({ page }) => {
   await preparar(page);
   await page.goto('/');
   await page.getByLabel('Tipo de local').selectOption('Lar');
-  const grupo = page.locator('.leaflet-marker-icon[title="2 utentes neste local"]');
-  await expect(grupo).toHaveText('2');
-  await grupo.click();
+  await expect(page.locator('.leaflet-marker-icon')).toHaveCount(1);
+  await page.locator('.leaflet-marker-icon[title="Maria Santos, João Pereira"]').click();
   await expect(page.locator('.leaflet-popup')).toContainText('Maria Santos');
   await expect(page.locator('.leaflet-popup')).toContainText('João Pereira');
 });

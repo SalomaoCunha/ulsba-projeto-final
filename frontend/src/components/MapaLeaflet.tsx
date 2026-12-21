@@ -323,7 +323,6 @@ const MapaLeaflet: React.FC<Props> = ({
         <MarcadoresUtentes
           utentes={pinosVisiveis}
           niveis={niveis}
-          obterMargem={obterMargem}
           onSelecionarUtente={onSelecionarUtente}
           onIniciarEdicaoUtente={onIniciarEdicaoUtente}
           onUsarComoReferencia={onEscolherReferencia && ((ut) => onEscolherReferencia({ lat: ut.lat, lng: ut.lng, nome: ut.nome }))}
