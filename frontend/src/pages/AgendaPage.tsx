@@ -1,6 +1,7 @@
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo, useRef, type MouseEvent } from 'react';
 import { Calendar, dateFnsLocalizer, type SlotInfo } from 'react-big-calendar';
 import {
+  addDays,
   format,
   parse,
   startOfWeek,
@@ -57,6 +58,13 @@ const MENSAGENS_PT = {
   agenda: 'Agenda',
   noEventsInRange: 'Não há registos neste período.',
   showMore: (total: number) => `+${total} mais`,
+};
+
+// Títulos do período pela ordem portuguesa (a da biblioteca é "Quinta-feira Dez 24").
+const FORMATOS_PT = {
+  dayHeaderFormat: (dia: Date) => format(dia, 'EEEE, d MMM', { locale: pt }),
+  dayRangeHeaderFormat: ({ start, end }: { start: Date; end: Date }) =>
+    `${format(start, 'd MMM', { locale: pt })} – ${format(end, 'd MMM', { locale: pt })}`,
 };
 
 // Id positivo vindo da URL, ou undefined se faltar ou for inválido.
@@ -331,6 +339,22 @@ const AgendaPage = () => {
     setMostrarFormularioNovaVolta(false);
   };
 
+  // Em ecrãs táteis o react-big-calendar só seleciona um dia com toque longo
+  // (para não bloquear o scroll). Aqui um toque normal num espaço vazio também
+  // abre o dia, encontrado pela posição da coluna/célula tocada.
+  const foiToque = useRef(false);
+  const abrirDiaTocado = (evento: MouseEvent<HTMLDivElement>) => {
+    if (!foiToque.current || (evento.target as Element).closest('button, .rbc-event')) return;
+    const coluna = document.elementsFromPoint(evento.clientX, evento.clientY)
+      .find((elemento) => elemento.matches('.rbc-day-bg, .rbc-day-slot'));
+    const grelha = coluna?.closest('.rbc-month-view, .rbc-allday-cell, .rbc-time-content');
+    if (!coluna || !grelha) return;
+    const indice = Array.from(grelha.querySelectorAll('.rbc-day-bg, .rbc-day-slot')).indexOf(coluna);
+    const primeiroDia = vistaCalendario === 'day' ? dataAtual
+      : startOfWeek(vistaCalendario === 'week' ? dataAtual : startOfMonth(dataAtual), { locale: pt });
+    abrirDia(addDays(primeiroDia, indice));
+  };
+
   const abrirVolta = (voltaId: number) => navigate(`/agenda/voltas/${voltaId}`);
 
   // Clicar num bloqueio de viatura abre o modal de detalhe do dia (não há
@@ -397,15 +421,23 @@ const AgendaPage = () => {
         utentes={utentes}
       />
 
-      <div className="card shadow-sm border-0 flex-grow-1 bg-white p-3">
+      <div className="agenda-cartao card shadow-sm border-0 flex-grow-1 bg-white p-3">
         <ListaEventosMobile
           eventos={eventosOrdenados}
           dataAtual={dataAtual}
           vistaCalendario={vistaCalendario}
           onAbrirEvento={abrirEvento}
+          onAgendar={vista === 'utente' ? undefined : (dia) => {
+            setDiaSelecionado(dia);
+            setMostrarFormularioNovaVolta(true);
+          }}
         />
 
-        <div className="agenda-calendar-scroll">
+        <div
+          className={`agenda-calendar-scroll agenda-vista-${vistaCalendario}`}
+          onPointerDown={(evento) => { foiToque.current = evento.pointerType !== 'mouse'; }}
+          onClick={abrirDiaTocado}
+        >
           <Calendar<EventoAgenda>
             localizer={localizer}
             culture="pt-PT"
@@ -426,6 +458,7 @@ const AgendaPage = () => {
             defaultView="month"
             showAllEvents
             messages={MENSAGENS_PT}
+            formats={FORMATOS_PT}
             style={{ height: 'auto', minHeight: '600px' }}
           />
         </div>

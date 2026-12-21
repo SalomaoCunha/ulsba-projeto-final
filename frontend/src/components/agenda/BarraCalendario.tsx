@@ -6,7 +6,7 @@ import type { EventoAgenda } from './tiposAgenda';
 // anterior/seguinte com o rótulo do período atual.
 function BarraCalendario({ label, onNavigate, view, onView }: ToolbarProps<EventoAgenda>) {
   return (
-    <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <div className="agenda-barra d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
       <div className="btn-group" role="group" aria-label="Alternar vista da agenda">
         {(['month', 'week', 'day'] as const).map((vista) => (
           <button key={vista} type="button" className={`btn btn-sm ${view === vista ? 'btn-success' : 'btn-outline-secondary'}`} aria-pressed={view === vista} onClick={() => onView(vista)}>
@@ -14,7 +14,7 @@ function BarraCalendario({ label, onNavigate, view, onView }: ToolbarProps<Event
           </button>
         ))}
       </div>
-      <div className="d-flex align-items-center justify-content-center gap-3 ms-auto">
+      <div className="d-flex align-items-center justify-content-center gap-3 ms-auto agenda-barra-periodo">
         <button
           type="button"
           className="btn btn-sm btn-outline-secondary"

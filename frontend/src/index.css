@@ -536,20 +536,74 @@ h1, h2, h3, h4, h5, h6 {
     flex: 0 0 auto;
   }
 
-  .agenda-calendar-scroll .rbc-event {
-    width: 70% !important;
-    height: 4px !important;
-    min-height: 4px !important;
+  /* Barra, grelha, legenda e lista passam a ser irmãos no cartão, para a barra
+     ficar sempre em cima: no mês a lista vem depois da grelha, no dia antes. */
+  .agenda-calendar-scroll,
+  .agenda-calendar-scroll .rbc-calendar {
+    display: contents;
+  }
+
+  .agenda-barra { order: 1; }
+  .agenda-lista-day { order: 2; margin-bottom: 1rem; }
+  .agenda-calendar-scroll .rbc-month-view,
+  .agenda-calendar-scroll .rbc-time-view { order: 3; flex: 0 0 auto; }
+  .agenda-calendar-scroll + div { order: 4; }
+  .agenda-lista-month { order: 5; margin-top: 1rem; }
+  .agenda-lista-week { order: 2; }
+
+  /* Na semana a lista por dia substitui a grelha de 7 colunas. */
+  .agenda-vista-week .rbc-time-view {
+    display: none;
+  }
+
+  /* O cartão aproveita a largura do ecrã. */
+  .agenda-cartao.agenda-cartao {
+    margin-inline: -0.75rem;
+    padding: 0.75rem 0.5rem !important;
+  }
+
+  .agenda-barra .btn-group,
+  .agenda-barra-periodo {
+    width: 100%;
+  }
+
+  .agenda-barra .btn-group .btn {
+    min-height: 44px;
+  }
+
+  .agenda-barra-periodo {
+    justify-content: space-between !important;
+  }
+
+  .agenda-calendar-scroll .rbc-month-row {
+    min-height: 64px;
+  }
+
+  .agenda-calendar-scroll .rbc-date-cell {
+    padding: 4px 0 2px;
+    text-align: center;
+    font-size: 1rem;
+  }
+
+  .agenda-calendar-scroll .rbc-month-view .rbc-event {
+    width: 60% !important;
+    height: 6px !important;
+    min-height: 6px !important;
     padding: 0 !important;
     margin: 1px auto !important;
-    border-radius: 2px;
+    border-radius: 3px;
+  }
+
+  .agenda-botao-dia {
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .agenda-calendar-scroll .rbc-event-content {
     overflow: visible;
   }
 
-  .agenda-evento {
+  .rbc-month-view .agenda-evento {
     display: none;
   }
 

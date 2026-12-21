@@ -604,7 +604,7 @@ const PainelConstrucaoRota = ({
       {/* 2. Viatura disponível descontando impedimentos reais */}
       <div className="mb-3">
         <label htmlFor="viatura-rota" className="form-label small fw-medium mb-1">
-          2. Viatura disponível (sem impedimentos em {diaIso})
+          2. Viatura disponível (sem impedimentos em {format(data, 'dd/MM/yyyy')})
         </label>
         <select
           id="viatura-rota"
@@ -661,7 +661,7 @@ const PainelConstrucaoRota = ({
             <label className="form-label small fw-medium mb-0">
               3. Utentes ({selecionados.length} selecionados)
             </label>
-            <div className="d-flex gap-1">
+            <div className="d-flex flex-wrap gap-1 mw-100">
               <Dropdown autoClose="outside">
                 <Dropdown.Toggle
                   variant="light"
@@ -703,7 +703,7 @@ const PainelConstrucaoRota = ({
               <select
                 aria-label="Ordenar utentes"
                 className="form-select form-select-sm"
-                style={{ width: 'auto' }}
+                style={{ width: 'auto', maxWidth: '100%', flex: '1 1 auto' }}
                 value={ordenacaoUtentes}
                 onChange={(e) =>
                   setOrdenacaoUtentes(
@@ -777,7 +777,7 @@ const PainelConstrucaoRota = ({
           {/* 5. Visualização por localidade e percurso de ida e regresso */}
           {utentesSelecionados.length > 0 && (
             <div className="bg-light rounded p-2 mb-3">
-              <div className="d-flex justify-content-between align-items-center mb-1">
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-1 mb-1">
                 <span className="small fw-semibold text-dark">
                   Ida e regresso ({BASE_BEJA.nome} → utentes selecionados → {BASE_BEJA.nome})
                 </span>
@@ -865,10 +865,10 @@ const PainelConstrucaoRota = ({
                     return (
                       <div key={horario.utenteId}>
                         <div className="row g-1 align-items-center mb-1">
-                          <div className="col-5 small text-truncate">
+                          <div className="col-12 col-sm-5 small text-truncate">
                             {horario.paragemOrdem}. {utente?.nome ?? `Utente ${horario.utenteId}`}
                           </div>
-                          <div className="col-3">
+                          <div className="col-5 col-sm-3">
                             <Form.Control
                               type="time"
                               size="sm"
@@ -877,8 +877,8 @@ const PainelConstrucaoRota = ({
                               onChange={(evento) => editarHorario(indice, 'inicio', evento.target.value)}
                             />
                           </div>
-                          <div className="col-1 text-center small text-muted">–</div>
-                          <div className="col-3">
+                          <div className="col-2 col-sm-1 text-center small text-muted">–</div>
+                          <div className="col-5 col-sm-3">
                             <Form.Control
                               type="time"
                               size="sm"
