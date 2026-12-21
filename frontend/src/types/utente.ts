@@ -1,6 +1,6 @@
 import type { ComplexidadeValor, PrioridadeValor } from "@/config/niveis";
 
-export type TipoLocal = 'Domicílio' | 'Lar' | 'Unidade de Saúde';
+export type TipoLocal = 'Domicílio' | 'Lar' | 'Unidade de Saúde' | 'Outro';
 
 // Utente acompanhado pela equipa de cuidados paliativos, já no formato (camelCase)
 // usado no frontend — ver utenteService.mapearUtente para a conversão a partir da API.

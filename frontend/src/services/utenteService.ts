@@ -43,7 +43,7 @@ function mapearUtente(dto: UtenteDTO): Utente {
     tipoLocal: dto.local_tipo === 'DOMICILIO' ? 'Domicílio'
       : dto.local_tipo === 'LAR' ? 'Lar'
         : dto.local_tipo === 'UNIDADE_CUIDADOS_CONTINUADOS' ? 'Unidade de Saúde'
-          : dto.local_tipo === 'UNIDADE_CUIDADOS_PALIATIVOS' ? 'Unidade de Saúde' : 'Domicílio',
+          : dto.local_tipo === 'UNIDADE_CUIDADOS_PALIATIVOS' ? 'Unidade de Saúde' : 'Outro',
     ruaNumero: dto.morada ?? '',
     codigoPostal: dto.codigo_postal ?? '',
     localidade: dto.localidade ?? '',

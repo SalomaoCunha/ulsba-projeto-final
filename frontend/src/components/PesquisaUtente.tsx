@@ -44,7 +44,7 @@ const PesquisaUtente: React.FC<Props> = ({ utentes, onPesquisar }) => {
     const val = e.target.value;
     setNome(val);
     if (val.trim()) {
-      const filtrados = utentes.filter(u => u.nome.toLowerCase().includes(val.toLowerCase()));
+      const filtrados = utentes.filter(u => u.nome.toLowerCase().includes(val.toLowerCase()) || u.localidade.toLowerCase().includes(val.toLowerCase()));
       setResultadosNome(filtrados);
       setMostrarDropNome(true);
     } else {

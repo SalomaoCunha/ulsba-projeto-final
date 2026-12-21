@@ -9,6 +9,8 @@ import EditarUtenteModal from '../components/EditarUtenteModal';
 import EcraCarregamento from '../components/EcraCarregamento';
 import { comAtrasoMinimo } from '../utils/comAtrasoMinimo';
 import { calcularResumoUtentes } from '../utils/calcularResumoUtentes';
+import { getVisitasAgenda } from '../services/voltaService';
+import { classificarVisitasMapa } from '../utils/estadoVisitasMapa';
 import type { Utente } from '../types/utente';
 import { filtrarUtentes, filtrosVazios, type FiltrosUtentes } from '../utils/filtrosUtentes';
 
@@ -24,16 +26,22 @@ const DashboardPage: React.FC = () => {
   const [filtros, setFiltros] = useState<FiltrosUtentes>(filtrosVazios);
   const [modalAberto, setModalAberto] = useState(false);
   const [carregando, setCarregando] = useState(true);
+  const [estadoVisitas, setEstadoVisitas] = useState<Record<string, string>>({});
 
   // Carrega a lista de utentes uma única vez ao montar a página e seleciona
   // o primeiro como utente em destaque por defeito (para a ficha não
   // aparecer vazia). comAtrasoMinimo garante um tempo mínimo de ecrã de
   // carregamento, evitando um "flash" quando a resposta é muito rápida.
   useEffect(() => {
-    comAtrasoMinimo(getUtentes({ incluirInativos: true }))
-      .then((lista) => {
+    const hoje = new Date();
+    const passado = new Date(hoje); passado.setDate(passado.getDate() - 365);
+    const futuro = new Date(hoje); futuro.setDate(futuro.getDate() + 365);
+    const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    Promise.all([getUtentes({ incluirInativos: true }), getVisitasAgenda({ dataInicio: iso(passado), dataFim: iso(futuro) }).catch(() => [])])
+      .then(([lista, visitas]) => {
         setUtentes(lista);
         setUtenteSelecionado(lista[0] ?? null);
+        setEstadoVisitas(classificarVisitasMapa(visitas, hoje));
       })
       .catch(() => {
         setUtentes([]);
@@ -47,7 +55,7 @@ const DashboardPage: React.FC = () => {
     if (!t) return;
     const utenteEncontrado =
       utentes.find(u => u.numeroUtente.toLowerCase() === t || u.nome.toLowerCase() === t) ??
-      utentes.find(u => u.numeroUtente.toLowerCase().includes(t) || u.nome.toLowerCase().includes(t));
+      utentes.find(u => u.numeroUtente.toLowerCase().includes(t) || u.nome.toLowerCase().includes(t) || u.localidade.toLowerCase().includes(t));
     if (utenteEncontrado) {
       setUtenteSelecionado(utenteEncontrado);
     }
@@ -56,11 +64,15 @@ const DashboardPage: React.FC = () => {
   // Callback do PainelPrioridades: atualiza o filtro partilhado com o mapa
   // quando o utilizador seleciona (ou limpa) uma prioridade.
   const aplicarFiltroMapa = (prioridade: string | null) => {
-    setFiltros((atuais) => ({ ...atuais, prioridade }));
+    setFiltros((atuais) => {
+      if (prioridade === null) return { ...atuais, prioridade: null, prioridades: [] };
+      const selecionadas = atuais.prioridades.length ? atuais.prioridades : atuais.prioridade ? [atuais.prioridade] : [];
+      return { ...atuais, prioridade: null, prioridades: selecionadas.includes(prioridade) ? selecionadas.filter((item) => item !== prioridade) : [...selecionadas, prioridade] };
+    });
   };
 
   // Utentes inativos não entram no planeamento nem no mapa (RF03)
-  const utentesFiltrados = filtrarUtentes(utentes, filtros);
+  const utentesFiltrados = filtrarUtentes(utentes, filtros, estadoVisitas);
   const resumoUtentes = calcularResumoUtentes(utentesFiltrados);
 
   // Abre o modal de edição da ficha do utente atualmente selecionado.
@@ -97,7 +109,7 @@ const DashboardPage: React.FC = () => {
 
         <div className="col-12 col-md-5 h-100 dashboard-col dashboard-col-mapa">
           {/* Passamos a lista (sem inativos) e o filtro para o mapa */}
-          <MapaLeaflet utentes={utentesFiltrados} />
+          <MapaLeaflet utentes={utentesFiltrados} onSelecionarUtente={setUtenteSelecionado} />
         </div>
 
         <div className="col-12 col-md-3 h-100 dashboard-col dashboard-col-prioridades">

@@ -21,7 +21,7 @@ interface Props {
 // `onChange` — quem decide o que fazer com eles é o componente pai.
 const FiltrosUtentesPainel: React.FC<Props> = ({ utentes, filtros, onChange }) => {
   // Atualiza um único campo do objeto de filtros, mantendo os restantes.
-  const atualizar = (campo: keyof FiltrosUtentes, valor: string | null) => {
+  const atualizar = (campo: 'prioridade' | 'complexidade' | 'estado' | 'equipa' | 'tipoLocal' | 'dataDe' | 'dataAte', valor: string | null) => {
     onChange({ ...filtros, [campo]: valor });
   };
 
@@ -117,6 +117,7 @@ const FiltrosUtentesPainel: React.FC<Props> = ({ utentes, filtros, onChange }) =
             <option value="Ativo">Ativo</option>
             <option value="Referenciado">Referenciado</option>
             <option value="Inativo">Inativo</option>
+            <option value="Sem equipa atribuída">Sem equipa atribuída</option>
           </select>
         </div>
 
@@ -148,6 +149,21 @@ const FiltrosUtentesPainel: React.FC<Props> = ({ utentes, filtros, onChange }) =
               .sort((a, b) => a.localeCompare(b, 'pt'))
               .map((tipo) => <option key={tipo} value={tipo}>{tipo}</option>)}
           </select>
+        </div>
+
+        <div>
+          <label className="form-label text-muted small fw-medium mb-1">Estado das visitas</label>
+          <select className="form-select form-select-sm" value={filtros.estadoVisitas ?? ''} onChange={(e) => onChange({ ...filtros, estadoVisitas: (e.target.value || null) as FiltrosUtentes['estadoVisitas'] })}>
+            <option value="">Todos</option><option value="ATRASADAS">Visitas atrasadas</option><option value="HOJE">Agendadas para hoje</option><option value="PROXIMOS">Próximos 7 dias</option><option value="FUTUROS">Depois dos próximos 7 dias</option><option value="SEM_VISITA">Sem visita agendada</option>
+          </select>
+        </div>
+
+        <div>
+          <label className="form-label text-muted small fw-medium mb-1">Proximidade da base de Beja</label>
+          <select className="form-select form-select-sm" value={filtros.raioKm ?? ''} onChange={(e) => onChange({ ...filtros, raioKm: e.target.value ? Number(e.target.value) : null })}>
+            <option value="">Todas as distâncias</option>{[5, 10, 20, 50].map((km) => <option key={km} value={km}>Até {km} km</option>)}
+          </select>
+          {filtros.raioKm !== null && <small className="text-muted">Referência: Base de Beja (38.015, -7.863)</small>}
         </div>
 
         <div>

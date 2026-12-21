@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import MapaLeaflet from '../components/MapaLeaflet';
 import FiltrosUtentesPainel from '../components/FiltrosUtentesPainel';
 import EcraCarregamento from '../components/EcraCarregamento';
@@ -7,6 +8,8 @@ import type { Utente } from '../types/utente';
 import { comAtrasoMinimo } from '../utils/comAtrasoMinimo';
 import { filtrarUtentes, filtrosVazios, type FiltrosUtentes } from '../utils/filtrosUtentes';
 import { coordenadasEmPortugalContinental, LIMITES_PORTUGAL_CONTINENTAL } from '../utils/coordenadasPortugal';
+import { getVisitasAgenda } from '../services/voltaService';
+import { classificarVisitasMapa } from '../utils/estadoVisitasMapa';
 
 interface ResultadoValidacao {
   valido: boolean;
@@ -96,7 +99,9 @@ function validarCoordenadasPortugal(latTexto: string, lngTexto: string): Resulta
 // corrigir manualmente as coordenadas de um utente — por formulário ou
 // clicando num ponto do mapa.
 const MapaPage: React.FC = () => {
+  const navigate = useNavigate();
   const [utentes, setUtentes] = useState<Utente[]>([]);
+  const [estadoVisitas, setEstadoVisitas] = useState<Record<string, string>>({});
   const [filtros, setFiltros] = useState<FiltrosUtentes>(filtrosVazios);
   const [filtrosAbertos, setFiltrosAbertos] = useState(false);
   const [carregando, setCarregando] = useState(true);
@@ -111,18 +116,20 @@ const MapaPage: React.FC = () => {
   const [aGuardar, setAGuardar] = useState(false);
 
   useEffect(() => {
-    comAtrasoMinimo(getUtentes({ incluirInativos: true }))
-      .then(setUtentes)
-      .catch(() => setUtentes([]))
+    const hoje = new Date();
+    const passar = (dias: number) => { const data = new Date(hoje); data.setDate(data.getDate() + dias); return `${data.getFullYear()}-${String(data.getMonth() + 1).padStart(2, '0')}-${String(data.getDate()).padStart(2, '0')}`; };
+    comAtrasoMinimo(Promise.all([getUtentes({ incluirInativos: true }), getVisitasAgenda({ dataInicio: passar(-365), dataFim: passar(365) }).catch(() => [])]))
+      .then(([lista, visitas]) => { setUtentes(lista); setEstadoVisitas(classificarVisitasMapa(visitas, hoje)); })
+      .catch(() => { setUtentes([]); setEstadoVisitas({}); })
       .finally(() => setCarregando(false));
   }, []);
 
   // Lista de utentes já filtrada (RF16/RF17); é esta lista — e não `utentes`
   // diretamente — que alimenta o mapa e os contadores abaixo.
-  const utentesFiltrados = filtrarUtentes(utentes, filtros);
+  const utentesFiltrados = filtrarUtentes(utentes, filtros, estadoVisitas);
   const filtrosAtivos = [
     filtros.prioridade, filtros.complexidade, filtros.estado, filtros.equipa,
-    filtros.tipoLocal, ...filtros.localidades, ...filtros.concelhos,
+          filtros.tipoLocal, filtros.estadoVisitas, filtros.raioKm, ...filtros.localidades, ...filtros.concelhos,
     filtros.dataDe, filtros.dataAte,
   ].filter(Boolean).length;
 
@@ -428,6 +435,7 @@ const MapaPage: React.FC = () => {
           pontoEdicaoValido={validacao.valido}
           onSelecionarPonto={handleSelecionarPontoMapa}
           onIniciarEdicaoUtente={abrirEdicaoParaUtente}
+          onSelecionarUtente={(utente) => navigate('/utentes', { state: { utenteId: utente.id } })}
           onToggleFiltros={() => setFiltrosAbertos((prev) => !prev)}
         />
       </div>

@@ -11,12 +11,13 @@ export interface ResumoUtentes {
 
 export function calcularResumoUtentes(utentes: DadosResumoUtente[]): ResumoUtentes {
   const ativos = utentes.filter((utente) => utente.estado === 'Ativo');
-  const totalUrgentes = utentes.filter((utente) => utente.prioridade.startsWith('Urgente')).length;
+  const georreferenciados = utentes.filter((utente) => utente.lat !== null && utente.lng !== null);
+  const totalUrgentes = georreferenciados.filter((utente) => utente.prioridade.startsWith('Urgente')).length;
 
   return {
     totalAtivos: ativos.length,
-    totalNoMapa: utentes.filter((utente) => utente.lat !== null && utente.lng !== null).length,
+    totalNoMapa: georreferenciados.length,
     totalUrgentes,
-    totalNaoUrgentes: utentes.length - totalUrgentes,
+    totalNaoUrgentes: georreferenciados.length - totalUrgentes,
   };
 }

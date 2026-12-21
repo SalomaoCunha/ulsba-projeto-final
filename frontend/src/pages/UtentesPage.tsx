@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { getUtentes } from '../services/utenteService'
+import { useLocation, useNavigate } from 'react-router-dom';
+import { getUtenteById, getUtentes } from '../services/utenteService'
 import type { Utente } from '../types/utente'
 import { getNivelPrioridade, getNivelComplexidade } from '@/config/niveis';
 import VerUtenteModal from '../components/VerUtenteModal';
@@ -29,6 +29,7 @@ const UtentesPage: React.FC = () => {
   const ITENS_POR_PAGINA = 10;
 
   const navigate = useNavigate();
+  const location = useLocation();
 
   // comAtrasoMinimo garante um tempo mínimo no ecrã de carregamento, para não
   // "piscar" quando a resposta do servidor é demasiado rápida.
@@ -38,6 +39,15 @@ const UtentesPage: React.FC = () => {
       .catch(() => setUtentes([]))
       .finally(() => setCarregando(false));
   }, []);
+
+  useEffect(() => {
+    const utenteId = (location.state as { utenteId?: string | number } | null)?.utenteId;
+    if (!utenteId) return;
+    getUtenteById(String(utenteId)).then((utente) => {
+      setUtenteEmFoco(utente);
+      setModalVerAberto(true);
+    }).catch(() => undefined);
+  }, [location.state]);
 
   // Função auxiliar para renderizar a cor certa da prioridade
   const getBadgePrioridade = (prioridade: string) => {

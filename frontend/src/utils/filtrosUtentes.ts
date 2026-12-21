@@ -3,10 +3,13 @@ import type { Utente } from '../types/utente';
 // Conjunto de filtros aplicáveis à listagem de utentes (todos opcionais/nulos = sem filtro).
 export interface FiltrosUtentes {
   prioridade: string | null;
+  prioridades: string[];
   complexidade: string | null;
   estado: string | null;
   equipa: string | null;
   tipoLocal: string | null;
+  estadoVisitas: 'ATRASADAS' | 'HOJE' | 'PROXIMOS' | 'SEM_VISITA' | null;
+  raioKm: number | null;
   // Várias localidades selecionáveis em simultâneo (OR entre elas); vazio = todas.
   // "Localidade" é o texto livre da morada (ex.: freguesia/povoação); é
   // diferente de "concelho" (abaixo), que é o concelho administrativo —
@@ -21,10 +24,13 @@ export interface FiltrosUtentes {
 // Estado inicial/"sem filtros" de FiltrosUtentes, usado para repor a listagem completa.
 export const filtrosVazios: FiltrosUtentes = {
   prioridade: null,
+  prioridades: [],
   complexidade: null,
   estado: null,
   equipa: null,
   tipoLocal: null,
+  estadoVisitas: null,
+  raioKm: null,
   localidades: [],
   concelhos: [],
   dataDe: '',
@@ -34,15 +40,21 @@ export const filtrosVazios: FiltrosUtentes = {
 // Aplica o conjunto de FiltrosUtentes a uma lista de utentes, devolvendo apenas os
 // que cumprem todas as condições ativas (prioridade, complexidade, estado, equipa,
 // localidades e intervalo de datas da última visita).
-export function filtrarUtentes(utentes: Utente[], filtros: FiltrosUtentes): Utente[] {
+export function filtrarUtentes(utentes: Utente[], filtros: FiltrosUtentes, visitasPorUtente?: Record<string, string>): Utente[] {
   return utentes.filter((u) => {
-    if (filtros.prioridade && u.prioridade !== filtros.prioridade) {
+    if (filtros.prioridades.length > 0 && !filtros.prioridades.includes(u.prioridade)) {
+      return false;
+    }
+    if (filtros.prioridades.length === 0 && filtros.prioridade && u.prioridade !== filtros.prioridade) {
       return false;
     }
     if (filtros.complexidade && u.complexidade !== filtros.complexidade) {
       return false;
     }
-    if (filtros.estado && u.estado !== filtros.estado) {
+    if (filtros.estado === 'Sem equipa atribuída' && u.equipaResponsavel) {
+      return false;
+    }
+    if (filtros.estado && filtros.estado !== 'Sem equipa atribuída' && u.estado !== filtros.estado) {
       return false;
     }
     if (filtros.equipa && u.equipaResponsavel !== filtros.equipa) {
@@ -50,6 +62,16 @@ export function filtrarUtentes(utentes: Utente[], filtros: FiltrosUtentes): Uten
     }
     if (filtros.tipoLocal && u.tipoLocal !== filtros.tipoLocal) {
       return false;
+    }
+    if (filtros.estadoVisitas && visitasPorUtente && (visitasPorUtente[String(u.id)] ?? 'SEM_VISITA') !== filtros.estadoVisitas) return false;
+    if (filtros.raioKm !== null) {
+      if (u.lat === null || u.lng === null) return false;
+      const rad = Math.PI / 180;
+      const dLat = (u.lat - 38.015) * rad;
+      const dLng = (u.lng - -7.863) * rad;
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(38.015 * rad) * Math.cos(u.lat * rad) * Math.sin(dLng / 2) ** 2;
+      const distancia = 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      if (distancia > filtros.raioKm) return false;
     }
     if (filtros.localidades.length > 0 && !filtros.localidades.includes(u.localidade)) {
       return false;

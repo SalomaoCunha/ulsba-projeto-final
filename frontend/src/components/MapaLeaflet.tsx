@@ -11,6 +11,8 @@ import {
 import L from 'leaflet';
 import type { Utente } from '../types/utente';
 import { NIVEIS_PRIORIDADE, getNivelPrioridade } from '@/config/niveis';
+import { getNiveisUrgencia } from '../services/nivelService';
+import type { NivelPrioridade } from '@/config/niveis';
 
 // O mapa vive numa grelha flexível (altura calculada em runtime); sem isto,
 // o Leaflet mede o contentor antes do layout estabilizar e fica com o
@@ -94,13 +96,14 @@ interface Props {
   mostrarLegenda?: boolean;
   onSelecionarPonto?: (lat: number, lng: number) => void;
   onIniciarEdicaoUtente?: (utente: Utente) => void;
+  onSelecionarUtente?: (utente: Utente) => void;
   onToggleFiltros?: () => void;
 }
 
 // Pino padrão de utente: cor conforme a prioridade (cinzento se a prioridade
 // não tiver um nível conhecido).
-const criarIconePersonalizado = (prioridade: string) => {
-  const cor = getNivelPrioridade(prioridade)?.corDot ?? '#6c757d';
+const criarIconePersonalizado = (prioridade: string, niveis: NivelPrioridade[]) => {
+  const cor = niveis.find((nivel) => nivel.valor === prioridade)?.corDot ?? getNivelPrioridade(prioridade)?.corDot ?? '#6c757d';
 
   const svgIcon = `
     <div style="filter: drop-shadow(0px 3px 4px rgba(0,0,0,0.4));">
@@ -117,6 +120,20 @@ const criarIconePersonalizado = (prioridade: string) => {
     iconAnchor: [16, 32],
     popupAnchor: [0, -32],
   });
+};
+
+const MarcadoresUtentes: React.FC<{
+  utentes: Array<Utente & { lat: number; lng: number }>;
+  onSelecionarUtente?: (utente: Utente) => void;
+  onIniciarEdicaoUtente?: (utente: Utente) => void;
+  niveis: NivelPrioridade[];
+}> = ({ utentes, onSelecionarUtente, onIniciarEdicaoUtente, niveis }) => {
+  return <>{utentes.map((utente) => <Marker key={utente.id} position={[utente.lat, utente.lng]} icon={criarIconePersonalizado(utente.prioridade, niveis)}>
+      <Popup><div className="small"><strong>{utente.nome}</strong>
+        {onSelecionarUtente && <button type="button" className="btn btn-sm btn-primary w-100 mt-2" onClick={() => onSelecionarUtente(utente)}>Abrir ficha do utente</button>}
+        {onIniciarEdicaoUtente && <button type="button" className="btn btn-sm btn-outline-secondary w-100 mt-1" onClick={() => onIniciarEdicaoUtente(utente)}>Corrigir coordenadas</button>}
+      </div></Popup>
+    </Marker>)}</>;
 };
 
 // Estado visual do pino de edição: 'pendente' (posição ainda não confirmada
@@ -162,8 +179,16 @@ const MapaLeaflet: React.FC<Props> = ({
   mostrarLegenda = true,
   onSelecionarPonto,
   onIniciarEdicaoUtente,
+  onSelecionarUtente,
   onToggleFiltros,
 }) => {
+  const [niveisConfigurados, setNiveisConfigurados] = React.useState<NivelPrioridade[]>(NIVEIS_PRIORIDADE);
+  useEffect(() => {
+    getNiveisUrgencia().then((items) => setNiveisConfigurados(items.map((item) => {
+      const conhecido = NIVEIS_PRIORIDADE.find((nivel) => nivel.valor === item.designacao);
+      return { valor: item.designacao as NivelPrioridade['valor'], ordem: item.ordem, label: item.designacao, icone: item.designacao.toLowerCase().startsWith('urgente') ? 'bi-exclamation-triangle-fill' : 'bi-clock-fill', corBg: item.cor_hex, corTexto: conhecido?.corTexto ?? '#fff', corDot: item.cor_hex };
+    }))).catch(() => undefined);
+  }, []);
   // Centro inicial do mapa: coordenadas aproximadas de Beja (área de
   // cobertura da ULSBA). O MapContainer só usa este valor na primeira
   // renderização — mudanças a este `center` não voltam a mover o mapa
@@ -209,7 +234,7 @@ const MapaLeaflet: React.FC<Props> = ({
         >
           <h6 className="fw-bold text-dark mb-2 small">Legenda</h6>
           <div className="d-flex flex-column gap-2 small mb-2">
-            {NIVEIS_PRIORIDADE.map((nivel) => (
+            {niveisConfigurados.map((nivel) => (
               <div key={nivel.valor} className="d-flex align-items-center gap-2">
                 <span
                   className="rounded-circle flex-shrink-0"
@@ -261,44 +286,7 @@ const MapaLeaflet: React.FC<Props> = ({
         <CapturarCliqueMapa ativo={modoEdicao} onClique={onSelecionarPonto} />
         <CentrarEmPonto ponto={pontoEdicaoDesenhavel ? pontoEdicao : null} />
 
-        {/* Marcadores dos utentes */}
-        {pinosVisiveis.map((ut) => (
-          <Marker
-            key={ut.id}
-            position={[ut.lat, ut.lng]}
-            icon={criarIconePersonalizado(ut.prioridade)}
-          >
-            <Popup>
-              <div className="small">
-                <div className="fw-bold text-dark">{ut.nome}</div>
-                <div className="text-muted">N.º {ut.numeroUtente}</div>
-                <div className="mt-1">
-                  <strong>Prioridade:</strong> {ut.prioridade || 'Sem avaliação'}
-                </div>
-                {ut.ruaNumero && (
-                  <div>
-                    <strong>Morada:</strong> {ut.ruaNumero}
-                    {ut.localidade ? `, ${ut.localidade}` : ''}
-                  </div>
-                )}
-                <div className="text-muted mt-1" style={{ fontSize: '0.75rem' }}>
-                  {ut.lat.toFixed(5)}, {ut.lng.toFixed(5)}
-                </div>
-                {onIniciarEdicaoUtente && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-outline-primary w-100 mt-2"
-                    onClick={() => onIniciarEdicaoUtente(ut)}
-                  >
-                    <i className="bi bi-geo-alt-fill me-1"></i>
-                    Corrigir coordenadas
-                  </button>
-                )}
-              </div>
-            </Popup>
-          </Marker>
-        ))}
-
+        <MarcadoresUtentes utentes={pinosVisiveis} onSelecionarUtente={onSelecionarUtente} onIniciarEdicaoUtente={onIniciarEdicaoUtente} niveis={niveisConfigurados} />
         {/* Marcador temporário de pré-visualização (arrastável) durante a edição */}
         {modoEdicao && pontoEdicaoDesenhavel && (
           <Marker
