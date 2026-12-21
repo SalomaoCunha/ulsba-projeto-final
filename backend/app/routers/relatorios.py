@@ -16,7 +16,7 @@ _AGRUPAMENTOS = {
     "mes": ("month", "1 month"),
 }
 _MAX_DIAS_INTERVALO = 3660
-_FILTRO_FICHA = " AND (%s IS NULL OR ('Equipa ' || ficha.equipa_responsavel_codigo) = %s) AND (%s IS NULL OR ficha.concelho = %s)"
+_FILTRO_FICHA = " AND (%s::text IS NULL OR ('Equipa ' || ficha.equipa_responsavel_codigo) = %s) AND (%s::text IS NULL OR ficha.concelho = %s)"
 
 _RESUMO_SQL = """
     SELECT
