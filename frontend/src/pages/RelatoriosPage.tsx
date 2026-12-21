@@ -4,6 +4,7 @@ import GraficoPrioridades from '../components/relatorios/GraficoPrioridades';
 import GraficoVisitas from '../components/relatorios/GraficoVisitas';
 import { getRelatorioDashboard } from '../services/relatorioService';
 import type { AgrupamentoRelatorio, RelatorioDashboard } from '../types/relatorio';
+import { getUtentes } from '../services/utenteService';
 import './RelatoriosPage.css';
 
 const AGRUPAMENTOS: Array<{ valor: AgrupamentoRelatorio; rotulo: string; nome: string }> = [
@@ -55,6 +56,17 @@ const RelatoriosPage: React.FC = () => {
   const [relatorio, setRelatorio] = useState<RelatorioDashboard | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
+  const [equipa, setEquipa] = useState('');
+  const [concelho, setConcelho] = useState('');
+  const [opcoesEquipa, setOpcoesEquipa] = useState<string[]>([]);
+  const [opcoesConcelho, setOpcoesConcelho] = useState<string[]>([]);
+
+  useEffect(() => {
+    getUtentes().then((utentes) => {
+      setOpcoesEquipa([...new Set(utentes.map((u) => u.equipaResponsavel).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt')));
+      setOpcoesConcelho([...new Set(utentes.map((u) => u.concelho).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt')));
+    }).catch(() => undefined);
+  }, []);
 
   const intervaloValido = Boolean(dataInicio && dataFim && dataInicio <= dataFim);
 
@@ -62,7 +74,7 @@ const RelatoriosPage: React.FC = () => {
     if (!intervaloValido) return;
     let ativo = true;
 
-    getRelatorioDashboard({ dataInicio, dataFim, agrupamento })
+    getRelatorioDashboard({ dataInicio, dataFim, agrupamento, equipa: equipa || undefined, concelho: concelho || undefined })
       .then((dados) => {
         if (!ativo) return;
         setRelatorio(dados);
@@ -81,7 +93,7 @@ const RelatoriosPage: React.FC = () => {
     return () => {
       ativo = false;
     };
-  }, [agrupamento, dataFim, dataInicio, intervaloValido]);
+  }, [agrupamento, concelho, dataFim, dataInicio, equipa, intervaloValido]);
 
   // Ao mudar um filtro, os dados anteriores ficam visíveis (esbatidos) até chegarem os novos.
   const alterarDataInicio = (valor: string) => {
@@ -115,7 +127,10 @@ const RelatoriosPage: React.FC = () => {
     if (!relatorio) return;
     const escapar = (valor: string | number) => `"${String(valor).replaceAll('"', '""')}"`;
     const linhas = [
-      ['Tipo', 'Período / categoria', 'Total'],
+      ['Indicador', 'Período / categoria', 'Total'],
+      ['Utentes', 'Resumo', relatorio.resumo.totalUtentes],
+      ['Visitas hoje', 'Resumo', relatorio.resumo.visitasHoje],
+      ['Urgentes pendentes', 'Resumo', relatorio.resumo.urgentesPendentes],
       ...relatorio.visitasPorPeriodo.map((item) => ['Visitas', item.periodo, item.total]),
       ...relatorio.utentesPorPrioridade.map((item) => ['Utentes por prioridade', item.designacao, item.total]),
     ];
@@ -174,6 +189,18 @@ const RelatoriosPage: React.FC = () => {
                 </button>
               ))}
             </div>
+          </div>
+          <div className="col-6 col-md-auto">
+            <label htmlFor="relatorio-equipa" className="form-label small mb-1">Equipa</label>
+            <select id="relatorio-equipa" className="form-select form-select-sm" value={equipa} onChange={(e) => { setEquipa(e.target.value); setCarregando(true); }}>
+              <option value="">Todas</option>{opcoesEquipa.map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
+          </div>
+          <div className="col-6 col-md-auto">
+            <label htmlFor="relatorio-concelho" className="form-label small mb-1">Concelho</label>
+            <select id="relatorio-concelho" className="form-select form-select-sm" value={concelho} onChange={(e) => { setConcelho(e.target.value); setCarregando(true); }}>
+              <option value="">Todos</option>{opcoesConcelho.map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
           </div>
           <div className="col-12 col-md-auto ms-md-auto">
             <button type="button" className="btn btn-sm btn-outline-primary" onClick={exportarCsv} disabled={!relatorio}>

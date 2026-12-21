@@ -16,20 +16,22 @@ _AGRUPAMENTOS = {
     "mes": ("month", "1 month"),
 }
 _MAX_DIAS_INTERVALO = 3660
+_FILTRO_FICHA = " AND (%s IS NULL OR ('Equipa ' || ficha.equipa_responsavel_codigo) = %s) AND (%s IS NULL OR ficha.concelho = %s)"
 
 _RESUMO_SQL = """
     SELECT
         (SELECT COUNT(*)::integer
-         FROM vw_utente_ficha
-         WHERE estado <> 'INATIVO') AS total_utentes,
+         FROM vw_utente_ficha ficha
+         WHERE ficha.estado <> 'INATIVO' {filtro_ficha}) AS total_utentes,
         (SELECT COUNT(*)::integer
          FROM visita vis
          JOIN paragem p ON p.id = vis.paragem_id
          JOIN volta v ON v.id = p.volta_id
+         JOIN vw_utente_ficha ficha ON ficha.utente_id = vis.utente_id
          WHERE v.data = (now() AT TIME ZONE 'Europe/Lisbon')::date
            AND vis.estado <> 'CANCELADA'
            AND v.estado <> 'CANCELADA'
-           {ambito_visitas}) AS visitas_hoje,
+           {ambito_visitas} {filtro_ficha}) AS visitas_hoje,
         (SELECT COUNT(DISTINCT vis.utente_id)::integer
          FROM visita vis
          LEFT JOIN paragem p ON p.id = vis.paragem_id
@@ -40,7 +42,7 @@ _RESUMO_SQL = """
            AND nu.designacao ILIKE 'Urgente%%'
            AND vis.estado IN ('PENDENTE', 'PLANEADA')
            AND (v.estado IS NULL OR v.estado <> 'CANCELADA')
-           {ambito_pendentes}) AS urgentes_pendentes
+           {ambito_pendentes} {filtro_ficha}) AS urgentes_pendentes
 """
 
 _VISITAS_POR_PERIODO_SQL = """
@@ -57,10 +59,11 @@ _VISITAS_POR_PERIODO_SQL = """
         FROM visita vis
         JOIN paragem p ON p.id = vis.paragem_id
         JOIN volta v ON v.id = p.volta_id
+        JOIN vw_utente_ficha ficha ON ficha.utente_id = vis.utente_id
         WHERE v.data BETWEEN %s AND %s
           AND vis.estado <> 'CANCELADA'
           AND v.estado <> 'CANCELADA'
-          {ambito}
+          {ambito} {filtro_ficha}
         GROUP BY 1
     )
     SELECT periodos.periodo::date AS periodo,
@@ -82,6 +85,7 @@ _UTENTES_POR_PRIORIDADE_SQL = """
     LEFT JOIN vw_utente_ficha ficha
       ON ficha.nivel_urgencia_id = nu.id
      AND ficha.estado <> 'INATIVO'
+     {filtro_ficha}
     WHERE nu.ativo IS TRUE OR ficha.utente_id IS NOT NULL
     GROUP BY nu.id, nu.codigo, nu.designacao, nu.cor_hex, nu.ordem
 
@@ -93,9 +97,10 @@ _UTENTES_POR_PRIORIDADE_SQL = """
            '#6c757d'::char(7) AS cor_hex,
            NULL::integer AS ordem,
            COUNT(*)::integer AS total
-    FROM vw_utente_ficha
-    WHERE estado <> 'INATIVO'
-      AND nivel_urgencia_id IS NULL
+    FROM vw_utente_ficha ficha
+    WHERE ficha.estado <> 'INATIVO'
+      AND ficha.nivel_urgencia_id IS NULL
+      {filtro_ficha}
     HAVING COUNT(*) > 0
     ORDER BY ordem NULLS LAST, designacao
 """
@@ -112,6 +117,8 @@ def obter_resumo(
     data_inicio: date,
     data_fim: date,
     agrupamento: Literal["dia", "semana", "mes"] = "dia",
+    equipa: str | None = None,
+    concelho: str | None = None,
     conn=Depends(get_conn),
     utilizador: dict = Depends(get_current_user),
 ):
@@ -121,21 +128,25 @@ def obter_resumo(
         raise HTTPException(status_code=422, detail="O intervalo do relatório não pode exceder 10 anos.")
 
     ambito, parametros_ambito = _parametros_ambito(utilizador)
+    parametros_ficha = [equipa, equipa, concelho, concelho]
     resumo = conn.execute(
-        _RESUMO_SQL.format(ambito_visitas=ambito, ambito_pendentes=ambito),
-        [*parametros_ambito, *parametros_ambito],
+        _RESUMO_SQL.format(ambito_visitas=ambito, ambito_pendentes=ambito, filtro_ficha=_FILTRO_FICHA),
+        [*parametros_ficha, *parametros_ambito, *parametros_ficha, *parametros_ambito, *parametros_ficha],
     ).fetchone()
 
     unidade, passo = _AGRUPAMENTOS[agrupamento]
     visitas_por_periodo = conn.execute(
-        _VISITAS_POR_PERIODO_SQL.format(ambito=ambito),
+        _VISITAS_POR_PERIODO_SQL.format(ambito=ambito, filtro_ficha=_FILTRO_FICHA),
         [
             unidade, data_inicio, unidade, data_fim, passo,
             unidade, data_inicio, data_fim,
-            *parametros_ambito,
+            *parametros_ambito, *parametros_ficha,
         ],
     ).fetchall()
-    utentes_por_prioridade = conn.execute(_UTENTES_POR_PRIORIDADE_SQL).fetchall()
+    utentes_por_prioridade = conn.execute(
+        _UTENTES_POR_PRIORIDADE_SQL.format(filtro_ficha=_FILTRO_FICHA),
+        [*parametros_ficha, *parametros_ficha],
+    ).fetchall()
 
     return {
         "agrupamento": agrupamento,
