@@ -111,6 +111,23 @@ const RelatoriosPage: React.FC = () => {
   const totalVisitas = (relatorio?.visitasPorPeriodo ?? []).reduce((soma, item) => soma + item.total, 0);
   const totalPrioridades = (relatorio?.utentesPorPrioridade ?? []).reduce((soma, item) => soma + item.total, 0);
 
+  const exportarCsv = () => {
+    if (!relatorio) return;
+    const escapar = (valor: string | number) => `"${String(valor).replaceAll('"', '""')}"`;
+    const linhas = [
+      ['Tipo', 'Período / categoria', 'Total'],
+      ...relatorio.visitasPorPeriodo.map((item) => ['Visitas', item.periodo, item.total]),
+      ...relatorio.utentesPorPrioridade.map((item) => ['Utentes por prioridade', item.designacao, item.total]),
+    ];
+    const csv = `\uFEFF${linhas.map((linha) => linha.map(escapar).join(';')).join('\r\n')}`;
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `relatorio-${dataInicio}-${dataFim}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="h-100 overflow-auto rel-pagina">
       <header className="mb-3">
@@ -157,6 +174,11 @@ const RelatoriosPage: React.FC = () => {
                 </button>
               ))}
             </div>
+          </div>
+          <div className="col-12 col-md-auto ms-md-auto">
+            <button type="button" className="btn btn-sm btn-outline-primary" onClick={exportarCsv} disabled={!relatorio}>
+              <i className="bi bi-download me-1" aria-hidden="true"></i>Exportar CSV
+            </button>
           </div>
           {carregando && relatorio && (
             <div className="col-12 col-md-auto ms-md-auto small text-muted" role="status">
