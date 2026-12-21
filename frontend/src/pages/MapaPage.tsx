@@ -120,6 +120,11 @@ const MapaPage: React.FC = () => {
   // Lista de utentes já filtrada (RF16/RF17); é esta lista — e não `utentes`
   // diretamente — que alimenta o mapa e os contadores abaixo.
   const utentesFiltrados = filtrarUtentes(utentes, filtros);
+  const filtrosAtivos = [
+    filtros.prioridade, filtros.complexidade, filtros.estado, filtros.equipa,
+    filtros.tipoLocal, ...filtros.localidades, ...filtros.concelhos,
+    filtros.dataDe, filtros.dataAte,
+  ].filter(Boolean).length;
 
   // Contadores alinhados com o conjunto visível (RF16 e RF17)
   const totalNoMapa = utentesFiltrados.filter((u) => u.lat !== null && u.lng !== null).length;
@@ -281,7 +286,7 @@ const MapaPage: React.FC = () => {
             className="btn btn-outline-secondary d-flex align-items-center gap-2"
             onClick={() => setFiltrosAbertos(!filtrosAbertos)}
           >
-            <i className="bi bi-funnel"></i> Filtros
+            <i className="bi bi-funnel"></i> Filtros{filtrosAtivos > 0 ? ` (${filtrosAtivos})` : ''}
           </button>
         </div>
       </div>

@@ -137,6 +137,20 @@ const FiltrosUtentesPainel: React.FC<Props> = ({ utentes, filtros, onChange }) =
         </div>
 
         <div>
+          <label className="form-label text-muted small fw-medium mb-1">Tipo de local</label>
+          <select
+            className="form-select form-select-sm"
+            value={filtros.tipoLocal ?? ''}
+            onChange={(e) => atualizar('tipoLocal', e.target.value || null)}
+          >
+            <option value="">Todos</option>
+            {[...new Set(utentes.map((u) => u.tipoLocal).filter(Boolean))]
+              .sort((a, b) => a.localeCompare(b, 'pt'))
+              .map((tipo) => <option key={tipo} value={tipo}>{tipo}</option>)}
+          </select>
+        </div>
+
+        <div>
           <label className="form-label text-muted small fw-medium mb-1 d-block">Localidade</label>
           <Dropdown autoClose="outside">
             <Dropdown.Toggle variant="outline-secondary" size="sm" aria-label="Filtrar por localidade">

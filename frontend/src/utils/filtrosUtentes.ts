@@ -6,6 +6,7 @@ export interface FiltrosUtentes {
   complexidade: string | null;
   estado: string | null;
   equipa: string | null;
+  tipoLocal: string | null;
   // Várias localidades selecionáveis em simultâneo (OR entre elas); vazio = todas.
   // "Localidade" é o texto livre da morada (ex.: freguesia/povoação); é
   // diferente de "concelho" (abaixo), que é o concelho administrativo —
@@ -23,6 +24,7 @@ export const filtrosVazios: FiltrosUtentes = {
   complexidade: null,
   estado: null,
   equipa: null,
+  tipoLocal: null,
   localidades: [],
   concelhos: [],
   dataDe: '',
@@ -44,6 +46,9 @@ export function filtrarUtentes(utentes: Utente[], filtros: FiltrosUtentes): Uten
       return false;
     }
     if (filtros.equipa && u.equipaResponsavel !== filtros.equipa) {
+      return false;
+    }
+    if (filtros.tipoLocal && u.tipoLocal !== filtros.tipoLocal) {
       return false;
     }
     if (filtros.localidades.length > 0 && !filtros.localidades.includes(u.localidade)) {
