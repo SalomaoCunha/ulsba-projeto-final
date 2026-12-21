@@ -10,6 +10,7 @@ import EcraCarregamento from '../components/EcraCarregamento';
 import { comAtrasoMinimo } from '../utils/comAtrasoMinimo';
 import { calcularResumoUtentes } from '../utils/calcularResumoUtentes';
 import type { Utente } from '../types/utente';
+import { filtrarUtentes, filtrosVazios, type FiltrosUtentes } from '../utils/filtrosUtentes';
 
 
 // Página principal (Dashboard): mostra a ficha do utente selecionado, o mapa
@@ -20,7 +21,7 @@ import type { Utente } from '../types/utente';
 const DashboardPage: React.FC = () => {
   const [utentes, setUtentes] = useState<Utente[]>([]);
   const [utenteSelecionado, setUtenteSelecionado] = useState<Utente | null>(null);
-  const [filtroPrioridade, setFiltroPrioridade] = useState<string | null>(null);
+  const [filtros, setFiltros] = useState<FiltrosUtentes>(filtrosVazios);
   const [modalAberto, setModalAberto] = useState(false);
   const [carregando, setCarregando] = useState(true);
 
@@ -29,7 +30,7 @@ const DashboardPage: React.FC = () => {
   // aparecer vazia). comAtrasoMinimo garante um tempo mínimo de ecrã de
   // carregamento, evitando um "flash" quando a resposta é muito rápida.
   useEffect(() => {
-    comAtrasoMinimo(getUtentes())
+    comAtrasoMinimo(getUtentes({ incluirInativos: true }))
       .then((lista) => {
         setUtentes(lista);
         setUtenteSelecionado(lista[0] ?? null);
@@ -55,12 +56,12 @@ const DashboardPage: React.FC = () => {
   // Callback do PainelPrioridades: atualiza o filtro partilhado com o mapa
   // quando o utilizador seleciona (ou limpa) uma prioridade.
   const aplicarFiltroMapa = (prioridade: string | null) => {
-    setFiltroPrioridade(prioridade);
+    setFiltros((atuais) => ({ ...atuais, prioridade }));
   };
 
   // Utentes inativos não entram no planeamento nem no mapa (RF03)
-  const utentesNoMapa = utentes.filter(u => u.estado === 'Ativo');
-  const resumoUtentes = calcularResumoUtentes(utentes);
+  const utentesFiltrados = filtrarUtentes(utentes, filtros);
+  const resumoUtentes = calcularResumoUtentes(utentesFiltrados);
 
   // Abre o modal de edição da ficha do utente atualmente selecionado.
   const abrirEdicao = () => {
@@ -96,11 +97,11 @@ const DashboardPage: React.FC = () => {
 
         <div className="col-12 col-md-5 h-100 dashboard-col dashboard-col-mapa">
           {/* Passamos a lista (sem inativos) e o filtro para o mapa */}
-          <MapaLeaflet utentes={utentesNoMapa} filtroAtivo={filtroPrioridade} />
+          <MapaLeaflet utentes={utentesFiltrados} />
         </div>
 
         <div className="col-12 col-md-3 h-100 dashboard-col dashboard-col-prioridades">
-          <PainelPrioridades filtroAtivo={filtroPrioridade} onAlterarFiltro={aplicarFiltroMapa} />
+          <PainelPrioridades filtroAtivo={filtros.prioridade} onAlterarFiltro={aplicarFiltroMapa} utentes={utentes} filtros={filtros} onAlterarFiltros={setFiltros} />
         </div>
       </div>
 

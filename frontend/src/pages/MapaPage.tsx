@@ -111,7 +111,7 @@ const MapaPage: React.FC = () => {
   const [aGuardar, setAGuardar] = useState(false);
 
   useEffect(() => {
-    comAtrasoMinimo(getUtentes())
+    comAtrasoMinimo(getUtentes({ incluirInativos: true }))
       .then(setUtentes)
       .catch(() => setUtentes([]))
       .finally(() => setCarregando(false));

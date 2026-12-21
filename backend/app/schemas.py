@@ -76,6 +76,7 @@ class UtenteResumo(BaseModel):
     contacto_telefonico: Optional[str]
     urgencia_designacao: Optional[str]
     urgencia_cor: Optional[str]
+    local_tipo: Optional[str] = None
     complexidade_designacao: Optional[str]
     equipa_responsavel_codigo: Optional[str]
     ultima_visita: Optional[datetime]

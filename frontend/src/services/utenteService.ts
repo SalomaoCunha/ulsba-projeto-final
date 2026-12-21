@@ -14,6 +14,7 @@ interface UtenteDTO {
   contacto_telefonico: string | null;
   equipa_responsavel_codigo: string | null;
   urgencia_designacao: string | null;
+  local_tipo: string | null;
   complexidade_designacao: string | null;
   morada: string | null;
   codigo_postal: string | null;
@@ -39,7 +40,10 @@ function mapearUtente(dto: UtenteDTO): Utente {
     equipaResponsavel: dto.equipa_responsavel_codigo ? `Equipa ${dto.equipa_responsavel_codigo}` : '',
     cuidadorPrincipal: dto.cuidador_principal_nome ?? '',
     situacaoClinica: dto.situacao_clinica ? dto.situacao_clinica.split('\n') : [],
-    tipoLocal: 'Domicílio',
+    tipoLocal: dto.local_tipo === 'DOMICILIO' ? 'Domicílio'
+      : dto.local_tipo === 'LAR' ? 'Lar'
+        : dto.local_tipo === 'UNIDADE_CUIDADOS_CONTINUADOS' ? 'Unidade de Saúde'
+          : dto.local_tipo === 'UNIDADE_CUIDADOS_PALIATIVOS' ? 'Unidade de Saúde' : 'Domicílio',
     ruaNumero: dto.morada ?? '',
     codigoPostal: dto.codigo_postal ?? '',
     localidade: dto.localidade ?? '',
@@ -56,8 +60,9 @@ function mapearUtente(dto: UtenteDTO): Utente {
 }
 
 // Lista todos os utentes, já convertidos para o formato usado no frontend.
-export async function getUtentes(): Promise<Utente[]> {
-  const dtos = await apiFetch<UtenteDTO[]>('/utentes');
+export async function getUtentes(opcoes: { incluirInativos?: boolean } = {}): Promise<Utente[]> {
+  const query = opcoes.incluirInativos ? '?incluir_inativos=true' : '';
+  const dtos = await apiFetch<UtenteDTO[]>(`/utentes${query}`);
   return dtos.map(mapearUtente);
 }
 
