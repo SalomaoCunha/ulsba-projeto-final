@@ -5,6 +5,7 @@ import GraficoVisitas from '../components/relatorios/GraficoVisitas';
 import { getRelatorioDashboard } from '../services/relatorioService';
 import type { AgrupamentoRelatorio, RelatorioDashboard } from '../types/relatorio';
 import { getUtentes } from '../services/utenteService';
+import { gerarCsvRelatorio } from '../utils/relatorioCsv';
 import './RelatoriosPage.css';
 
 const AGRUPAMENTOS: Array<{ valor: AgrupamentoRelatorio; rotulo: string; nome: string }> = [
@@ -123,21 +124,12 @@ const RelatoriosPage: React.FC = () => {
   const totalVisitas = (relatorio?.visitasPorPeriodo ?? []).reduce((soma, item) => soma + item.total, 0);
   const totalPrioridades = (relatorio?.utentesPorPrioridade ?? []).reduce((soma, item) => soma + item.total, 0);
 
+  // Enquanto se atualiza, os dados no ecrã ainda são os dos filtros anteriores.
+  const podeExportar = Boolean(relatorio) && !carregando && intervaloValido;
+
   const exportarCsv = () => {
-    if (!relatorio) return;
-    const escapar = (valor: string | number) => `"${String(valor).replaceAll('"', '""')}"`;
-    const linhas = [
-      ['Indicador', 'Período / categoria', 'Total'],
-      ['Filtro', 'Período', `${dataInicio} a ${dataFim}`],
-      ['Filtro', 'Equipa', equipa || 'Todas'],
-      ['Filtro', 'Concelho', concelho || 'Todos'],
-      ['Utentes', 'Resumo', relatorio.resumo.totalUtentes],
-      ['Visitas hoje', 'Resumo', relatorio.resumo.visitasHoje],
-      ['Urgentes pendentes', 'Resumo', relatorio.resumo.urgentesPendentes],
-      ...relatorio.visitasPorPeriodo.map((item) => ['Visitas', item.periodo, item.total]),
-      ...relatorio.utentesPorPrioridade.map((item) => ['Utentes por prioridade', item.designacao, item.total]),
-    ];
-    const csv = `\uFEFF${linhas.map((linha) => linha.map(escapar).join(';')).join('\r\n')}`;
+    if (!relatorio || !podeExportar) return;
+    const csv = gerarCsvRelatorio(relatorio, { dataInicio, dataFim, equipa, concelho });
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;
@@ -197,18 +189,18 @@ const RelatoriosPage: React.FC = () => {
           </div>
           <div className="col-6 col-md-auto">
             <label htmlFor="relatorio-equipa" className="form-label small mb-1">Equipa</label>
-            <select id="relatorio-equipa" className="form-select form-select-sm" value={equipa} onChange={(e) => { setEquipa(e.target.value); setCarregando(true); }}>
+            <select id="relatorio-equipa" className="form-select form-select-sm" value={equipa} onChange={(e) => { setEquipa(e.target.value); setErro(null); setCarregando(intervaloValido); }}>
               <option value="">Todas</option>{opcoesEquipa.map((item) => <option key={item} value={item}>{item}</option>)}
             </select>
           </div>
           <div className="col-6 col-md-auto">
             <label htmlFor="relatorio-concelho" className="form-label small mb-1">Concelho</label>
-            <select id="relatorio-concelho" className="form-select form-select-sm" value={concelho} onChange={(e) => { setConcelho(e.target.value); setCarregando(true); }}>
+            <select id="relatorio-concelho" className="form-select form-select-sm" value={concelho} onChange={(e) => { setConcelho(e.target.value); setErro(null); setCarregando(intervaloValido); }}>
               <option value="">Todos</option>{opcoesConcelho.map((item) => <option key={item} value={item}>{item}</option>)}
             </select>
           </div>
           <div className="col-12 col-md-auto ms-md-auto">
-            <button type="button" className="btn btn-sm btn-outline-primary" onClick={exportarCsv} disabled={!relatorio}>
+            <button type="button" className="btn btn-sm btn-outline-primary" onClick={exportarCsv} disabled={!podeExportar}>
               <i className="bi bi-download me-1" aria-hidden="true"></i>Exportar CSV
             </button>
           </div>
