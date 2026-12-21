@@ -128,6 +128,9 @@ const RelatoriosPage: React.FC = () => {
     const escapar = (valor: string | number) => `"${String(valor).replaceAll('"', '""')}"`;
     const linhas = [
       ['Indicador', 'Período / categoria', 'Total'],
+      ['Filtro', 'Período', `${dataInicio} a ${dataFim}`],
+      ['Filtro', 'Equipa', equipa || 'Todas'],
+      ['Filtro', 'Concelho', concelho || 'Todos'],
       ['Utentes', 'Resumo', relatorio.resumo.totalUtentes],
       ['Visitas hoje', 'Resumo', relatorio.resumo.visitasHoje],
       ['Urgentes pendentes', 'Resumo', relatorio.resumo.urgentesPendentes],
@@ -139,8 +142,10 @@ const RelatoriosPage: React.FC = () => {
     const link = document.createElement('a');
     link.href = url;
     link.download = `relatorio-${dataInicio}-${dataFim}.csv`;
+    document.body.appendChild(link);
     link.click();
-    URL.revokeObjectURL(url);
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
