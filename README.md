@@ -86,9 +86,11 @@ Este projeto lida com um contexto de saúde. Por isso, toda a equipa deve:
 
 ## Equipa
 
-- Tiago Sanina
-- Miguel Sanina
-- Salomão Cunha
-- Beatriz Caixeiro
+| Elemento | Papel |
+| --- | --- |
+| Tiago Sanina | Coordenação do projeto, team leader e Scrum Master |
+| Salomão Cunha | Frontend |
+| Miguel Sanina | Backend |
+| Beatriz Caixeiro | Base de dados |
 
 Orientação: Elsa Rodrigues
