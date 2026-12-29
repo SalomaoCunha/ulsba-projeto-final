@@ -118,6 +118,8 @@ const DashboardPage: React.FC = () => {
             filtros={filtros}
             onAlterarFiltros={setFiltros}
             situacaoVisitas={situacaoVisitas}
+            onEscolherReferencia={() => setAEscolherReferencia((atual) => !atual)}
+            aEscolherReferencia={aEscolherReferencia}
           />
         </div>
       </div>

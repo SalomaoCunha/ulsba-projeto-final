@@ -4,12 +4,15 @@ import type { SituacaoVisitas } from '../hooks/useSituacaoVisitas';
 import type { Utente } from '../types/utente';
 import { contarFiltrosAtivos, filtrosVazios, type FiltrosUtentes } from '../utils/filtrosUtentes';
 import FiltroEstadoVisitas from './FiltroEstadoVisitas';
+import FiltroProximidade from './FiltroProximidade';
 
 interface Props {
   utentes: Utente[];
   filtros: FiltrosUtentes;
   onAlterarFiltros: (filtros: FiltrosUtentes) => void;
   situacaoVisitas: SituacaoVisitas;
+  onEscolherReferencia: () => void;
+  aEscolherReferencia: boolean;
 }
 
 type CampoPainel = 'concelhos' | 'estado' | 'tipoLocal' | 'equipa';
@@ -20,7 +23,7 @@ const valoresUnicos = (valores: string[]) =>
 // Painel lateral do Dashboard com os filtros do mapa (RF16). Os critérios
 // combinam-se em interseção; nas prioridades podem escolher-se várias.
 const PainelPrioridades: React.FC<Props> = ({
-  utentes, filtros, onAlterarFiltros, situacaoVisitas,
+  utentes, filtros, onAlterarFiltros, situacaoVisitas, onEscolherReferencia, aEscolherReferencia,
 }) => {
   const niveis = useNiveisPrioridade();
 
@@ -90,6 +93,13 @@ const PainelPrioridades: React.FC<Props> = ({
           </div>
         ))}
         <FiltroEstadoVisitas id="filtro-mapa-visitas" filtros={filtros} onChange={onAlterarFiltros} situacao={situacaoVisitas} />
+        <FiltroProximidade
+          id="filtro-mapa-proximidade"
+          filtros={filtros}
+          onChange={onAlterarFiltros}
+          onEscolherNoMapa={onEscolherReferencia}
+          aEscolherNoMapa={aEscolherReferencia}
+        />
       </div>
       <div className="mt-2 pt-2 border-top flex-shrink-0">
         <button type="button" className="btn btn-sm btn-outline-secondary w-100" onClick={() => onAlterarFiltros(filtrosVazios)}>

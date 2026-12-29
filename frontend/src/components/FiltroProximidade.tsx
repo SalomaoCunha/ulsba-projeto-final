@@ -5,9 +5,12 @@ interface Props {
   id: string;
   filtros: FiltrosUtentes;
   onChange: (filtros: FiltrosUtentes) => void;
+  // Só nas páginas com mapa: liga/desliga a escolha do ponto com um clique.
+  onEscolherNoMapa?: () => void;
+  aEscolherNoMapa?: boolean;
 }
 
-export default function FiltroProximidade({ id, filtros, onChange }: Props) {
+export default function FiltroProximidade({ id, filtros, onChange, onEscolherNoMapa, aEscolherNoMapa = false }: Props) {
   const referencia = filtros.referencia ?? BASE_BEJA;
   return (
     <div>
@@ -22,6 +25,16 @@ export default function FiltroProximidade({ id, filtros, onChange }: Props) {
         {[5, 10, 20, 50].map((km) => <option key={km} value={km}>Até {km} km</option>)}
       </select>
       <small className="text-muted d-block">Referência: <strong>{referencia.nome}</strong> (linha reta)</small>
+      {onEscolherNoMapa && (
+        <button type="button" className="btn btn-link btn-sm p-0 me-3" aria-pressed={aEscolherNoMapa} onClick={onEscolherNoMapa}>
+          {aEscolherNoMapa ? 'Cancelar escolha' : 'Escolher no mapa'}
+        </button>
+      )}
+      {filtros.referencia && (
+        <button type="button" className="btn btn-link btn-sm p-0" onClick={() => onChange({ ...filtros, referencia: null })}>
+          Usar a Base
+        </button>
+      )}
     </div>
   );
 }
