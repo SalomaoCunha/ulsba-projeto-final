@@ -677,6 +677,12 @@ h1, h2, h3, h4, h5, h6 {
   border-color: #218653;
 }
 
+/* A lista de prioridades abre por cima do mapa: sem isto, a legenda
+   (z-index 1000) tapa as últimas opções e não se consegue clicar nelas. */
+.utentes-filtros-barra .dropdown-menu {
+  z-index: 1040;
+}
+
 .utentes-prioridade-dot {
   display: inline-block;
   width: .65rem;
