@@ -1,11 +1,20 @@
 import type { Utente } from '../types/utente';
+import { BASE_BEJA } from '@/config/baseBeja';
+import { distanciaKm, type Coordenadas } from './distancia';
+import type { EstadoVisitasMapa } from './estadoVisitasMapa';
 
 // Conjunto de filtros aplicáveis à listagem de utentes (todos opcionais/nulos = sem filtro).
 export interface FiltrosUtentes {
-  prioridade: string | null;
+  // Vários níveis em simultâneo (OR entre eles); vazio = todos.
+  prioridades: string[];
   complexidade: string | null;
   estado: string | null;
   equipa: string | null;
+  tipoLocal: string | null;
+  estadoVisitas: EstadoVisitasMapa | null;
+  raioKm: number | null;
+  // Ponto a partir do qual se mede o raio; null = Base de Beja.
+  referencia: (Coordenadas & { nome: string }) | null;
   // Várias localidades selecionáveis em simultâneo (OR entre elas); vazio = todas.
   // "Localidade" é o texto livre da morada (ex.: freguesia/povoação); é
   // diferente de "concelho" (abaixo), que é o concelho administrativo —
@@ -19,32 +28,62 @@ export interface FiltrosUtentes {
 
 // Estado inicial/"sem filtros" de FiltrosUtentes, usado para repor a listagem completa.
 export const filtrosVazios: FiltrosUtentes = {
-  prioridade: null,
+  prioridades: [],
   complexidade: null,
   estado: null,
   equipa: null,
+  tipoLocal: null,
+  estadoVisitas: null,
+  raioKm: null,
+  referencia: null,
   localidades: [],
   concelhos: [],
   dataDe: '',
   dataAte: '',
 };
 
+// Os mapas abrem só com os utentes ativos (RF03); os inativos e referenciados
+// continuam acessíveis no filtro de estado ou limpando os filtros.
+export const filtrosMapaIniciais: FiltrosUtentes = { ...filtrosVazios, estado: 'Ativo' };
+
+// Número de critérios ativos (vários valores no mesmo critério contam um).
+export function contarFiltrosAtivos(filtros: FiltrosUtentes): number {
+  return [
+    filtros.prioridades.length, filtros.complexidade, filtros.estado, filtros.equipa, filtros.tipoLocal,
+    filtros.estadoVisitas, filtros.raioKm, filtros.localidades.length, filtros.concelhos.length,
+    filtros.dataDe, filtros.dataAte,
+  ].filter(Boolean).length;
+}
+
 // Aplica o conjunto de FiltrosUtentes a uma lista de utentes, devolvendo apenas os
 // que cumprem todas as condições ativas (prioridade, complexidade, estado, equipa,
 // localidades e intervalo de datas da última visita).
-export function filtrarUtentes(utentes: Utente[], filtros: FiltrosUtentes): Utente[] {
+export function filtrarUtentes(utentes: Utente[], filtros: FiltrosUtentes, visitasPorUtente: Record<string, EstadoVisitasMapa>): Utente[] {
   return utentes.filter((u) => {
-    if (filtros.prioridade && u.prioridade !== filtros.prioridade) {
+    if (filtros.prioridades.length > 0 && !filtros.prioridades.includes(u.prioridade)) {
       return false;
     }
     if (filtros.complexidade && u.complexidade !== filtros.complexidade) {
       return false;
     }
-    if (filtros.estado && u.estado !== filtros.estado) {
+    if (filtros.estado === 'Sem equipa atribuída' && u.equipaResponsavel) {
+      return false;
+    }
+    if (filtros.estado && filtros.estado !== 'Sem equipa atribuída' && u.estado !== filtros.estado) {
       return false;
     }
     if (filtros.equipa && u.equipaResponsavel !== filtros.equipa) {
       return false;
+    }
+    if (filtros.tipoLocal && u.tipoLocal !== filtros.tipoLocal) {
+      return false;
+    }
+    if (filtros.estadoVisitas && (visitasPorUtente[String(u.id)] ?? 'SEM_VISITA') !== filtros.estadoVisitas) {
+      return false;
+    }
+    if (filtros.raioKm !== null) {
+      if (u.lat === null || u.lng === null) return false;
+      if (distanciaKm(filtros.referencia ?? BASE_BEJA, { lat: u.lat, lng: u.lng }) > filtros.raioKm) return false;
     }
     if (filtros.localidades.length > 0 && !filtros.localidades.includes(u.localidade)) {
       return false;

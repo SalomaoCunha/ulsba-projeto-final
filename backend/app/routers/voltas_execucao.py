@@ -3,6 +3,10 @@ cancelamento e retirada de visitas (com o replaneamento do resto da volta).
 
 Todas as operações devolvem a ficha atualizada através de voltas.obter().
 """
+from dataclasses import replace
+import hashlib
+import hmac
+import json
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -20,17 +24,187 @@ from app.services.horarios_volta import (
 )
 from app.services.permissoes_visitas import LEITURA_VOLTA_SQL, exigir_execucao_visita, exigir_execucao_volta
 from app.services.voltas_comum import (
+    LISBOA,
     auditar_horarios_reais,
     carregar_visitas_para_ajuste,
     commit_ou_erro,
     estimar_rota_volta,
+    hora_lisboa,
     normalizar_dt,
     obter_fator_tempo_viagem,
     obter_hora_limite_beja,
+    percurso_wkt,
     tratar_erro_bd,
+    validar_horarios_reais_coerentes,
+    validar_inicio_real_apos_deslocacao,
+    validar_regresso_real_apos_deslocacao,
 )
 
 router = APIRouter(prefix="/voltas", tags=["voltas"])
+
+
+def _conflitos_utente(linhas: list[dict], alteradas: list[VisitaAgendaItem]) -> list[str]:
+    """Colisões entre visitas do mesmo utente dentro da volta, com os horários propostos."""
+    if not alteradas:
+        return []
+    propostas = {item.visita_id: item for item in alteradas}
+    intervalos = []
+    for linha in linhas:
+        if linha["estado"] not in ("PLANEADA", "EM_CURSO"):
+            continue
+        origem = propostas.get(linha["id"])
+        inicio = origem.inicio_previsto if origem else linha["inicio_previsto"]
+        fim = origem.fim_previsto if origem else linha["fim_previsto"]
+        if inicio is not None and fim is not None:
+            intervalos.append((linha, inicio, fim))
+    conflitos = []
+    for indice, (atual, inicio, fim) in enumerate(intervalos):
+        for seguinte, inicio_seg, fim_seg in intervalos[indice + 1:]:
+            if atual["utente_id"] == seguinte["utente_id"] and inicio < fim_seg and inicio_seg < fim:
+                conflitos.append(
+                    f"As visitas #{atual['id']} e #{seguinte['id']} de {atual['utente_nome']} ficam sobrepostas."
+                )
+    return conflitos
+
+
+def _conflitos_recursos(conn, volta_id: int, novo_regresso) -> list[str]:
+    """Conflitos de viatura, equipa e profissionais com o regresso proposto.
+
+    São as mesmas regras que a BD aplica ao gravar (restrições EXCLUDE da
+    migração 0001 e fn_validar_volta_atual da 0003). Verificá-las aqui permite
+    mostrá-las na pré-visualização, em vez de só falharem na confirmação.
+    """
+    if novo_regresso is None:
+        return []
+    conflitos = []
+    voltas = conn.execute(
+        """
+        SELECT * FROM (
+            SELECT outra.id, outra.partida_prevista, outra.regresso_previsto,
+                   (outra.estado IN ('CONFIRMADA', 'EM_CURSO') AND outra.viatura_id = v.viatura_id) AS mesma_viatura,
+                   (outra.estado IN ('CONFIRMADA', 'EM_CURSO') AND outra.equipa_id = v.equipa_id) AS mesma_equipa,
+                   EXISTS (
+                       SELECT 1 FROM volta_profissional a
+                       JOIN volta_profissional b ON b.profissional_id = a.profissional_id
+                       WHERE a.volta_id = v.id AND b.volta_id = outra.id
+                   ) AS mesmos_profissionais
+            FROM volta v
+            JOIN volta outra ON outra.id <> v.id
+            WHERE v.id = %s
+              AND outra.estado IN ('CONFIRMADA', 'EM_CURSO', 'CONCLUIDA')
+              AND outra.partida_prevista < %s
+              AND outra.regresso_previsto > v.partida_prevista
+        ) sobrepostas
+        WHERE mesma_viatura OR mesma_equipa OR mesmos_profissionais
+        ORDER BY partida_prevista
+        """,
+        (volta_id, novo_regresso),
+    ).fetchall()
+    for outra in voltas:
+        recursos = [
+            nome for campo, nome in (
+                ("mesma_viatura", "a viatura"), ("mesma_equipa", "a equipa"), ("mesmos_profissionais", "profissionais"),
+            ) if outra[campo]
+        ]
+        conflitos.append(
+            f"A Volta #{outra['id']} ({hora_lisboa(outra['partida_prevista'])}–{hora_lisboa(outra['regresso_previsto'])}) "
+            f"partilha {' e '.join(recursos)} e fica sobreposta."
+        )
+
+    indisponibilidades = conn.execute(
+        """
+        SELECT i.inicio, i.fim
+        FROM volta v JOIN viatura_indisponibilidade i ON i.viatura_id = v.viatura_id
+        WHERE v.id = %s AND i.inicio < %s AND i.fim > v.partida_prevista
+        ORDER BY i.inicio
+        """,
+        (volta_id, novo_regresso),
+    ).fetchall()
+    for bloqueio in indisponibilidades:
+        conflitos.append(
+            f"A viatura está indisponível a partir de {bloqueio['inicio'].astimezone(LISBOA).strftime('%d/%m %H:%M')}."
+        )
+
+    fora_da_equipa = conn.execute(
+        """
+        SELECT pr.nome
+        FROM volta v
+        JOIN volta_profissional vp ON vp.volta_id = v.id
+        JOIN profissional pr ON pr.id = vp.profissional_id
+        WHERE v.id = %s
+          AND NOT EXISTS (
+              SELECT 1 FROM equipa_membro em
+              WHERE em.equipa_id = v.equipa_id AND em.profissional_id = vp.profissional_id
+                AND em.valido_desde <= v.partida_prevista
+                AND (em.valido_ate IS NULL OR em.valido_ate >= %s)
+          )
+        ORDER BY pr.nome
+        """,
+        (volta_id, novo_regresso),
+    ).fetchall()
+    for profissional in fora_da_equipa:
+        conflitos.append(f"{profissional['nome']} não pertence à equipa durante todo o horário proposto.")
+    return conflitos
+
+
+def _preparar_previsao(
+    conn, volta_id: int, alteradas: list[VisitaAgendaItem], regresso, compromete: bool, aviso: Optional[str], token: str
+) -> dict:
+    """Proposta mostrada ao coordenador antes de gravar (RF47). Não escreve nada."""
+    linhas = conn.execute(
+        """
+        SELECT vis.id, vis.utente_id, u.nome AS utente_nome, vis.estado, vis.inicio_previsto, vis.fim_previsto
+        FROM visita vis
+        JOIN paragem p ON p.id = vis.paragem_id
+        JOIN utente u ON u.id = vis.utente_id
+        WHERE p.volta_id = %s
+        """,
+        (volta_id,),
+    ).fetchall()
+    atuais = {linha["id"]: linha for linha in linhas}
+    visitas_alteradas = []
+    for item in alteradas:
+        atual = atuais.get(item.visita_id) or {}
+        visitas_alteradas.append({
+            "visita_id": item.visita_id,
+            "utente_nome": atual.get("utente_nome"),
+            "inicio_atual": atual.get("inicio_previsto"),
+            "fim_atual": atual.get("fim_previsto"),
+            "inicio_previsto": item.inicio_previsto,
+            "fim_previsto": item.fim_previsto,
+        })
+    return {
+        "visitas_alteradas": visitas_alteradas,
+        "regresso_previsto": regresso,
+        "compromete_regresso_beja": compromete,
+        "aviso_regresso_beja": aviso,
+        "conflitos": _conflitos_utente(linhas, alteradas) + _conflitos_recursos(conn, volta_id, regresso),
+        "token_previsao": token,
+    }
+
+
+def _exigir_previsao_atual(token_recebido: Optional[str], previsao: dict) -> None:
+    """Só deixa gravar a proposta que o coordenador viu, e sem conflitos."""
+    if not token_recebido or not hmac.compare_digest(token_recebido.encode(), previsao["token_previsao"].encode()):
+        raise HTTPException(
+            status_code=409,
+            detail="A agenda mudou desde a pré-visualização. Volte a calcular os horários antes de confirmar.",
+        )
+    if previsao["conflitos"]:
+        raise HTTPException(status_code=409, detail=" ".join(previsao["conflitos"]))
+
+
+def _token_previsao(volta: dict, visitas: list[VisitaAgendaItem], pedido: dict) -> str:
+    estado = {
+        "volta": {campo: volta.get(campo) for campo in ("id", "estado", "partida_prevista", "regresso_previsto", "partida_real", "regresso_real")},
+        "visitas": [
+            {campo: getattr(visita, campo) for campo in ("visita_id", "paragem_ordem", "estado", "inicio_previsto", "fim_previsto", "inicio_real", "fim_real")}
+            for visita in visitas
+        ],
+        "pedido": pedido,
+    }
+    conteudo = json.dumps(estado, sort_keys=True, default=str, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(conteudo).hexdigest()
 
 
 @router.put("/{volta_id}/horarios-reais")
@@ -85,8 +259,27 @@ def registar_horarios_reais_volta(
             detail="O regresso real não pode ser anterior à saída real.",
         )
 
+    # A saída/regresso reais não podem deixar de fora horas reais já registadas
+    # nas visitas (ex.: saída às 10:40 com uma visita começada às 10:23).
+    visitas_volta = carregar_visitas_para_ajuste(volta_id, conn)
+    token_proposta = _token_previsao(volta, visitas_volta, {"partida_real": dados.partida_real, "regresso_real": dados.regresso_real})
+    validar_horarios_reais_coerentes(
+        partida_real=nova_partida_real,
+        regresso_real=novo_regresso_real,
+        visitas=visitas_volta,
+    )
+    # O regresso tem de dar tempo para a deslocação da última visita até Beja.
+    if dados.regresso_real is not None:
+        validar_regresso_real_apos_deslocacao(
+            conn,
+            volta_id=volta_id,
+            visitas=visitas_volta,
+            novo_regresso_real=novo_regresso_real,
+        )
+
     hora_limite_beja = obter_hora_limite_beja(conn)
     novo_regresso_previsto = volta["regresso_previsto"]
+    ajuste = None
 
     if dados.partida_real is not None and volta["partida_prevista"] is not None:
         visitas = carregar_visitas_para_ajuste(volta_id, conn)
@@ -105,6 +298,20 @@ def registar_horarios_reais_volta(
 
         novo_regresso_previsto = ajuste.novo_regresso_previsto
 
+    previsao = _preparar_previsao(
+        conn,
+        volta_id,
+        ajuste.visitas_ajustadas if ajuste else [],
+        novo_regresso_previsto,
+        bool(ajuste and ajuste.compromete_regresso_beja),
+        ajuste.aviso_regresso_beja if ajuste else None,
+        token_proposta,
+    )
+    if not dados.confirmar:
+        return previsao
+    _exigir_previsao_atual(dados.token_previsao, previsao)
+
+    if ajuste is not None and ajuste.visitas_ajustadas:
         # Atualiza por ordem inversa para nunca provocar sobreposição transitória no trigger de participantes.
         # Ao avançar os horários previstos um a um na ordem normal (primeiro a visita mais antiga), existiria
         # um instante em que essa visita já teria o novo horário (mais tarde) enquanto a visita seguinte ainda
@@ -112,8 +319,12 @@ def registar_horarios_reais_volta(
         # indevidamente. Atualizando de trás para a frente, a visita mais tardia muda primeiro para um horário
         # que já não colide com nenhuma outra, e cada UPDATE seguinte nunca cria sobreposição com o que já foi
         # atualizado.
+        # Ao corrigir a saída para mais cedo o delta é negativo e as visitas
+        # recuam: aí a ordem segura é a inversa (primeiro a mais antiga), pela
+        # mesma razão.
+        ordem = reversed(ajuste.visitas_ajustadas) if ajuste.atraso_aplicado_min > 0 else ajuste.visitas_ajustadas
         with tratar_erro_bd(conn):
-            for v_ajustada in reversed(ajuste.visitas_ajustadas):
+            for v_ajustada in ordem:
                 conn.execute(
                     """
                     UPDATE visita
@@ -190,12 +401,36 @@ def registar_horarios_reais_visita(
 
     exigir_execucao_visita(conn, utilizador, visita_id, volta_id=volta_id)
     visitas = carregar_visitas_para_ajuste(volta_id, conn)
+    token_proposta = _token_previsao(volta, visitas, {"inicio_real": dados.inicio_real, "fim_real": dados.fim_real, "visita_id": visita_id})
     alvo = next((v for v in visitas if v.visita_id == visita_id), None)
     if alvo is None:
         raise HTTPException(status_code=404, detail="Visita não encontrada nesta volta")
 
     if alvo.estado == "CANCELADA":
         raise HTTPException(status_code=400, detail="Não é possível registar horários reais numa visita cancelada.")
+
+    # Confere os novos horários desta visita com a saída/regresso reais da volta.
+    validar_horarios_reais_coerentes(
+        partida_real=volta["partida_real"],
+        regresso_real=volta["regresso_real"],
+        visitas=[
+            replace(
+                alvo,
+                inicio_real=dados.inicio_real if dados.inicio_real is not None else alvo.inicio_real,
+                fim_real=dados.fim_real if dados.fim_real is not None else alvo.fim_real,
+            )
+        ],
+    )
+
+    if dados.inicio_real is not None:
+        validar_inicio_real_apos_deslocacao(
+            conn,
+            volta_id=volta_id,
+            partida_real=volta["partida_real"],
+            visitas=visitas,
+            visita_id=visita_id,
+            novo_inicio_real=dados.inicio_real,
+        )
 
     hora_limite_beja = obter_hora_limite_beja(conn)
 
@@ -211,6 +446,19 @@ def registar_horarios_reais_visita(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    previsao = _preparar_previsao(
+        conn,
+        volta_id,
+        ajuste.visitas_ajustadas,
+        ajuste.novo_regresso_previsto,
+        ajuste.compromete_regresso_beja,
+        ajuste.aviso_regresso_beja,
+        token_proposta,
+    )
+    if not dados.confirmar:
+        return previsao
+    _exigir_previsao_atual(dados.token_previsao, previsao)
 
     with tratar_erro_bd(conn):
         for v_ajustada in reversed(ajuste.visitas_ajustadas):
@@ -456,21 +704,25 @@ def retirar_visita(
         if regresso is not None:
             conn.execute("UPDATE volta SET regresso_previsto = %s WHERE id = %s", (regresso, volta_id))
         if rota is not None:
-            # A volta passa a ter a distância e a deslocação da rota que sobra.
+            # A volta passa a ter a distância, a deslocação e o percurso da rota que sobra.
             conn.execute(
                 """
                 UPDATE volta
                 SET distancia_estimada_km = %s, metodo_distancia = 'ENCAMINHAMENTO_EXTERNO',
-                    tempo_deslocacao_estimado_min = %s
+                    tempo_deslocacao_estimado_min = %s, percurso_estimado = ST_GeogFromText(%s)
                 WHERE id = %s
                 """,
-                (rota["distancia_km"], sum(tempos_viagem_min), volta_id),
+                (rota["distancia_km"], sum(tempos_viagem_min), percurso_wkt(rota), volta_id),
             )
             for paragem_id, troco in zip(grupos, rota["trocos"]):
                 conn.execute(
                     "UPDATE paragem SET distancia_desde_anterior_km = %s WHERE id = %s",
                     (troco["distancia_km"], paragem_id),
                 )
+        else:
+            # Sem rota nova, o percurso guardado ainda passava pela paragem
+            # retirada: apaga-se para o mapa não mostrar um caminho errado.
+            conn.execute("UPDATE volta SET percurso_estimado = NULL WHERE id = %s", (volta_id,))
         commit_ou_erro(conn)
 
     return obter(volta_id, conn, utilizador)

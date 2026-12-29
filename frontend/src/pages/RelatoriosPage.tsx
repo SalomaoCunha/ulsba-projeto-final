@@ -4,6 +4,8 @@ import GraficoPrioridades from '../components/relatorios/GraficoPrioridades';
 import GraficoVisitas from '../components/relatorios/GraficoVisitas';
 import { getRelatorioDashboard } from '../services/relatorioService';
 import type { AgrupamentoRelatorio, RelatorioDashboard } from '../types/relatorio';
+import { getUtentes } from '../services/utenteService';
+import { gerarCsvRelatorio } from '../utils/relatorioCsv';
 import './RelatoriosPage.css';
 
 const AGRUPAMENTOS: Array<{ valor: AgrupamentoRelatorio; rotulo: string; nome: string }> = [
@@ -55,6 +57,17 @@ const RelatoriosPage: React.FC = () => {
   const [relatorio, setRelatorio] = useState<RelatorioDashboard | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
+  const [equipa, setEquipa] = useState('');
+  const [concelho, setConcelho] = useState('');
+  const [opcoesEquipa, setOpcoesEquipa] = useState<string[]>([]);
+  const [opcoesConcelho, setOpcoesConcelho] = useState<string[]>([]);
+
+  useEffect(() => {
+    getUtentes().then((utentes) => {
+      setOpcoesEquipa([...new Set(utentes.map((u) => u.equipaResponsavel).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt')));
+      setOpcoesConcelho([...new Set(utentes.map((u) => u.concelho).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt')));
+    }).catch(() => undefined);
+  }, []);
 
   const intervaloValido = Boolean(dataInicio && dataFim && dataInicio <= dataFim);
 
@@ -62,7 +75,7 @@ const RelatoriosPage: React.FC = () => {
     if (!intervaloValido) return;
     let ativo = true;
 
-    getRelatorioDashboard({ dataInicio, dataFim, agrupamento })
+    getRelatorioDashboard({ dataInicio, dataFim, agrupamento, equipa: equipa || undefined, concelho: concelho || undefined })
       .then((dados) => {
         if (!ativo) return;
         setRelatorio(dados);
@@ -81,7 +94,7 @@ const RelatoriosPage: React.FC = () => {
     return () => {
       ativo = false;
     };
-  }, [agrupamento, dataFim, dataInicio, intervaloValido]);
+  }, [agrupamento, concelho, dataFim, dataInicio, equipa, intervaloValido]);
 
   // Ao mudar um filtro, os dados anteriores ficam visíveis (esbatidos) até chegarem os novos.
   const alterarDataInicio = (valor: string) => {
@@ -110,6 +123,22 @@ const RelatoriosPage: React.FC = () => {
   const nomeAgrupamento = AGRUPAMENTOS.find((item) => item.valor === agrupamento)?.nome ?? agrupamento;
   const totalVisitas = (relatorio?.visitasPorPeriodo ?? []).reduce((soma, item) => soma + item.total, 0);
   const totalPrioridades = (relatorio?.utentesPorPrioridade ?? []).reduce((soma, item) => soma + item.total, 0);
+
+  // Enquanto se atualiza, os dados no ecrã ainda são os dos filtros anteriores.
+  const podeExportar = Boolean(relatorio) && !carregando && intervaloValido;
+
+  const exportarCsv = () => {
+    if (!relatorio || !podeExportar) return;
+    const csv = gerarCsvRelatorio(relatorio, { dataInicio, dataFim, equipa, concelho });
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `relatorio-${dataInicio}-${dataFim}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
 
   return (
     <div className="h-100 overflow-auto rel-pagina">
@@ -157,6 +186,23 @@ const RelatoriosPage: React.FC = () => {
                 </button>
               ))}
             </div>
+          </div>
+          <div className="col-6 col-md-auto">
+            <label htmlFor="relatorio-equipa" className="form-label small mb-1">Equipa</label>
+            <select id="relatorio-equipa" className="form-select form-select-sm" value={equipa} onChange={(e) => { setEquipa(e.target.value); setErro(null); setCarregando(intervaloValido); }}>
+              <option value="">Todas</option>{opcoesEquipa.map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
+          </div>
+          <div className="col-6 col-md-auto">
+            <label htmlFor="relatorio-concelho" className="form-label small mb-1">Concelho</label>
+            <select id="relatorio-concelho" className="form-select form-select-sm" value={concelho} onChange={(e) => { setConcelho(e.target.value); setErro(null); setCarregando(intervaloValido); }}>
+              <option value="">Todos</option>{opcoesConcelho.map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
+          </div>
+          <div className="col-12 col-md-auto ms-md-auto">
+            <button type="button" className="btn btn-sm btn-outline-primary" onClick={exportarCsv} disabled={!podeExportar}>
+              <i className="bi bi-download me-1" aria-hidden="true"></i>Exportar CSV
+            </button>
           </div>
           {carregando && relatorio && (
             <div className="col-12 col-md-auto ms-md-auto small text-muted" role="status">

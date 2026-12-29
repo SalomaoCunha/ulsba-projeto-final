@@ -70,7 +70,7 @@ describe('Visit execution API', () => {
 
   it('does not swallow API authorization errors', async () => {
     mock.mockRejectedValueOnce(new Error('Não pertence à equipa'));
-    await expect(registarHorariosReaisVisita(10,100,{ inicioReal:'2026-12-02T09:30:00Z' })).rejects.toThrow('Não pertence à equipa');
-    expect(mock).toHaveBeenCalledWith('/voltas/10/visitas/100/horarios-reais', { method:'PUT', body:JSON.stringify({inicio_real:'2026-12-02T09:30:00Z',fim_real:null}) });
+    await expect(registarHorariosReaisVisita(10,100,{ inicioReal:'2026-12-02T09:30:00Z', tokenPrevisao:'abc' })).rejects.toThrow('Não pertence à equipa');
+    expect(mock).toHaveBeenCalledWith('/voltas/10/visitas/100/horarios-reais', { method:'PUT', body:JSON.stringify({inicio_real:'2026-12-02T09:30:00Z',fim_real:null,confirmar:true,token_previsao:'abc'}) });
   });
 });

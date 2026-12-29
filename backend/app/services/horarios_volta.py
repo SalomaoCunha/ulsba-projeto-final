@@ -163,9 +163,12 @@ def ajustar_por_atraso_saida(
     hora_limite_beja: time = HORA_LIMITE_BEJA_PADRAO,
 ) -> ResultadoAjusteHorarios:
     """
-    Se a saída real for posterior à prevista (e à última saída real registada),
-    desloca para a frente todas as visitas seguintes ainda não concluídas/canceladas
-    e o regresso previsto da volta pelo mesmo delta.
+    Desloca as visitas ainda não concluídas/canceladas e o regresso previsto
+    pela diferença entre a nova saída efetiva e a anterior. Saída efetiva =
+    a mais tarde entre a real e a prevista (sair mais cedo do que o previsto
+    não puxa o horário para trás). A diferença pode ser negativa: corrigir
+    uma saída registada por engano para uma hora mais cedo desfaz o atraso
+    que tinha sido aplicado.
     """
     partida_prev = _garantir_tz(partida_prevista)
     regresso_prev = _garantir_tz(regresso_previsto)
@@ -175,23 +178,19 @@ def ajustar_por_atraso_saida(
     if partida_prev is None or nova_partida is None:
         raise ValueError("A volta não tem hora de partida prevista definida.")
 
-    # A referência para calcular o atraso é a mais tardia entre a partida
-    # prevista original e uma partida real já registada anteriormente — isto
-    # evita que uma segunda correção da hora de saída (ex.: o utilizador
-    # engana-se e corrige o valor) conte o atraso a partir do zero outra vez
-    # e desloque as visitas duas vezes.
-    referencia_base = partida_prev
-    if partida_ant is not None and partida_ant > referencia_base:
-        referencia_base = partida_ant
+    # Os horários atuais já refletem a saída efetiva anterior (a prevista, ou
+    # a real já registada se foi mais tarde). O delta é só a diferença para a
+    # nova saída efetiva: registar a mesma hora duas vezes não desloca nada, e
+    # corrigir 11:38 -> 09:38 recua as visitas as 2 h que tinham avançado
+    # (antes só se empurrava para a frente e um engano nunca era desfeito).
+    def efetiva(partida: Optional[datetime]) -> datetime:
+        return max(partida, partida_prev) if partida is not None else partida_prev
 
-    # Só há atraso a propagar se a nova partida real for posterior à
-    # referência; se for igual ou anterior (ex.: afinal saiu a tempo), não
-    # se desloca nada — delta fica a zero.
-    delta = nova_partida - referencia_base if nova_partida > referencia_base else timedelta(0)
+    delta = efetiva(nova_partida) - efetiva(partida_ant)
     visitas_ordenadas = _ordenar_visitas(visitas)
     ajustadas: list[VisitaAgendaItem] = []
 
-    if delta > timedelta(0):
+    if delta != timedelta(0):
         for v in visitas_ordenadas:
             # Visitas já terminadas (estado terminal) ou com um fim real já
             # registado são factos consumados — o atraso na saída da volta

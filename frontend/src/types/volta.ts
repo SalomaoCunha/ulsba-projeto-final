@@ -77,6 +77,36 @@ export interface VoltaCriar {
   equipaId: number;
   viaturaId: number;
   utenteIds: number[];
+  horaPartida: string;
+  // Omitido quando não há tempos de deslocação: o backend gera os horários.
+  horariosVisitas?: HorarioVisitaVoltaCriar[];
+}
+
+export interface HorarioVisitaVoltaCriar {
+  utenteId: number;
+  inicio: string;
+  fim: string;
+}
+
+// Horas locais "HH:MM" do dia da volta.
+export interface HorarioVisitaPrevisao {
+  utenteId: number;
+  paragemOrdem: number;
+  inicio: string;
+  fim: string;
+}
+
+// Os campos da rota vêm a null quando não há rota por estrada (ORS
+// indisponível ou local sem coordenadas): os horários vêm então seguidos.
+export interface PrevisaoHorariosVolta {
+  distanciaKm: number | null;
+  geometria: [number, number][] | null;
+  temposViagemMin: number[] | null;
+  horariosVisitas: HorarioVisitaPrevisao[];
+  regressoPrevisto: string;
+  // Limites (min) que o backend aplica à duração de cada visita editada.
+  duracaoVisitaMin: number;
+  duracaoVisitaMax: number;
 }
 
 // Visita a um utente dentro de uma paragem do detalhe de uma volta, com horários
@@ -93,6 +123,9 @@ export interface VisitaDetalhe {
   duracaoEstimadaMin?: number | null;
   inicioReal: string | null;
   fimReal: string | null;
+  // Hora mínima aceite para o início real (fim da visita anterior ou saída
+  // real + deslocação estimada, com margem); null = sem limite conhecido.
+  inicioRealMinimo?: string | null;
   duracaoRealMin?: number | null;
   urgenciaDesignacao: string | null;
   urgenciaCor: string | null;
@@ -137,5 +170,10 @@ export interface VoltaDetalhe extends Volta {
   distanciaEstimadaKm: number | null;
   distanciaRealKm: number | null;
   paragens: ParagemDetalhe[];
+  // Percurso por estrada gravado (Base -> paragens -> Base), em [lat, lng].
+  percurso: [number, number][] | null;
+  // Hora mínima aceite para o regresso real (fim da última visita +
+  // deslocação até Beja, com margem); null = sem limite conhecido.
+  regressoRealMinimo?: string | null;
   resumo?: ResumoVolta;
 }

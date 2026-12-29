@@ -1,8 +1,10 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   MapContainer,
   TileLayer,
   Marker,
+  Circle,
+  CircleMarker,
   Popup,
   ZoomControl,
   useMap,
@@ -10,7 +12,10 @@ import {
 } from 'react-leaflet';
 import L from 'leaflet';
 import type { Utente } from '../types/utente';
-import { NIVEIS_PRIORIDADE, getNivelPrioridade } from '@/config/niveis';
+import { BASE_BEJA } from '@/config/baseBeja';
+import { useNiveisPrioridade } from '../hooks/useNiveisPrioridade';
+import type { FiltrosUtentes } from '../utils/filtrosUtentes';
+import MarcadoresUtentes, { type UtenteNoMapa } from './MarcadoresUtentes';
 
 // O mapa vive numa grelha flexível (altura calculada em runtime); sem isto,
 // o Leaflet mede o contentor antes do layout estabilizar e fica com o
@@ -70,11 +75,42 @@ const CentrarEmPonto: React.FC<{ ponto?: { lat: number; lng: number } | null }> 
   return null;
 };
 
+// Avisa quando abre ou fecha um popup, para a legenda não o tapar.
+const ObservarPopup: React.FC<{ onMudar: (aberto: boolean) => void }> = ({ onMudar }) => {
+  useMapEvents({
+    popupopen: () => onMudar(true),
+    popupclose: () => onMudar(false),
+  });
+
+  return null;
+};
+
+// Quando os filtros mudam o conjunto de utentes, enquadra-os no mapa: filtrar
+// por um concelho longe de Beja deixaria o ecrã vazio. A vista inicial mantém-se.
+const EnquadrarUtentes: React.FC<{ utentes: UtenteNoMapa[]; ativo: boolean; obterMargem: () => [number, number] }> = ({ utentes, ativo, obterMargem }) => {
+  const map = useMap();
+  const ultimaChave = useRef<string | null>(null);
+
+  useEffect(() => {
+    const chave = utentes.map((utente) => utente.id).join(',');
+    const mudou = ultimaChave.current !== null && ultimaChave.current !== chave;
+    ultimaChave.current = chave;
+    if (mudou && ativo && utentes.length > 0) {
+      map.fitBounds(L.latLngBounds(utentes.map((utente) => [utente.lat, utente.lng])), { paddingTopLeft: obterMargem(), paddingBottomRight: [40, 40], maxZoom: 13 });
+    }
+  }, [ativo, map, obterMargem, utentes]);
+
+  return null;
+};
+
 interface Props {
   // Utentes a desenhar no mapa (só os que tiverem lat/lng são mostrados).
   utentes: Utente[];
-  // Se definido, mostra só os utentes com esta prioridade (ver PainelPrioridades).
-  filtroAtivo?: string | null;
+  // Raio e referência do filtro de proximidade, para os desenhar no mapa.
+  proximidade?: Pick<FiltrosUtentes, 'raioKm' | 'referencia'>;
+  // Modo em que o próximo clique no mapa define o ponto de referência.
+  aEscolherReferencia?: boolean;
+  onEscolherReferencia?: (referencia: NonNullable<FiltrosUtentes['referencia']>) => void;
   // Ativa o modo de marcação de coordenadas: mostra o pino arrastável/aviso
   // flutuante e liga a captura de cliques no mapa.
   modoEdicao?: boolean;
@@ -94,30 +130,9 @@ interface Props {
   mostrarLegenda?: boolean;
   onSelecionarPonto?: (lat: number, lng: number) => void;
   onIniciarEdicaoUtente?: (utente: Utente) => void;
+  onSelecionarUtente?: (utente: Utente) => void;
   onToggleFiltros?: () => void;
 }
-
-// Pino padrão de utente: cor conforme a prioridade (cinzento se a prioridade
-// não tiver um nível conhecido).
-const criarIconePersonalizado = (prioridade: string) => {
-  const cor = getNivelPrioridade(prioridade)?.corDot ?? '#6c757d';
-
-  const svgIcon = `
-    <div style="filter: drop-shadow(0px 3px 4px rgba(0,0,0,0.4));">
-      <svg width="32" height="32" viewBox="0 0 16 16" fill="${cor}" xmlns="http://www.w3.org/2000/svg">
-        <path stroke="white" stroke-width="0.5" d="M8 16s6-5.686 6-10A6 6 0 0 0 2 6c0 4.314 6 10 6 10zm0-7a3 3 0 1 1 0-6 3 3 0 0 1 0 6z"/>
-      </svg>
-    </div>
-  `;
-
-  return L.divIcon({
-    html: svgIcon,
-    className: 'custom-pin-container',
-    iconSize: [32, 32],
-    iconAnchor: [16, 32],
-    popupAnchor: [0, -32],
-  });
-};
 
 // Estado visual do pino de edição: 'pendente' (posição ainda não confirmada
 // pelo utilizador, p.ex. centro de Beja por omissão), 'valido' (coordenadas
@@ -154,7 +169,9 @@ const criarIconeEdicao = (estado: EstadoPinoEdicao) => {
 // coordenadas de um local.
 const MapaLeaflet: React.FC<Props> = ({
   utentes,
-  filtroAtivo,
+  proximidade,
+  aEscolherReferencia = false,
+  onEscolherReferencia,
   modoEdicao = false,
   pontoEdicao = null,
   pontoEdicaoValido = true,
@@ -162,19 +179,36 @@ const MapaLeaflet: React.FC<Props> = ({
   mostrarLegenda = true,
   onSelecionarPonto,
   onIniciarEdicaoUtente,
+  onSelecionarUtente,
   onToggleFiltros,
 }) => {
+  const niveis = useNiveisPrioridade();
+  const legendaRef = useRef<HTMLDivElement>(null);
+  const [popupAberto, setPopupAberto] = useState(false);
+
+  // Espaço a deixar livre em cima/à esquerda ao enquadrar, para nenhum marcador
+  // ficar debaixo da legenda: ao lado dela se o mapa for largo, abaixo se não.
+  const obterMargem = useCallback((): [number, number] => {
+    const legenda = legendaRef.current;
+    if (!legenda || legenda.offsetWidth === 0) return [40, 40];
+    const larguraMapa = legenda.parentElement?.clientWidth ?? 0;
+    return larguraMapa >= 600
+      ? [legenda.offsetLeft + legenda.offsetWidth + 30, 40]
+      : [40, legenda.offsetTop + legenda.offsetHeight + 40];
+  }, []);
   // Centro inicial do mapa: coordenadas aproximadas de Beja (área de
   // cobertura da ULSBA). O MapContainer só usa este valor na primeira
   // renderização — mudanças a este `center` não voltam a mover o mapa
   // (é controlado depois pelo ZoomControl/pan do utilizador ou pelo
   // componente CentrarEmPonto).
-  const center: [number, number] = [38.015, -7.863];
+  const center: [number, number] = [BASE_BEJA.lat, BASE_BEJA.lng];
 
-  // Filtra por prioridade (se ativo) e ignora registos sem coordenadas
-  const pinosVisiveis = (
-    filtroAtivo ? utentes.filter((ut) => ut.prioridade === filtroAtivo) : utentes
-  ).filter((ut): ut is Utente & { lat: number; lng: number } => ut.lat !== null && ut.lng !== null);
+  // Só os registos com coordenadas podem ser desenhados.
+  const pinosVisiveis = useMemo(
+    () => utentes.filter((ut): ut is UtenteNoMapa => ut.lat !== null && ut.lng !== null),
+    [utentes],
+  );
+  const referencia = proximidade?.referencia ?? BASE_BEJA;
 
   // Só desenha o pino de edição se as coordenadas forem números válidos e
   // estiverem dentro dos limites geográficos possíveis (evita desenhar um
@@ -204,17 +238,19 @@ const MapaLeaflet: React.FC<Props> = ({
     >
       {mostrarLegenda && (
         <div
-          className="position-absolute bg-white p-3 rounded shadow-sm border d-none d-sm-block"
+          ref={legendaRef}
+          className={`position-absolute bg-white p-3 rounded shadow-sm border d-none d-sm-block ${popupAberto ? 'invisible' : ''}`}
           style={{ top: '16px', left: '16px', zIndex: 1000, width: '185px', opacity: 0.95 }}
         >
           <h6 className="fw-bold text-dark mb-2 small">Legenda</h6>
           <div className="d-flex flex-column gap-2 small mb-2">
-            {NIVEIS_PRIORIDADE.map((nivel) => (
+            {niveis.map((nivel) => (
               <div key={nivel.valor} className="d-flex align-items-center gap-2">
                 <span
                   className="rounded-circle flex-shrink-0"
                   style={{ width: '12px', height: '12px', backgroundColor: nivel.corDot }}
                 ></span>
+                <i className={`bi ${nivel.icone} text-muted`} aria-hidden="true"></i>
                 <span className="text-muted">{nivel.label}</span>
               </div>
             ))}
@@ -242,13 +278,24 @@ const MapaLeaflet: React.FC<Props> = ({
         </div>
       )}
 
+      {aEscolherReferencia && (
+        <div
+          className="position-absolute start-50 translate-middle-x bg-primary text-white px-3 py-2 rounded-pill shadow small fw-medium text-center"
+          style={{ top: '16px', zIndex: 1000 }}
+          role="status"
+        >
+          <i className="bi bi-geo me-2" aria-hidden="true"></i>
+          Clique no mapa para escolher o ponto de referência
+        </div>
+      )}
+
       <MapContainer
         center={center}
         zoom={12}
         style={{
           height: '100%',
           width: '100%',
-          cursor: modoEdicao ? 'crosshair' : 'grab',
+          cursor: modoEdicao || aEscolherReferencia ? 'crosshair' : 'grab',
         }}
         zoomControl={false}
       >
@@ -259,46 +306,27 @@ const MapaLeaflet: React.FC<Props> = ({
         <ZoomControl position="bottomright" />
         <AjustarTamanhoMapa />
         <CapturarCliqueMapa ativo={modoEdicao} onClique={onSelecionarPonto} />
+        <CapturarCliqueMapa
+          ativo={aEscolherReferencia}
+          onClique={(lat, lng) => onEscolherReferencia?.({ lat, lng, nome: `Ponto no mapa (${lat.toFixed(3)}, ${lng.toFixed(3)})` })}
+        />
+        <EnquadrarUtentes utentes={pinosVisiveis} ativo={!modoEdicao} obterMargem={obterMargem} />
+        <ObservarPopup onMudar={setPopupAberto} />
         <CentrarEmPonto ponto={pontoEdicaoDesenhavel ? pontoEdicao : null} />
 
-        {/* Marcadores dos utentes */}
-        {pinosVisiveis.map((ut) => (
-          <Marker
-            key={ut.id}
-            position={[ut.lat, ut.lng]}
-            icon={criarIconePersonalizado(ut.prioridade)}
-          >
-            <Popup>
-              <div className="small">
-                <div className="fw-bold text-dark">{ut.nome}</div>
-                <div className="text-muted">N.º {ut.numeroUtente}</div>
-                <div className="mt-1">
-                  <strong>Prioridade:</strong> {ut.prioridade || 'Sem avaliação'}
-                </div>
-                {ut.ruaNumero && (
-                  <div>
-                    <strong>Morada:</strong> {ut.ruaNumero}
-                    {ut.localidade ? `, ${ut.localidade}` : ''}
-                  </div>
-                )}
-                <div className="text-muted mt-1" style={{ fontSize: '0.75rem' }}>
-                  {ut.lat.toFixed(5)}, {ut.lng.toFixed(5)}
-                </div>
-                {onIniciarEdicaoUtente && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-outline-primary w-100 mt-2"
-                    onClick={() => onIniciarEdicaoUtente(ut)}
-                  >
-                    <i className="bi bi-geo-alt-fill me-1"></i>
-                    Corrigir coordenadas
-                  </button>
-                )}
-              </div>
-            </Popup>
-          </Marker>
-        ))}
-
+        {proximidade && proximidade.raioKm !== null && (
+          <>
+            <Circle center={[referencia.lat, referencia.lng]} radius={proximidade.raioKm * 1000} interactive={false} pathOptions={{ color: '#0d6efd', weight: 1, fillOpacity: 0.05 }} />
+            <CircleMarker center={[referencia.lat, referencia.lng]} radius={6} interactive={false} pathOptions={{ color: '#fff', weight: 2, fillColor: '#0d6efd', fillOpacity: 1 }} />
+          </>
+        )}
+        <MarcadoresUtentes
+          utentes={pinosVisiveis}
+          niveis={niveis}
+          onSelecionarUtente={onSelecionarUtente}
+          onIniciarEdicaoUtente={onIniciarEdicaoUtente}
+          onUsarComoReferencia={onEscolherReferencia && ((ut) => onEscolherReferencia({ lat: ut.lat, lng: ut.lng, nome: ut.nome }))}
+        />
         {/* Marcador temporário de pré-visualização (arrastável) durante a edição */}
         {modoEdicao && pontoEdicaoDesenhavel && (
           <Marker

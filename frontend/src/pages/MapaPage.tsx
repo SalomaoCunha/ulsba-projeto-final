@@ -1,11 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import MapaLeaflet from '../components/MapaLeaflet';
 import FiltrosUtentesPainel from '../components/FiltrosUtentesPainel';
 import EcraCarregamento from '../components/EcraCarregamento';
 import { atualizarCoordenadasUtente, getUtentes } from '../services/utenteService';
 import type { Utente } from '../types/utente';
 import { comAtrasoMinimo } from '../utils/comAtrasoMinimo';
-import { filtrarUtentes, filtrosVazios, type FiltrosUtentes } from '../utils/filtrosUtentes';
+import { contarFiltrosAtivos, filtrarUtentes, filtrosMapaIniciais, type FiltrosUtentes } from '../utils/filtrosUtentes';
+import { calcularResumoUtentes } from '../utils/calcularResumoUtentes';
+import { useSituacaoVisitas } from '../hooks/useSituacaoVisitas';
 import { coordenadasEmPortugalContinental, LIMITES_PORTUGAL_CONTINENTAL } from '../utils/coordenadasPortugal';
 
 interface ResultadoValidacao {
@@ -96,8 +99,11 @@ function validarCoordenadasPortugal(latTexto: string, lngTexto: string): Resulta
 // corrigir manualmente as coordenadas de um utente — por formulário ou
 // clicando num ponto do mapa.
 const MapaPage: React.FC = () => {
+  const navigate = useNavigate();
   const [utentes, setUtentes] = useState<Utente[]>([]);
-  const [filtros, setFiltros] = useState<FiltrosUtentes>(filtrosVazios);
+  const situacaoVisitas = useSituacaoVisitas();
+  const [filtros, setFiltros] = useState<FiltrosUtentes>(filtrosMapaIniciais);
+  const [aEscolherReferencia, setAEscolherReferencia] = useState(false);
   const [filtrosAbertos, setFiltrosAbertos] = useState(false);
   const [carregando, setCarregando] = useState(true);
 
@@ -111,7 +117,7 @@ const MapaPage: React.FC = () => {
   const [aGuardar, setAGuardar] = useState(false);
 
   useEffect(() => {
-    comAtrasoMinimo(getUtentes())
+    comAtrasoMinimo(getUtentes({ incluirInativos: true }))
       .then(setUtentes)
       .catch(() => setUtentes([]))
       .finally(() => setCarregando(false));
@@ -119,18 +125,20 @@ const MapaPage: React.FC = () => {
 
   // Lista de utentes já filtrada (RF16/RF17); é esta lista — e não `utentes`
   // diretamente — que alimenta o mapa e os contadores abaixo.
-  const utentesFiltrados = filtrarUtentes(utentes, filtros);
+  const utentesFiltrados = useMemo(
+    () => filtrarUtentes(utentes, filtros, situacaoVisitas.porUtente),
+    [utentes, filtros, situacaoVisitas.porUtente],
+  );
+  const filtrosAtivos = contarFiltrosAtivos(filtros);
 
   // Contadores alinhados com o conjunto visível (RF16 e RF17)
-  const totalNoMapa = utentesFiltrados.filter((u) => u.lat !== null && u.lng !== null).length;
-  const totalUrgentes = utentesFiltrados.filter((u) => {
-    const p = u.prioridade.trim().toLowerCase();
-    return Boolean(p) && !p.includes('não urgente') && !p.includes('nao urgente');
-  }).length;
-  const totalNaoUrgentes = utentesFiltrados.filter((u) => {
-    const p = u.prioridade.trim().toLowerCase();
-    return p.includes('não urgente') || p.includes('nao urgente');
-  }).length;
+  const resumo = calcularResumoUtentes(utentesFiltrados);
+
+  // Novo ponto de referência do filtro de proximidade; sem raio, aplica 10 km.
+  const definirReferencia = (referencia: NonNullable<FiltrosUtentes['referencia']>) => {
+    setFiltros((atuais) => ({ ...atuais, referencia, raioKm: atuais.raioKm ?? 10 }));
+    setAEscolherReferencia(false);
+  };
 
   // Revalida as coordenadas sempre que o texto digitado muda, para dar
   // feedback imediato (campo inválido, mensagem de erro, botão de troca).
@@ -147,6 +155,7 @@ const MapaPage: React.FC = () => {
   // clique num marcador do mapa) e pré-preenche o formulário com as suas
   // coordenadas atuais.
   const abrirEdicaoParaUtente = (utente: Utente) => {
+    setAEscolherReferencia(false);
     setModoEdicao(true);
     setUtenteSelecionadoId(String(utente.id));
     setLatTexto(utente.lat !== null ? String(utente.lat) : '');
@@ -165,6 +174,7 @@ const MapaPage: React.FC = () => {
       return;
     }
     setModoEdicao(true);
+    setAEscolherReferencia(false);
     setErroApi(null);
     setSucessoMsg(null);
     if (!utenteSelecionadoId && utentes.length > 0) {
@@ -236,7 +246,7 @@ const MapaPage: React.FC = () => {
         validacao.lng,
       );
       // Recarrega a lista para refletir também outros utentes que partilhem o mesmo local (RF06)
-      const listaAtualizada = await getUtentes();
+      const listaAtualizada = await getUtentes({ incluirInativos: true });
       setUtentes(listaAtualizada);
       setSucessoMsg(
         `Coordenadas de ${atualizado.nome} atualizadas para (${validacao.lat.toFixed(5)}, ${validacao.lng.toFixed(5)}).`,
@@ -281,7 +291,7 @@ const MapaPage: React.FC = () => {
             className="btn btn-outline-secondary d-flex align-items-center gap-2"
             onClick={() => setFiltrosAbertos(!filtrosAbertos)}
           >
-            <i className="bi bi-funnel"></i> Filtros
+            <i className="bi bi-funnel"></i> Filtros{filtrosAtivos > 0 ? ` (${filtrosAtivos})` : ''}
           </button>
         </div>
       </div>
@@ -303,7 +313,17 @@ const MapaPage: React.FC = () => {
       {/* Painel de Filtros */}
       {filtrosAbertos && (
         <div className="card shadow-sm border-0 bg-white mb-3">
-          <FiltrosUtentesPainel utentes={utentes} filtros={filtros} onChange={setFiltros} />
+          <FiltrosUtentesPainel
+            utentes={utentes}
+            filtros={filtros}
+            onChange={setFiltros}
+            situacaoVisitas={situacaoVisitas}
+            onEscolherReferencia={() => {
+              setModoEdicao(false);
+              setAEscolherReferencia((atual) => !atual);
+            }}
+            aEscolherReferencia={aEscolherReferencia}
+          />
         </div>
       )}
 
@@ -423,6 +443,10 @@ const MapaPage: React.FC = () => {
           pontoEdicaoValido={validacao.valido}
           onSelecionarPonto={handleSelecionarPontoMapa}
           onIniciarEdicaoUtente={abrirEdicaoParaUtente}
+          onSelecionarUtente={(utente) => navigate('/utentes', { state: { utenteId: utente.id } })}
+          proximidade={filtros}
+          aEscolherReferencia={aEscolherReferencia}
+          onEscolherReferencia={definirReferencia}
           onToggleFiltros={() => setFiltrosAbertos((prev) => !prev)}
         />
       </div>
@@ -436,7 +460,7 @@ const MapaPage: React.FC = () => {
             </div>
             <div>
               <div className="lh-1">Utentes no mapa</div>
-              <strong className="text-dark fs-6">{totalNoMapa}</strong>
+              <strong className="text-dark fs-6">{resumo.totalNoMapa}</strong>
             </div>
           </div>
 
@@ -446,7 +470,7 @@ const MapaPage: React.FC = () => {
             </div>
             <div>
               <div className="lh-1">Urgentes</div>
-              <strong className="text-dark fs-6">{totalUrgentes}</strong>
+              <strong className="text-dark fs-6">{resumo.totalUrgentes}</strong>
             </div>
           </div>
 
@@ -456,9 +480,21 @@ const MapaPage: React.FC = () => {
             </div>
             <div>
               <div className="lh-1">Não urgentes</div>
-              <strong className="text-dark fs-6">{totalNaoUrgentes}</strong>
+              <strong className="text-dark fs-6">{resumo.totalNaoUrgentes}</strong>
             </div>
           </div>
+
+          {resumo.totalSemPrioridade > 0 && (
+            <div className="d-flex align-items-center gap-2">
+              <div className="bg-secondary bg-opacity-10 text-secondary rounded-circle d-flex align-items-center justify-content-center p-2">
+                <i className="bi bi-question-circle"></i>
+              </div>
+              <div>
+                <div className="lh-1">Sem prioridade</div>
+                <strong className="text-dark fs-6">{resumo.totalSemPrioridade}</strong>
+              </div>
+            </div>
+          )}
 
           <div className="d-flex align-items-center gap-2">
             <div className="bg-secondary bg-opacity-10 text-secondary rounded-circle d-flex align-items-center justify-content-center p-2">

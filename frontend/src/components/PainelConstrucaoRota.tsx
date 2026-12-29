@@ -1,16 +1,21 @@
+import { BASE_BEJA } from '@/config/baseBeja';
 import { useEffect, useMemo, useState } from 'react';
 import { differenceInCalendarDays, format, parseISO } from 'date-fns';
 import { Dropdown, Form } from 'react-bootstrap';
 import { MapContainer, TileLayer, Polyline, CircleMarker, Tooltip, useMap } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
-import { criarVolta } from '../services/voltaService';
-import { getRotaPorEstrada, type RotaPorEstrada } from '../services/rotaService';
+import { criarVolta, preverHorariosVolta } from '../services/voltaService';
 import { viaturaBloqueadaNoDia } from '../services/viaturaService';
 import { getNivelPrioridade } from '../config/niveis';
 import type { Equipa } from '../types/equipa';
 import type { BloqueioViatura, Viatura } from '../types/viatura';
-import type { Volta } from '../types/volta';
+import type { PrevisaoHorariosVolta, Volta } from '../types/volta';
 import type { Utente } from '../types/utente';
+import {
+  ajustarHorarioVolta,
+  calcularRegressoPrevisto,
+  type HorarioEditavel,
+} from '../utils/ajustarHorarioVolta';
 
 interface Props {
   // Dia para o qual se está a construir a volta (vem do calendário da página pai).
@@ -39,14 +44,16 @@ interface Props {
   onCriada: () => void;
 }
 
-// Ponto de partida e regresso de todas as voltas (sede/base operacional em
-// Beja). Usado como origem da pré-visualização de rota e como referência de
-// proximidade quando ainda não há nenhum utente selecionado.
-const BASE_BEJA: { lat: number; lng: number; nome: string } = {
-  lat: 38.016,
-  lng: -7.872,
-  nome: 'Base Beja',
-};
+// Resultado do pedido de previsão para uma dada `chave` (seleção + partida).
+// `previsao` null = o pedido falhou (ex.: utente sem local) e `erro` diz porquê.
+// Uma previsão sem rota por estrada (ORS indisponível) vem com
+// `temposViagemMin` null e não é um erro: a volta pode ser criada na mesma.
+interface ResultadoPrevisao {
+  chave: string;
+  previsao: PrevisaoHorariosVolta | null;
+  horarios: HorarioEditavel[];
+  erro: string | null;
+}
 
 // Distância em linha reta (fórmula de Haversine) entre dois pontos, em km,
 // arredondada a 1 casa decimal. Devolve null se alguma coordenada for
@@ -252,8 +259,10 @@ const PainelConstrucaoRota = ({
   const [localidadesSelecionadas, setLocalidadesSelecionadas] = useState<string[]>([]);
   const [ordenacaoUtentes, setOrdenacaoUtentes] = useState<'PRIORIDADE_E_TEMPO' | 'MAIS_TEMPO_SEM_VISITA' | 'PROXIMIDADE'>('PRIORIDADE_E_TEMPO');
   const [selecionados, setSelecionados] = useState<number[]>([]);
+  const [horaPartida, setHoraPartida] = useState('09:30');
   const [aEnviar, setAEnviar] = useState(false);
   const [erroAgendamento, setErroAgendamento] = useState<string | null>(null);
+  const [erroHorario, setErroHorario] = useState<string | null>(null);
 
   const equipaDisponivel = equipaSelecionada !== null;
   const viaturaSelecionadaDisponivel =
@@ -410,65 +419,79 @@ const PainelConstrucaoRota = ({
     [utentesSelecionados],
   );
 
-  // Soma das distâncias em linha reta entre pontos consecutivos da rota
-  // (Base -> utente 1 -> utente 2 -> ... -> Base), só para dar uma ordem de
-  // grandeza — não é a distância real por estrada.
-  const distanciaEstimadaTotalKm = useMemo(() => {
-    if (coordenadasRota.length < 2) return null;
-    let soma = 0;
-    for (let i = 0; i < coordenadasRota.length - 1; i++) {
-      const d = calcularDistanciaKm(
-        coordenadasRota[i][0],
-        coordenadasRota[i][1],
-        coordenadasRota[i + 1][0],
-        coordenadasRota[i + 1][1],
-      );
-      if (d !== null) soma += d;
-    }
-    return Number(soma.toFixed(1));
-  }, [coordenadasRota]);
-
   // Distância e percurso reais por estrada (OpenRouteService, via backend).
   // Cada resultado guarda a `chave` da rota a que corresponde: se a seleção
   // mudou entretanto, o resultado antigo é simplesmente ignorado (estado
   // "a calcular") em vez de mostrar a distância de outra sequência.
-  const chaveRota = useMemo(() => JSON.stringify(coordenadasRota), [coordenadasRota]);
-  const [resultadoEstrada, setResultadoEstrada] = useState<
-    { chave: string; rota: RotaPorEstrada | null } | null
-  >(null);
+  const chaveRota = useMemo(
+    () => JSON.stringify({ data: diaIso, horaPartida, utenteIds: selecionados, coordenadas: coordenadasRota }),
+    [diaIso, horaPartida, selecionados, coordenadasRota],
+  );
+  const [resultadoEstrada, setResultadoEstrada] = useState<ResultadoPrevisao | null>(null);
 
   useEffect(() => {
-    if (coordenadasRota.length < 2) return;
+    if (selecionados.length === 0 || !horaPartida) return;
     let ativo = true;
-    // Debounce: selecionar vários utentes seguidos só gera um pedido (cada
-    // pedido gasta a quota diária do ORS).
+    // Debounce: alterações seguidas à seleção ou à hora de partida geram
+    // apenas uma previsão da rota e dos horários.
     const temporizador = window.setTimeout(() => {
-      getRotaPorEstrada(coordenadasRota)
-        .then((rota) => {
-          if (ativo) setResultadoEstrada({ chave: chaveRota, rota });
+      preverHorariosVolta(diaIso, selecionados, horaPartida)
+        .then((previsao) => {
+          if (!ativo) return;
+          setResultadoEstrada({
+            chave: chaveRota,
+            previsao,
+            erro: null,
+            horarios: previsao.horariosVisitas.map((horario) => ({
+              utenteId: horario.utenteId,
+              paragemOrdem: horario.paragemOrdem,
+              inicio: horario.inicio,
+              fim: horario.fim,
+            })),
+          });
+          setErroHorario(null);
         })
         .catch((erro: unknown) => {
-          console.error('Distância por estrada indisponível:', erro);
-          // rota null = falhou -> fallback para a linha reta.
-          if (ativo) setResultadoEstrada({ chave: chaveRota, rota: null });
+          console.error('Previsão dos horários da volta indisponível:', erro);
+          if (!ativo) return;
+          setResultadoEstrada({
+            chave: chaveRota,
+            previsao: null,
+            horarios: [],
+            erro: erro instanceof Error
+              ? erro.message
+              : 'Não foi possível prever os horários desta volta.',
+          });
         });
     }, 500);
     return () => {
       ativo = false;
       window.clearTimeout(temporizador);
     };
-  }, [chaveRota, coordenadasRota]);
+  }, [chaveRota, coordenadasRota, diaIso, horaPartida, selecionados]);
 
   const resultadoAtual = resultadoEstrada?.chave === chaveRota ? resultadoEstrada : null;
-  const rotaEstrada = resultadoAtual?.rota ?? null;
-  const aCalcularEstrada = coordenadasRota.length >= 2 && resultadoAtual === null;
-  const estradaIndisponivel = resultadoAtual !== null && resultadoAtual.rota === null;
+  const previsao = resultadoAtual?.previsao ?? null;
+  const erroPrevisao = resultadoAtual?.erro ?? null;
+  const aCalcularEstrada = selecionados.length > 0 && Boolean(horaPartida) && resultadoAtual === null;
+  // Sem rota por estrada: horários seguidos sem deslocação, só de leitura
+  // (o backend não consegue validar horários editados sem tempos de viagem).
+  const temposViagemMin = previsao?.temposViagemMin ?? null;
+  const semDeslocacao = previsao !== null && temposViagemMin === null;
+  const horariosPrevistos = resultadoAtual?.horarios ?? [];
+  const podeAgendar = previsao !== null && horariosPrevistos.length === selecionados.length;
+  const horaRegressoPrevisto = previsao === null
+    ? null
+    : temposViagemMin !== null
+      ? calcularRegressoPrevisto(horariosPrevistos, temposViagemMin)
+      : previsao.regressoPrevisto;
 
   // Alterna a seleção de um utente (checkbox); adicionar insere-o no fim da
   // lista de selecionados, o que o torna o novo `pontoReferencia` para o
   // critério de proximidade e o último ponto antes do regresso na pré-visualização.
   const alternarSelecionado = (id: number) => {
     setErroAgendamento(null);
+    setErroHorario(null);
     setSelecionados((atual) =>
       atual.includes(id) ? atual.filter((selecionadoId) => selecionadoId !== id) : [...atual, id],
     );
@@ -478,7 +501,13 @@ const PainelConstrucaoRota = ({
   // utentes escolhidos; só é chamado quando o passo está desbloqueado e há
   // pelo menos um utente selecionado (ver `disabled` no botão em baixo).
   const submeter = async () => {
-    if (!passoDesbloqueado || equipaId === undefined || viaturaId === undefined || selecionados.length === 0) return;
+    if (
+      !passoDesbloqueado ||
+      equipaId === undefined ||
+      viaturaId === undefined ||
+      selecionados.length === 0 ||
+      !podeAgendar
+    ) return;
     setAEnviar(true);
     setErroAgendamento(null);
     try {
@@ -487,6 +516,12 @@ const PainelConstrucaoRota = ({
         equipaId,
         viaturaId,
         utenteIds: selecionados,
+        horaPartida,
+        // Sem tempos de deslocação não se enviam horários: o backend gera os
+        // horários seguidos, iguais aos mostrados na previsão.
+        horariosVisitas: temposViagemMin === null
+          ? undefined
+          : horariosPrevistos.map(({ utenteId, inicio, fim }) => ({ utenteId, inicio, fim })),
       });
       onCriada();
     } catch (erro) {
@@ -499,6 +534,32 @@ const PainelConstrucaoRota = ({
     } finally {
       setAEnviar(false);
     }
+  };
+
+  const editarHorario = (indice: number, campo: 'inicio' | 'fim', valor: string) => {
+    if (temposViagemMin === null) return;
+    const horarios = ajustarHorarioVolta(
+      horariosPrevistos,
+      indice,
+      campo,
+      valor,
+      horaPartida,
+      temposViagemMin,
+      previsao ? { min: previsao.duracaoVisitaMin, max: previsao.duracaoVisitaMax } : undefined,
+    );
+    if (!horarios) {
+      setErroHorario(
+        previsao
+          ? `O horário escolhido é inválido: não deixa tempo para a deslocação ou a visita fica fora de ${previsao.duracaoVisitaMin}–${previsao.duracaoVisitaMax} min.`
+          : 'O horário escolhido é inválido ou não deixa tempo suficiente para a deslocação.',
+      );
+      return;
+    }
+
+    setErroHorario(null);
+    setResultadoEstrada((atual) =>
+      atual?.chave === chaveRota ? { ...atual, horarios } : atual,
+    );
   };
 
   return (
@@ -543,7 +604,7 @@ const PainelConstrucaoRota = ({
       {/* 2. Viatura disponível descontando impedimentos reais */}
       <div className="mb-3">
         <label htmlFor="viatura-rota" className="form-label small fw-medium mb-1">
-          2. Viatura disponível (sem impedimentos em {diaIso})
+          2. Viatura disponível (sem impedimentos em {format(data, 'dd/MM/yyyy')})
         </label>
         <select
           id="viatura-rota"
@@ -600,7 +661,7 @@ const PainelConstrucaoRota = ({
             <label className="form-label small fw-medium mb-0">
               3. Utentes ({selecionados.length} selecionados)
             </label>
-            <div className="d-flex gap-1">
+            <div className="d-flex flex-wrap gap-1 mw-100">
               <Dropdown autoClose="outside">
                 <Dropdown.Toggle
                   variant="light"
@@ -642,7 +703,7 @@ const PainelConstrucaoRota = ({
               <select
                 aria-label="Ordenar utentes"
                 className="form-select form-select-sm"
-                style={{ width: 'auto' }}
+                style={{ width: 'auto', maxWidth: '100%', flex: '1 1 auto' }}
                 value={ordenacaoUtentes}
                 onChange={(e) =>
                   setOrdenacaoUtentes(
@@ -716,22 +777,20 @@ const PainelConstrucaoRota = ({
           {/* 5. Visualização por localidade e percurso de ida e regresso */}
           {utentesSelecionados.length > 0 && (
             <div className="bg-light rounded p-2 mb-3">
-              <div className="d-flex justify-content-between align-items-center mb-1">
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-1 mb-1">
                 <span className="small fw-semibold text-dark">
                   Ida e regresso ({BASE_BEJA.nome} → utentes selecionados → {BASE_BEJA.nome})
                 </span>
-                {rotaEstrada ? (
+                {previsao?.distanciaKm != null ? (
                   <span className="badge bg-white text-dark border" title="Distância por estrada (OpenRouteService)">
-                    {rotaEstrada.distanciaKm.toFixed(1)} km por estrada
+                    {previsao.distanciaKm.toFixed(1)} km por estrada
                   </span>
                 ) : aCalcularEstrada ? (
                   <span className="badge bg-white text-muted border">A calcular distância…</span>
+                ) : !horaPartida ? (
+                  <span className="badge bg-white text-muted border">Indica a hora de partida</span>
                 ) : (
-                  distanciaEstimadaTotalKm !== null && (
-                    <span className="badge bg-white text-dark border">
-                      ~{distanciaEstimadaTotalKm} km em linha reta
-                    </span>
-                  )
+                  <span className="badge bg-white text-muted border">Distância por estrada indisponível</span>
                 )}
               </div>
 
@@ -751,9 +810,105 @@ const PainelConstrucaoRota = ({
                 {utentesSelecionados.map((u) => `${u.nome} (${u.localidade || '—'})`).join(' → ')} →{' '}
                 <strong>{BASE_BEJA.nome}</strong>
               </div>
-              {estradaIndisponivel && (
-                <div className="small text-muted mb-2" role="status">
-                  Distância por estrada indisponível de momento; valor aproximado em linha reta.
+              <Form.Group className="mb-2" controlId="hora-partida-volta">
+                <Form.Label className="small mb-1">Hora de saída da Base</Form.Label>
+                <Form.Control
+                  type="time"
+                  size="sm"
+                  value={horaPartida}
+                  onChange={(evento) => {
+                    setErroHorario(null);
+                    setHoraPartida(evento.target.value);
+                  }}
+                  aria-label="Hora de saída da Base"
+                />
+                <Form.Text className="small">
+                  09:30 é a sugestão inicial. Alterar a partida ou os utentes recalcula os horários previstos.
+                </Form.Text>
+              </Form.Group>
+              {semDeslocacao && (
+                <div className="mb-2">
+                  <div className="alert alert-warning small py-2 mb-2" role="status">
+                    Sem tempos de deslocação por estrada: os horários abaixo são seguidos, sem
+                    contar com a viagem entre paragens, e devem ser ajustados depois. A volta
+                    pode ser agendada na mesma.
+                  </div>
+                  <div className="small fw-semibold mb-1">Horários previstos (sem deslocação)</div>
+                  {horariosPrevistos.map((horario) => {
+                    const utente = utentesSelecionados.find((item) => Number(item.id) === horario.utenteId);
+                    return (
+                      <div key={horario.utenteId} className="small">
+                        {horario.paragemOrdem}. {utente?.nome ?? `Utente ${horario.utenteId}`}: {horario.inicio}–{horario.fim}
+                      </div>
+                    );
+                  })}
+                  <div className="small text-muted mt-1">
+                    Regresso previsto: {horaRegressoPrevisto ?? '—'}
+                  </div>
+                </div>
+              )}
+              {temposViagemMin !== null && (
+                <div className="mb-2">
+                  <div className="small fw-semibold mb-1">Horários das visitas (editáveis)</div>
+                  <div className="small text-muted mb-1">
+                    Ao alterar um horário, só as visitas seguintes que deixariam de ter tempo para a deslocação são empurradas; as que têm folga mantêm a hora.
+                  </div>
+                  <div className="small text-muted mb-1">
+                    Deslocação da Base até à primeira paragem: {temposViagemMin[0]} min.
+                  </div>
+                  {horariosPrevistos.map((horario, indice) => {
+                    const utente = utentesSelecionados.find((item) => Number(item.id) === horario.utenteId);
+                    const proxima = horariosPrevistos[indice + 1];
+                    const minutosAteProxima = proxima && proxima.paragemOrdem !== horario.paragemOrdem
+                      ? temposViagemMin[proxima.paragemOrdem - 1]
+                      : undefined;
+                    return (
+                      <div key={horario.utenteId}>
+                        <div className="row g-1 align-items-center mb-1">
+                          <div className="col-12 col-sm-5 small text-truncate">
+                            {horario.paragemOrdem}. {utente?.nome ?? `Utente ${horario.utenteId}`}
+                          </div>
+                          <div className="col-5 col-sm-3">
+                            <Form.Control
+                              type="time"
+                              size="sm"
+                              value={horario.inicio}
+                              aria-label={`Início da visita de ${utente?.nome ?? horario.utenteId}`}
+                              onChange={(evento) => editarHorario(indice, 'inicio', evento.target.value)}
+                            />
+                          </div>
+                          <div className="col-2 col-sm-1 text-center small text-muted">–</div>
+                          <div className="col-5 col-sm-3">
+                            <Form.Control
+                              type="time"
+                              size="sm"
+                              value={horario.fim}
+                              aria-label={`Fim da visita de ${utente?.nome ?? horario.utenteId}`}
+                              onChange={(evento) => editarHorario(indice, 'fim', evento.target.value)}
+                            />
+                          </div>
+                        </div>
+                        {minutosAteProxima !== undefined && (
+                          <div className="small text-muted mb-1 ms-1">
+                            Deslocação mínima estimada até à paragem {proxima.paragemOrdem}: {minutosAteProxima} min
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                  <div className="small text-muted mt-1">
+                    Regresso previsto: {horaRegressoPrevisto ?? '—'}
+                  </div>
+                </div>
+              )}
+              {erroHorario && (
+                <div className="alert alert-warning small py-2 mb-2" role="status">
+                  {erroHorario}
+                </div>
+              )}
+              {erroPrevisao && (
+                <div className="alert alert-danger small py-2 mb-2" role="alert">
+                  {erroPrevisao}
                 </div>
               )}
               {utentesSemCoordenadas.length > 0 && (
@@ -776,16 +931,19 @@ const PainelConstrucaoRota = ({
                       url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
                     />
                     <AjustarVistaPrevia pontos={coordenadasRota} />
-                    {/* Percurso por estrada (linha contínua) quando disponível;
-                        senão, ligação tracejada em linha reta entre pontos. */}
-                    <Polyline
-                      positions={rotaEstrada?.geometria ?? coordenadasRota}
-                      pathOptions={
-                        rotaEstrada
-                          ? { color: '#198754', weight: 3 }
-                          : { color: '#198754', weight: 3, dashArray: '6 4' }
-                      }
-                    />
+                    {/* Percurso por estrada quando disponível; senão, ligação
+                        tracejada em linha reta entre os pontos. */}
+                    {previsao?.geometria ? (
+                      <Polyline
+                        positions={previsao.geometria}
+                        pathOptions={{ color: '#198754', weight: 3 }}
+                      />
+                    ) : (
+                      <Polyline
+                        positions={coordenadasRota}
+                        pathOptions={{ color: '#198754', weight: 3, dashArray: '6 4' }}
+                      />
+                    )}
                     <CircleMarker
                       center={[BASE_BEJA.lat, BASE_BEJA.lng]}
                       radius={7}
@@ -822,7 +980,12 @@ const PainelConstrucaoRota = ({
       <button
         type="button"
         className="btn btn-success btn-sm w-100"
-        disabled={aEnviar || !passoDesbloqueado || selecionados.length === 0}
+        disabled={
+          aEnviar ||
+          !passoDesbloqueado ||
+          selecionados.length === 0 ||
+          !podeAgendar
+        }
         onClick={submeter}
       >
         {aEnviar ? 'A agendar volta...' : 'Confirmar e agendar volta'}

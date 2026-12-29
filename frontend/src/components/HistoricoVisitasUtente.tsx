@@ -189,8 +189,13 @@ const HistoricoVisitasUtente: React.FC<Props> = ({ utenteId, ativo, aoAbrirVolta
                   <td>{visita.equipaCodigo ?? '—'}</td>
                   <td>{visita.viaturaMatricula ?? '—'}</td>
                   <td>{LABEL_ESTADO_VISITA[visita.visitaEstado] ?? visita.visitaEstado}</td>
-                  <td>
-                    <Link to={`/agenda/voltas/${visita.voltaId}`} onClick={aoAbrirVolta}>
+                  <td className="text-end text-nowrap">
+                    <Link
+                      to={`/agenda/voltas/${visita.voltaId}`}
+                      onClick={aoAbrirVolta}
+                      className="btn btn-outline-success btn-sm"
+                    >
+                      <i className="bi bi-box-arrow-up-right me-1"></i>
                       Abrir volta
                     </Link>
                   </td>

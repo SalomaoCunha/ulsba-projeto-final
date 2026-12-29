@@ -37,7 +37,7 @@ todas as equipas em vez de só às suas.
 | PUT | /utentes/{id}/coordenadas | Corrigir manualmente lat/lng do utente (ex. a partir do ecrã de Mapa) | coordenador, admin |
 | POST | /utentes/{id}/prioridade | Registar nova avaliação de prioridade/urgência | coordenador, enfermeiro |
 | GET | /utentes/{id}/historico-prioridade | Histórico de avaliações de prioridade | todos |
-| POST | /utentes/{id}/complexidade | Registar nova avaliação de complexidade (IPCPAL) | coordenador, enfermeiro |
+| POST | /utentes/{id}/complexidade | Registar nova avaliação de complexidade (IDC-Pal) | coordenador, enfermeiro |
 | GET | /utentes/{id}/historico-complexidade | Histórico de avaliações de complexidade | todos |
 | POST | /utentes/{id}/equipa | Atribuir equipa responsável (fecha o período anterior automaticamente) | coordenador |
 | GET | /utentes/{id}/historico-equipa | Histórico de equipas responsáveis | todos |
@@ -110,13 +110,20 @@ sobreposição entre voltas continuam a ser impostas pela BD na confirmação.
 |---|---|---|---|
 | GET | /voltas | Voltas num intervalo `data_inicio`/`data_fim`, filtros opcionais `equipa_id`, `viatura_id`, `profissional_id`, `estado`. Sem `vista_geral`, mostra voltas das equipas atuais ou da escala histórica do profissional (RF49) | todos |
 | GET | /voltas/visitas | Visitas num intervalo `data_inicio`/`data_fim`, filtros opcionais `utente_id`, `equipa_id`, `viatura_id`, `profissional_id`, `estado`; inclui `pode_registar_ocorrencias` e `pode_registar_horarios` por visita | todos |
-| POST | /voltas | Cria uma volta (data + equipa + viatura + lista de `utente_ids`): agrupa os utentes por local em paragens e cria uma visita sequencial de 30 min por utente, já com estado `PLANEADA`. Recusa (400) se o número de visitas ultrapassar a hora-limite de regresso a Beja | coordenador |
-| GET | /voltas/{id} | Detalhe completo: dados da volta + paragens aninhadas, cada uma com a sua lista de visitas (horários previstos/reais, estado, prioridade do utente) + resumo calculado (durações, distância, avisos de coerência) e flags de permissão por volta/visita | utilizadores com âmbito de leitura |
+| POST | /voltas/prever-horarios | Calcula a geometria rodoviária e os horários previstos por visita, usando `data`, `utente_ids` e `hora_partida` (por omissão, `09:30`). Devolve também a distância e os minutos de deslocação entre paragens. Os horários (`inicio`, `fim`, `regresso_previsto`) são horas locais de Lisboa (`HH:MM:SS`), no mesmo formato que o `POST /voltas` recebe. Devolve também `duracao_visita_min`/`duracao_visita_max`, os limites que o `POST /voltas` aplica aos horários editados Sem rota por estrada (ORS indisponível ou local sem coordenadas) não falha: devolve os horários seguidos sem deslocação, com `distancia_km`, `geometria` e `tempos_viagem_min` a `null`. Recusa (400) uma lista vazia, `utente_ids` duplicados, utentes inexistentes ou sem local (a mensagem indica os ids) | utilizadores autenticados |
+| POST | /voltas | Cria uma volta (data + equipa + viatura + lista de `utente_ids`), agrupando utentes do mesmo local. Aceita `hora_partida` e `horarios_visitas` editáveis; valida os intervalos de deslocação rodoviária e a duração de cada visita editada (entre `DURACAO_VISITA_MINIMA_MIN` e `DURACAO_VISITA_MAXIMA_MIN` do `parametro_sistema`; por omissão 10 e 180 min) antes de gravar visitas `PLANEADA`. Recusa (400) se o regresso ultrapassar a hora-limite de Beja. Recusa (400) uma lista vazia, `utente_ids` duplicados, utentes inexistentes ou sem local (a mensagem indica os ids), como o `prever-horarios` | coordenador |
+| GET | /voltas/{id} | Detalhe completo: dados da volta + paragens aninhadas, cada uma com a sua lista de visitas (horários previstos/reais, estado, prioridade do utente) + `percurso` por estrada gravado no planeamento (Base → paragens → Base, `[lat, lng]`, ou `null`) + resumo calculado (durações, distância, avisos de coerência) e flags de permissão por volta/visita | utilizadores com âmbito de leitura |
 | PUT | /voltas/{id}/confirmar | Confirma uma volta em RASCUNHO (grava `confirmada_por`/`confirmada_em`, exigidos pela BD para qualquer estado seguinte). Recusa (409) se a viatura/equipa já estiver confirmada noutra volta com horário sobreposto | coordenador |
 | PUT | /voltas/{id}/concluir | Conclui uma volta confirmada/em curso apenas se todas as visitas estiverem concluídas ou canceladas; não cria horários reais nem participantes | coordenador com âmbito de leitura, profissional escalado |
-| PUT | /voltas/{id}/horarios-reais | Regista a saída e/ou o regresso reais da volta e audita o autor; mantém ajuste automático de atrasos | profissional de saúde escalado |
-| PUT | /voltas/{id}/visitas/{visita_id}/horarios-reais | Regista o início e/ou fim reais da visita em execução, audita o autor e propaga atrasos para as visitas seguintes | profissional de saúde da execução |
+| PUT | /voltas/{id}/horarios-reais | Regista a saída e/ou o regresso reais da volta e audita o autor. Em dois passos (RF47), ver abaixo | profissional de saúde escalado |
+| PUT | /voltas/{id}/visitas/{visita_id}/horarios-reais | Regista o início e/ou fim reais da visita em execução, audita o autor e propaga atrasos para as visitas seguintes. Em dois passos (RF47), ver abaixo | profissional de saúde da execução |
 | PUT | /voltas/{id}/visitas/{visita_id}/cancelar | Cancela uma visita planeada/em curso, com motivo obrigatório (RF29). Não permite cancelar uma visita já concluída ou cancelada | coordenador |
+
+Os dois `horarios-reais` nunca gravam ao primeiro pedido. Sem `confirmar`, devolvem
+a proposta: `visitas_alteradas` (horário atual e novo), `regresso_previsto`, aviso da
+hora-limite de Beja, `conflitos` (mesmo utente, viatura, equipa e profissionais) e
+`token_previsao`. Para gravar, repete-se o pedido com `confirmar: true` e esse
+`token_previsao`. Devolvem 409 se a agenda tiver mudado entretanto ou se houver conflitos.
 
 Não existe ainda edição de uma volta já criada (mudar equipa/viatura,
 adicionar ou remover uma visita) — só é possível cancelar visitas

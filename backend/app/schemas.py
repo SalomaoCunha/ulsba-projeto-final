@@ -1,7 +1,7 @@
 # Schemas Pydantic (corpo dos pedidos/respostas da API) e validações
 # partilhadas por vários routers. Cada classe representa a forma dos dados
 # trocados num endpoint — não têm lógica de BD, só validação/tipagem.
-from datetime import date, datetime
+from datetime import date, datetime, time
 from typing import Literal, Optional
 
 from fastapi import HTTPException
@@ -76,6 +76,7 @@ class UtenteResumo(BaseModel):
     contacto_telefonico: Optional[str]
     urgencia_designacao: Optional[str]
     urgencia_cor: Optional[str]
+    local_tipo: Optional[str] = None
     complexidade_designacao: Optional[str]
     equipa_responsavel_codigo: Optional[str]
     ultima_visita: Optional[datetime]
@@ -313,6 +314,8 @@ class VoltaResumo(BaseModel):
 class VoltaHorariosReaisAtualizar(BaseModel):
     partida_real: Optional[datetime] = None
     regresso_real: Optional[datetime] = None
+    confirmar: bool = False
+    token_previsao: Optional[str] = None
 
 
 # Corpo para registar o início/fim reais de uma visita (paragem de uma
@@ -320,6 +323,8 @@ class VoltaHorariosReaisAtualizar(BaseModel):
 class VisitaHorariosReaisAtualizar(BaseModel):
     inicio_real: Optional[datetime] = None
     fim_real: Optional[datetime] = None
+    confirmar: bool = False
+    token_previsao: Optional[str] = None
 
 
 # Visitas no Calendário (Vista Utente)
@@ -377,11 +382,47 @@ class RelatorioDashboard(BaseModel):
 # VoltaCriar
 # Corpo para criar uma volta: a lista de utente_ids define as visitas a
 # gerar, uma por utente, pela ordem indicada.
+class HorarioVisitaCriar(BaseModel):
+    utente_id: int
+    inicio: time
+    fim: time
+
+
 class VoltaCriar(BaseModel):
     data: date
     equipa_id: int
     viatura_id: int
     utente_ids: list[int]
+    hora_partida: time = time(9, 30)
+    horarios_visitas: Optional[list[HorarioVisitaCriar]] = None
+
+
+class VoltaHorariosPrever(BaseModel):
+    data: date
+    utente_ids: list[int]
+    hora_partida: time = time(9, 30)
+
+
+# Horas locais (Europe/Lisbon) do dia da volta, no mesmo formato que o
+# HorarioVisitaCriar recebe: o frontend não tem de interpretar fusos.
+class HorarioVisitaPrevisto(BaseModel):
+    utente_id: int
+    paragem_ordem: int
+    inicio: time
+    fim: time
+
+
+class VoltaHorariosPrevisao(BaseModel):
+    # Campos da rota a None quando não há rota por estrada: os horários vêm
+    # então seguidos, sem deslocação (o mesmo que o criar grava nesse caso).
+    distancia_km: Optional[float]
+    geometria: Optional[list[list[float]]]
+    tempos_viagem_min: Optional[list[int]]
+    horarios_visitas: list[HorarioVisitaPrevisto]
+    regresso_previsto: time
+    # Limites (min) que o POST /voltas aplica à duração de cada visita editada.
+    duracao_visita_min: int
+    duracao_visita_max: int
 
 
 # complexidadeAlterar

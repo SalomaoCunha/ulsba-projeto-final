@@ -24,7 +24,7 @@ A base de dados deve permitir registar e consultar utentes, locais, avaliações
 
 1. **Locais partilhados:** `utente.local_id → local.id`. Dois utentes no mesmo lar não duplicam a morada nem a coordenada (RF05).
 2. **Cuidador Principal ≠ Equipa Responsável ≠ Equipa Executante:** são entidades/associações independentes (RF02, RF24, RF33).
-3. **Urgência ≠ IPCPAL ≠ PPS:** três históricos independentes; nunca deduzir IPCPAL a partir do PPS sem validação clínica (RF10–RF14).
+3. **Urgência ≠ IDC-Pal ≠ PPS:** três históricos independentes; nunca deduzir IDC-Pal a partir do PPS sem validação clínica (RF10–RF14).
 4. **Equipa ≠ escala ≠ participantes:** a pertença à equipa, a disponibilidade temporal e a participação efetiva em visitas são relações distintas (RF21, RF24).
 5. **Volta → paragem → visita:** uma paragem pode agrupar visitas de utentes no mesmo local; uma visita pendente pode existir sem paragem e sem horários (RF23, RF43, RF50).
 6. **Rascunho versus confirmação:** recursos e visitas são opcionais no rascunho, mas obrigatórios e validados na confirmação (RF43, RF50).
@@ -92,8 +92,8 @@ cuidador_principal["Cuidador principal"]:::entidade
 utente_transicao_estado["Transição de estado"]:::entidade
 nivel_urgencia["Nível de urgência"]:::entidade
 avaliacao_triagem["Avaliação de triagem"]:::entidade
-nivel_complexidade["Nível IPCPAL"]:::entidade
-avaliacao_complexidade["Avaliação IPCPAL"]:::entidade
+nivel_complexidade["Nível IDC-Pal"]:::entidade
+avaliacao_complexidade["Avaliação IDC-Pal"]:::entidade
 registo_pps["Registo PPS"]:::entidade
 atribuicao_equipa_responsavel["Atribuição equipa responsável"]:::entidade
 utilizador["Utilizador"]:::entidade
@@ -213,8 +213,8 @@ As cardinalidades seguintes indicam as relações de negócio **propostas**. Qua
 | `utente` | Muda de estado | `utente_transicao_estado` | 1:N |
 | `utente` | É triado | `avaliacao_triagem` | 1:N |
 | `avaliacao_triagem` | Classifica urgência | `nivel_urgencia` | N:1 |
-| `utente` | É avaliado IPCPAL | `avaliacao_complexidade` | 1:N |
-| `avaliacao_complexidade` | Classifica IPCPAL | `nivel_complexidade` | N:1 |
+| `utente` | É avaliado IDC-Pal | `avaliacao_complexidade` | 1:N |
+| `avaliacao_complexidade` | Classifica IDC-Pal | `nivel_complexidade` | N:1 |
 | `utente` | Regista PPS | `registo_pps` | 1:N |
 | `utente` | Tem atribuição | `atribuicao_equipa_responsavel` | 1:N |
 | `atribuicao_equipa_responsavel` | É responsável | `equipa` | N:1 |
@@ -290,10 +290,10 @@ flowchart LR
 
 ### 3.3. Modelo ER conceptual — avaliações clínicas independentes
 
-A urgência de triagem, a classificação IPCPAL e a escala PPS são **três percursos de avaliação distintos**, com autoria e histórico separados (RF10–RF12). Este segundo diagrama mostra os eventos de avaliação, antes da conversão para tabelas relacionais.
+A urgência de triagem, a classificação IDC-Pal e a escala PPS são **três percursos de avaliação distintos**, com autoria e histórico separados (RF10–RF12). Este segundo diagrama mostra os eventos de avaliação, antes da conversão para tabelas relacionais.
 
 
-Cada utente pode ter **zero ou várias** avaliações de triagem, zero ou várias avaliações de complexidade e zero ou vários registos PPS. Cada avaliação de triagem associa-se a um nível de urgência e cada avaliação de complexidade a um nível IPCPAL; **um registo PPS não implica uma avaliação IPCPAL nem a sua conversão automática**. As retificações são históricas e auditadas (RF10, RF14, RNF04).
+Cada utente pode ter **zero ou várias** avaliações de triagem, zero ou várias avaliações de complexidade e zero ou vários registos PPS. Cada avaliação de triagem associa-se a um nível de urgência e cada avaliação de complexidade a um nível IDC-Pal; **um registo PPS não implica uma avaliação IDC-Pal nem a sua conversão automática**. As retificações são históricas e auditadas (RF10, RF14, RNF04).
 
 
 ```mermaid
@@ -306,9 +306,9 @@ flowchart LR
   TRI ---|N| CT{CLASSIFICA}:::relacao
   CT ---|1| NU[NÍVEL URGÊNCIA]:::entidade
   UT ---|1| RC{TEM}:::relacao
-  RC ---|0..N| COM[AVALIAÇÃO IPCPAL]:::evento
+  RC ---|0..N| COM[AVALIAÇÃO IDC-Pal]:::evento
   COM ---|N| CC{CLASSIFICA}:::relacao
-  CC ---|1| NC[NÍVEL IPCPAL]:::entidade
+  CC ---|1| NC[NÍVEL IDC-Pal]:::entidade
   UT ---|1| RP{TEM}:::relacao
   RP ---|0..N| PPS[REGISTO PPS]:::evento
 ```
@@ -1107,7 +1107,7 @@ erDiagram
 | `utilizador` | Conta de acesso à plataforma. | Sem FK direta |
 | `concelho` | Concelhos do território de atuação. | Sem FK direta |
 | `nivel_urgencia` | Catálogo configurável de níveis de triagem/urgência. | Sem FK direta |
-| `nivel_complexidade` | Catálogo da classificação de complexidade IPCPAL (altamente complexo, complexo, não complexo). | Sem FK direta |
+| `nivel_complexidade` | Catálogo da classificação de complexidade IDC-Pal (altamente complexo, complexo, não complexo). | Sem FK direta |
 | `funcao_profissional` | Catálogo das funções clínicas dos profissionais (médico, enfermeiro, …). | Sem FK direta |
 | `tipo_ocorrencia` | Catálogo dos tipos de ocorrência (atraso, incidente, nota clínica, …), cada um com uma visibilidade por omissão. | Sem FK direta |
 | `parametro_sistema` | Parâmetros de planeamento configuráveis, com histórico de quem os alterou e desde quando vigoram. | `utilizador` |
@@ -1125,7 +1125,7 @@ erDiagram
 | `cuidador_principal` | Cuidador Principal: familiar ou outra pessoa que presta cuidados no domicílio. | `utente` |
 | `utente_transicao_estado` | Histórico do ciclo de vida do utente. | `utente`, `utilizador` |
 | `avaliacao_triagem` | Avaliações de triagem (urgência). | `utente`, `nivel_urgencia`, `utilizador`, `avaliacao_triagem` |
-| `avaliacao_complexidade` | Avaliações de complexidade IPCPAL, separadas da triagem de urgência, com data e autor. | `utente`, `nivel_complexidade`, `utilizador` |
+| `avaliacao_complexidade` | Avaliações de complexidade IDC-Pal, separadas da triagem de urgência, com data e autor. | `utente`, `nivel_complexidade`, `utilizador` |
 | `registo_pps` | Valores da Palliative Performance Scale (PPS), registados como valor independente da complexidade. | `utente`, `utilizador` |
 | `atribuicao_equipa_responsavel` | Equipa Responsável pelo acompanhamento do utente, com histórico de atribuições. | `utente`, `equipa`, `utilizador` |
 | `volta` | Agenda identificada de uma equipa num dia: viatura, partida e regresso previstos/reais, estado e sequência de paragens. | `equipa`, `viatura`, `local`, `utilizador`… |
@@ -1146,7 +1146,7 @@ erDiagram
 | `local` → `utente` | 1:N | Cada utente tem um local atual; vários utentes podem partilhar o mesmo. |
 | `utente` → `cuidador_principal` | 1:0..1 | A identificação do cuidador é opcional. |
 | `utente` → `avaliacao_triagem` | 1:N | Cada alteração de urgência é uma nova avaliação. |
-| `utente` → `avaliacao_complexidade` | 1:N | Histórico IPCPAL independente. |
+| `utente` → `avaliacao_complexidade` | 1:N | Histórico IDC-Pal independente. |
 | `utente` → `registo_pps` | 1:N | Histórico PPS independente. |
 | `utente` → `atribuicao_equipa_responsavel` | 1:N | O histórico permite mudanças de equipa; no máximo uma atribuição vigente por instante. |
 | `equipa` → `equipa_membro` | 1:N | Pertença temporal de profissionais. |
@@ -1217,7 +1217,7 @@ Concelhos do território de atuação. Tabela própria para permitir acrescentar
 
 #### `nivel_urgencia`
 
-Catálogo configurável de níveis de triagem/urgência. Determina a prioridade clínica e a cor no mapa. Independente da complexidade IPCPAL.
+Catálogo configurável de níveis de triagem/urgência. Determina a prioridade clínica e a cor no mapa. Independente da complexidade IDC-Pal.
 
 **Rastreabilidade:** RF10, RF11, RF13, RF15, RNF08. **Sensibilidade:** Dados de referência (sem dados pessoais).
 
@@ -1240,7 +1240,7 @@ Catálogo configurável de níveis de triagem/urgência. Determina a prioridade 
 
 #### `nivel_complexidade`
 
-Catálogo da classificação de complexidade IPCPAL (altamente complexo, complexo, não complexo). Conceito distinto da urgência e do PPS.
+Catálogo da classificação de complexidade IDC-Pal (altamente complexo, complexo, não complexo). Conceito distinto da urgência e do PPS.
 
 **Rastreabilidade:** RF12, RF14. **Sensibilidade:** Dados de referência (sem dados pessoais).
 
@@ -1395,7 +1395,7 @@ Avaliações de triagem (urgência). Cada reavaliação é um registo novo e imu
 
 #### `avaliacao_complexidade`
 
-Avaliações de complexidade IPCPAL, separadas da triagem de urgência, com data e autor. O histórico consulta-se; a mais recente é a atual.
+Avaliações de complexidade IDC-Pal, separadas da triagem de urgência, com data e autor. O histórico consulta-se; a mais recente é a atual.
 
 **Rastreabilidade:** RF08, RF12, RNF04. **Sensibilidade:** Dados de saúde. Registo imutável.
 
@@ -1412,7 +1412,7 @@ Avaliações de complexidade IPCPAL, separadas da triagem de urgência, com data
 
 #### `registo_pps`
 
-Valores da Palliative Performance Scale (PPS), registados como valor independente da complexidade. Nenhuma regra converte PPS em IPCPAL sem validação clínica (RF14).
+Valores da Palliative Performance Scale (PPS), registados como valor independente da complexidade. Nenhuma regra converte PPS em IDC-Pal sem validação clínica (RF14).
 
 **Rastreabilidade:** RF12, RF14. **Sensibilidade:** Dados de saúde. Registo imutável.
 
@@ -2032,7 +2032,7 @@ Os valores seguintes foram propostos para tipar dados e evitar variantes livres.
 - Níveis de urgência do mockup (U0, U1, U2, NU1, NU2), já revistos com a docente: confirmar com a ULSBA se «Urgente 0/1/2 dias» corresponde a prazos de visita ou apenas a uma ordem, e se «Não urgente 1/2» têm critérios distintos; até lá, os prazos ficam por definir (migração `0004`).
 - Perímetro de atuação e tratamento de pontos fora do território; uma caixa delimitadora aproximada não prova pertencer a Portugal continental.
 - Escalas reais, pausas, horários operacionais e exceções com motivo; não fixar 09:30–16:00 como regra clínica permanente.
-- Critérios de urgência, IPCPAL/PPS e valores padrão de duração, sem inferência clínica não validada.
+- Critérios de urgência, IDC-Pal/PPS e valores padrão de duração, sem inferência clínica não validada.
 - Se o mesmo local pode ser visitado mais de uma vez numa volta e como representar visitas coletivas.
 - Quem pode criar, confirmar, corrigir e cancelar voltas ou visitas, incluindo correções de horas e ocorrências.
 - Política de retenção e minimização de dados de saúde, notas clínicas e informações de cuidadores.

@@ -1,7 +1,6 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, ZoomControl, useMap } from 'react-leaflet';
 import L from 'leaflet';
-import { useEffect } from 'react';
 import type { ParagemDetalhe } from '../types/volta';
 import { getNivelPrioridade } from '@/config/niveis';
 
@@ -25,10 +24,37 @@ const AjustarTamanhoMapa: React.FC = () => {
   return null;
 };
 
+// Enquadra a volta inteira (percurso com a ida e o regresso a Beja, ou as
+// paragens se não houver percurso). Só reajusta quando a volta muda, não a
+// cada render nem a cada redimensionamento: o utilizador pode fazer zoom à
+// vontade sem que o mapa volte a saltar.
+const EnquadrarVolta: React.FC<{ pontos: [number, number][] }> = ({ pontos }) => {
+  const map = useMap();
+  const chave = pontos.length === 0
+    ? ''
+    : `${pontos.length}:${pontos[0].join(',')}:${pontos[pontos.length - 1].join(',')}`;
+
+  useEffect(() => {
+    if (pontos.length >= 2) {
+      map.fitBounds(pontos, { padding: [24, 24] });
+    } else if (pontos.length === 1) {
+      map.setView(pontos[0], 13);
+    }
+    // `chave` resume `pontos`: um array novo com os mesmos pontos (ex.: após
+    // recarregar a volta) não volta a enquadrar.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, chave]);
+
+  return null;
+};
+
 interface Props {
   // Paragens da volta, já ordenadas pelo backend (campo `ordem`); cada
   // paragem pode agrupar várias visitas no mesmo local.
   paragens: ParagemDetalhe[];
+  // Percurso por estrada gravado no planeamento (Base -> paragens -> Base),
+  // em [lat, lng]; null quando não foi possível calcular a rota.
+  percurso: [number, number][] | null;
 }
 
 // Cria um pino numerado (número da ordem da paragem na rota) na cor da
@@ -67,15 +93,17 @@ const corDaParagem = (paragem: ParagemDetalhe) => {
   return maisUrgente.urgenciaCor ?? '#0d6efd';
 };
 
-// Mapa que desenha o percurso de uma volta já criada: um pino numerado por
-// paragem, ligados por uma polyline tracejada (linha reta entre pontos, não
-// o percurso rodoviário real).
-const MapaPercursoVolta: React.FC<Props> = ({ paragens }) => {
+// Mapa de uma volta já criada: um pino numerado por paragem e o percurso por
+// estrada guardado na volta. Não chama o ORS: o percurso vem do backend, da
+// mesma rota que deu a distância e os tempos. Sem percurso, liga as paragens
+// por uma linha reta tracejada (só indicativa).
+const MapaPercursoVolta: React.FC<Props> = ({ paragens, percurso }) => {
   // O type guard garante ao TypeScript que, a partir daqui, lat/lng não são
   // null — necessário porque nem todas as paragens têm coordenadas válidas.
   const paragensComCoordenadas = paragens.filter(
     (p): p is ParagemDetalhe & { lat: number; lng: number } => p.lat !== null && p.lng !== null,
   );
+  const pontos: [number, number][] = paragensComCoordenadas.map((p) => [p.lat, p.lng]);
 
   if (paragensComCoordenadas.length === 0) {
     return (
@@ -86,7 +114,6 @@ const MapaPercursoVolta: React.FC<Props> = ({ paragens }) => {
   }
 
   const center: [number, number] = [paragensComCoordenadas[0].lat, paragensComCoordenadas[0].lng];
-  const pontos: [number, number][] = paragensComCoordenadas.map((p) => [p.lat, p.lng]);
 
   return (
     <div className="position-relative" style={{ height: '320px' }}>
@@ -94,6 +121,7 @@ const MapaPercursoVolta: React.FC<Props> = ({ paragens }) => {
         <TileLayer attribution='&copy; OpenStreetMap' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
         <ZoomControl position="bottomright" />
         <AjustarTamanhoMapa />
+        <EnquadrarVolta pontos={percurso && percurso.length > 1 ? percurso : pontos} />
 
         {paragensComCoordenadas.map((paragem) => (
           <Marker
@@ -110,8 +138,17 @@ const MapaPercursoVolta: React.FC<Props> = ({ paragens }) => {
           </Marker>
         ))}
 
-        <Polyline positions={pontos} color="#0d6efd" dashArray="6 6" />
+        {percurso && percurso.length > 1 ? (
+          <Polyline positions={percurso} color="#0d6efd" />
+        ) : (
+          pontos.length > 1 && <Polyline positions={pontos} color="#0d6efd" dashArray="6 6" />
+        )}
       </MapContainer>
+      {!percurso && pontos.length > 1 && (
+        <div className="position-absolute top-0 start-0 m-2 rounded bg-white px-2 py-1 small shadow-sm" role="status" style={{ zIndex: 1000 }}>
+          Percurso por estrada indisponível: linha reta entre paragens, só indicativa.
+        </div>
+      )}
     </div>
   );
 };

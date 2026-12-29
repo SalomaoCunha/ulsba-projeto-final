@@ -5,6 +5,9 @@ import {
   getVoltaDetalhe,
   registarHorariosReaisVisita,
   registarHorariosReaisVolta,
+  preverHorariosReaisVolta,
+  preverHorariosReaisVisita,
+  type PrevisaoRecalculoHorarios,
   confirmarVolta,
   concluirVolta,
   cancelarVisita,
@@ -14,9 +17,11 @@ import { LABEL_ESTADO_VISITA, COR_ESTADO_VISITA } from '../config/estadoVisita';
 import EcraCarregamento from '../components/EcraCarregamento';
 import MapaPercursoVolta from '../components/MapaPercursoVolta';
 import ModalConfirmacao from '../components/ModalConfirmacao';
+import ModalPrevisaoHorarios from '../components/ModalPrevisaoHorarios';
 import ModalAjustarRegresso from '../components/ModalAjustarRegresso';
 import OcorrenciasVisita from '../components/OcorrenciasVisita';
 import { formatarHora } from '../utils/formatarHora';
+import { erroLimite, maisCedo, maisTarde, type LimiteHora } from '../utils/limitesHorariosReais';
 
 // Uma visita da volta "achatada" (deixa de estar agrupada por paragem) e
 // enriquecida com a informação da paragem a que pertence — usada para
@@ -26,6 +31,10 @@ interface VisitaComLocal extends VisitaDetalhe {
   localNome: string | null;
   localMorada: string;
 }
+
+type DadosRecalculoPendente =
+  | { tipo: 'volta'; voltaId: number; partidaReal: string | null; regressoReal: string | null; tokenPrevisao: string }
+  | { tipo: 'visita'; voltaId: number; visitaId: number; inicioReal: string | null; fimReal: string | null; utenteNome: string; tokenPrevisao: string };
 
 // Extrai só a parte HH:MM de uma data/hora ISO, para preencher um input
 // type="time". Devolve '' se a data for nula/inválida (ex.: horário real
@@ -87,6 +96,8 @@ const VoltaDetalhePage = () => {
   const [mensagemErro, setMensagemErro] = useState<string | null>(null);
   const [mensagemSucesso, setMensagemSucesso] = useState<string | null>(null);
   const [aAtualizarEstado, setAAtualizarEstado] = useState(false);
+  const [recalculoPendente, setRecalculoPendente] = useState<{ proposta: PrevisaoRecalculoHorarios; dados: DadosRecalculoPendente } | null>(null);
+  const [aConfirmarRecalculo, setAConfirmarRecalculo] = useState(false);
 
   // Cancelar visita (exige motivo — RF29)
   const [visitaParaCancelar, setVisitaParaCancelar] = useState<VisitaComLocal | null>(null);
@@ -140,6 +151,13 @@ const VoltaDetalhePage = () => {
       )
     : [];
 
+  // Com o regresso real já registado, visitas que não foram feitas nem
+  // canceladas ficaram por fazer: avisa-se (sem bloquear), porque a equipa
+  // pode ter regressado de propósito e essas visitas têm de ser tratadas.
+  const visitasPorFazer = volta?.regressoReal
+    ? visitas.filter((v) => v.visitaEstado !== 'CONCLUIDA' && v.visitaEstado !== 'CANCELADA')
+    : [];
+
   // Objeto completo da visita atualmente selecionada na coluna 1 (ou null se
   // a lista ainda estiver vazia).
   const visitaSelecionada = visitas.find((v) => v.visitaId === visitaSelecionadaId) ?? null;
@@ -161,6 +179,41 @@ const VoltaDetalhePage = () => {
     setVisitaFimRealHora(visitaSelecionada ? extrairHoraInput(visitaSelecionada.fimReal) : '');
   }
 
+  // Limites dos campos de hora real, para não deixar escolher horas que o
+  // backend iria recusar. Os mínimos de deslocação vêm do backend; aqui
+  // juntam-se as regras de coerência entre a volta e as visitas.
+  const visitasAtivas = visitas.filter((v) => v.visitaEstado !== 'CANCELADA');
+  const partidaGuardada = extrairHoraInput(volta?.partidaReal);
+  const regressoGuardado = extrairHoraInput(volta?.regressoReal);
+  // A saída não pode ser depois de uma visita já começada; o regresso não pode
+  // ser antes do fim de uma visita nem da deslocação desde a última até Beja.
+  const limitePartida: LimiteHora = {
+    min: '',
+    max: maisCedo(...visitasAtivas.map((v) => extrairHoraInput(v.inicioReal))),
+  };
+  const limiteRegresso: LimiteHora = {
+    min: maisTarde(
+      partidaRealHora,
+      extrairHoraInput(volta?.regressoRealMinimo),
+      ...visitasAtivas.map((v) => extrairHoraInput(v.fimReal)),
+    ),
+    max: '',
+  };
+  // A visita tem de ficar entre a saída e o regresso reais guardados; o início
+  // respeita ainda a deslocação desde a visita anterior (ou desde a Base).
+  const limiteInicioVisita: LimiteHora = {
+    min: maisTarde(partidaGuardada, extrairHoraInput(visitaSelecionada?.inicioRealMinimo)),
+    max: regressoGuardado,
+  };
+  const limiteFimVisita: LimiteHora = {
+    min: maisTarde(limiteInicioVisita.min, visitaInicioRealHora),
+    max: regressoGuardado,
+  };
+  const erroPartida = erroLimite(partidaRealHora, limitePartida);
+  const erroRegresso = erroLimite(regressoRealHora, limiteRegresso);
+  const erroInicioVisita = erroLimite(visitaInicioRealHora, limiteInicioVisita);
+  const erroFimVisita = erroLimite(visitaFimRealHora, limiteFimVisita);
+
   // Regista a hora real de saída e/ou de regresso da volta. Pelo menos uma
   // das duas tem de estar preenchida. O backend recalcula automaticamente os
   // horários previstos das visitas seguintes e do regresso quando a saída
@@ -181,18 +234,8 @@ const VoltaDetalhePage = () => {
 
     setAGuardarVolta(true);
     try {
-      const atualizada = await registarHorariosReaisVolta(volta.id, {
-        partidaReal: partidaIso,
-        regressoReal: regressoIso,
-      });
-      setVolta(atualizada);
-      setPartidaRealHora(extrairHoraInput(atualizada.partidaReal));
-      setRegressoRealHora(extrairHoraInput(atualizada.regressoReal));
-      setMensagemSucesso(
-        atualizada.resumo && atualizada.resumo.atrasoSaidaMin > 0
-          ? `Saída real registada (+${formatarDuracao(atualizada.resumo.atrasoSaidaMin)}). Os horários previstos seguintes e o regresso foram ajustados automaticamente.`
-          : 'Horários reais da volta guardados com sucesso.',
-      );
+      const proposta = await preverHorariosReaisVolta(volta.id, { partidaReal: partidaIso, regressoReal: regressoIso });
+      setRecalculoPendente({ proposta, dados: { tipo: 'volta', voltaId: volta.id, partidaReal: partidaIso, regressoReal: regressoIso, tokenPrevisao: proposta.token_previsao } });
     } catch (erro) {
       setMensagemErro(erro instanceof Error ? erro.message : 'Não foi possível guardar os horários da volta.');
     } finally {
@@ -220,18 +263,40 @@ const VoltaDetalhePage = () => {
 
     setAGuardarVisita(true);
     try {
-      const atualizada = await registarHorariosReaisVisita(volta.id, visitaSelecionada.visitaId, {
-        inicioReal: inicioIso,
-        fimReal: fimIso,
-      });
-      setVolta(atualizada);
-      setMensagemSucesso(
-        `Horários reais de ${visitaSelecionada.utenteNome} guardados. Eventuais atrasos foram propagados para as visitas seguintes e para o regresso previsto.`,
-      );
+      const proposta = await preverHorariosReaisVisita(volta.id, visitaSelecionada.visitaId, { inicioReal: inicioIso, fimReal: fimIso });
+      setRecalculoPendente({ proposta, dados: { tipo: 'visita', voltaId: volta.id, visitaId: visitaSelecionada.visitaId, inicioReal: inicioIso, fimReal: fimIso, utenteNome: visitaSelecionada.utenteNome, tokenPrevisao: proposta.token_previsao } });
     } catch (erro) {
       setMensagemErro(erro instanceof Error ? erro.message : 'Não foi possível guardar os horários da visita.');
     } finally {
       setAGuardarVisita(false);
+    }
+  };
+
+  const confirmarRecalculoHorarios = async () => {
+    if (!recalculoPendente) return;
+    setAConfirmarRecalculo(true);
+    setMensagemErro(null);
+    setMensagemSucesso(null);
+    try {
+      const { dados } = recalculoPendente;
+      const atualizada = dados.tipo === 'volta'
+        ? await registarHorariosReaisVolta(dados.voltaId, { partidaReal: dados.partidaReal, regressoReal: dados.regressoReal, tokenPrevisao: dados.tokenPrevisao })
+        : await registarHorariosReaisVisita(dados.voltaId, dados.visitaId, { inicioReal: dados.inicioReal, fimReal: dados.fimReal, tokenPrevisao: dados.tokenPrevisao });
+      setVolta(atualizada);
+      if (dados.tipo === 'volta') {
+        setPartidaRealHora(extrairHoraInput(atualizada.partidaReal));
+        setRegressoRealHora(extrairHoraInput(atualizada.regressoReal));
+        setMensagemSucesso(atualizada.resumo && atualizada.resumo.atrasoSaidaMin > 0
+          ? `Saída real registada (+${formatarDuracao(atualizada.resumo.atrasoSaidaMin)}). Horários seguintes e regresso recalculados.`
+          : 'Horários reais da volta guardados com sucesso.');
+      } else {
+        setMensagemSucesso(`Horários reais de ${dados.utenteNome} guardados e recálculo confirmado.`);
+      }
+    } catch (erro) {
+      setMensagemErro(erro instanceof Error ? erro.message : 'Não foi possível guardar os horários.');
+    } finally {
+      setAConfirmarRecalculo(false);
+      setRecalculoPendente(null);
     }
   };
 
@@ -408,6 +473,28 @@ const VoltaDetalhePage = () => {
             </div>
           )}
 
+          {/* Regresso real registado com visitas por fazer (aviso, não bloqueio) */}
+          {visitasPorFazer.length > 0 && (
+            <div className="alert alert-warning d-flex align-items-center gap-2 py-2 px-3 small mb-3" role="alert">
+              <i className="bi bi-exclamation-triangle-fill fs-6 flex-shrink-0"></i>
+              <div className="flex-grow-1">
+                <strong>Regresso registado com visitas por fazer:</strong>{' '}
+                {visitasPorFazer.map((v) => v.utenteNome).join(', ')}.{' '}
+                Registe os horários reais destas visitas ou retire-as da volta (ficam pendentes para outro dia).
+              </div>
+              {['CONFIRMADA', 'EM_CURSO'].includes(volta.estado) && (
+                <button
+                  type="button"
+                  className="btn btn-warning btn-sm flex-shrink-0 d-print-none"
+                  onClick={() => setAjustarRegressoAberto(true)}
+                >
+                  <i className="bi bi-sliders me-1"></i>
+                  Ajustar visitas
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Alertas de coerência de horários ou distâncias */}
           {resumo && resumo.alertasCoerencia.length > 0 && (
             <div className="alert alert-danger py-2 px-3 small mb-3" role="alert">
@@ -502,7 +589,7 @@ const VoltaDetalhePage = () => {
               leitura mais acima. */}
           {volta.podeRegistarHorarios && (
             <form onSubmit={handleGuardarHorariosVolta} className="bg-light rounded-3 p-2 px-3 mt-3 d-print-none">
-              <div className="row g-2 align-items-end">
+              <div className="row g-2 align-items-start">
                 <div className="col-12 col-md-4">
                   <div className="small fw-semibold text-dark">
                     <i className="bi bi-stopwatch me-1 text-success"></i>
@@ -518,8 +605,11 @@ const VoltaDetalhePage = () => {
                     type="time"
                     className="form-control form-control-sm"
                     value={partidaRealHora}
+                    min={limitePartida.min || undefined}
+                    max={limitePartida.max || undefined}
                     onChange={(e) => setPartidaRealHora(e.target.value)}
                   />
+                  <AjudaLimite erro={erroPartida} limite={limitePartida} />
                 </div>
                 <div className="col-6 col-md-3">
                   <label className="form-label mb-1 text-muted" style={{ fontSize: '0.72rem' }}>Regresso real</label>
@@ -527,10 +617,16 @@ const VoltaDetalhePage = () => {
                     type="time"
                     className="form-control form-control-sm"
                     value={regressoRealHora}
+                    min={limiteRegresso.min || undefined}
+                    max={limiteRegresso.max || undefined}
                     onChange={(e) => setRegressoRealHora(e.target.value)}
                   />
+                  <AjudaLimite erro={erroRegresso} limite={limiteRegresso} />
                 </div>
                 <div className="col-12 col-md-2">
+                  {/* Espaço da etiqueta dos campos, para o botão ficar à altura deles;
+                      o texto de ajuda por baixo dos campos não mexe no alinhamento. */}
+                  <div className="form-label mb-1 d-none d-md-block invisible" style={{ fontSize: '0.72rem' }} aria-hidden="true">&nbsp;</div>
                   <button
                     type="submit"
                     className="btn btn-success btn-sm w-100"
@@ -540,7 +636,7 @@ const VoltaDetalhePage = () => {
                     // duas ao mesmo tempo deixava o resultado dependente de
                     // qual resposta chegasse por último, podendo perder a
                     // outra alteração.
-                    disabled={aGuardarVolta || aGuardarVisita}
+                    disabled={aGuardarVolta || aGuardarVisita || !!erroPartida || !!erroRegresso}
                   >
                     {aGuardarVolta ? 'A guardar...' : 'Atualizar'}
                   </button>
@@ -645,15 +741,18 @@ const VoltaDetalhePage = () => {
                   {/* A autorização é calculada e validada pelo backend. */}
                   {visitaSelecionada.podeRegistarHorarios && (
                       <form onSubmit={handleGuardarHorariosVisita} className="bg-light rounded-3 p-2 mb-3 d-print-none">
-                        <div className="row g-2 align-items-end">
+                        <div className="row g-2 align-items-start">
                           <div className="col-6">
                             <label className="form-label mb-1 text-muted" style={{ fontSize: '0.72rem' }}>Início real</label>
                             <input
                               type="time"
                               className="form-control form-control-sm"
                               value={visitaInicioRealHora}
+                              min={limiteInicioVisita.min || undefined}
+                              max={limiteInicioVisita.max || undefined}
                               onChange={(e) => setVisitaInicioRealHora(e.target.value)}
                             />
+                            <AjudaLimite erro={erroInicioVisita} limite={limiteInicioVisita} />
                           </div>
                           <div className="col-6">
                             <label className="form-label mb-1 text-muted" style={{ fontSize: '0.72rem' }}>Fim real</label>
@@ -661,14 +760,17 @@ const VoltaDetalhePage = () => {
                               type="time"
                               className="form-control form-control-sm"
                               value={visitaFimRealHora}
+                              min={limiteFimVisita.min || undefined}
+                              max={limiteFimVisita.max || undefined}
                               onChange={(e) => setVisitaFimRealHora(e.target.value)}
                             />
+                            <AjudaLimite erro={erroFimVisita} limite={limiteFimVisita} />
                           </div>
                           <div className="col-12">
                             <button
                               type="submit"
                               className="btn btn-outline-success btn-sm w-100"
-                              disabled={aGuardarVisita || aGuardarVolta}
+                              disabled={aGuardarVisita || aGuardarVolta || !!erroInicioVisita || !!erroFimVisita}
                             >
                               <i className="bi bi-check2-circle me-1"></i>
                               {aGuardarVisita ? 'A atualizar...' : 'Guardar horários reais da visita'}
@@ -723,7 +825,7 @@ const VoltaDetalhePage = () => {
                     Leaflet só usa center/zoom na montagem inicial — sem
                     isto, navegar de uma volta para outra sem recarregar a
                     página deixava o mapa parado no sítio da volta anterior. */}
-                <MapaPercursoVolta key={volta.id} paragens={volta.paragens} />
+                <MapaPercursoVolta key={volta.id} paragens={volta.paragens} percurso={volta.percurso} />
               </div>
             </div>
           </div>
@@ -752,6 +854,14 @@ const VoltaDetalhePage = () => {
       {/* Modal de confirmação de cancelamento de visita — o botão de
           confirmar fica desativado enquanto não houver motivo escrito
           (confirmarDesabilitado), por ser obrigatório (RF29). */}
+      <ModalPrevisaoHorarios
+        aberto={recalculoPendente !== null}
+        titulo={recalculoPendente?.dados.tipo === 'visita' ? `Confirmar recálculo — ${recalculoPendente.dados.utenteNome}` : 'Confirmar recálculo da volta'}
+        proposta={recalculoPendente?.proposta ?? null}
+        aProcessar={aConfirmarRecalculo}
+        onConfirmar={confirmarRecalculoHorarios}
+        onCancelar={() => setRecalculoPendente(null)}
+      />
       <ModalConfirmacao
         aberto={visitaParaCancelar !== null}
         titulo="Cancelar visita"
@@ -801,6 +911,26 @@ const VoltaDetalhePage = () => {
 
 // Componente auxiliar de apresentação: um ícone num círculo + rótulo/valor,
 // usado nos indicadores do cabeçalho (equipa, viatura, horários, distância, etc.).
+// Texto por baixo de um campo de hora: o erro (a vermelho) quando a hora sai
+// do limite; senão, o intervalo aceite, para se saber antes de escolher.
+const AjudaLimite = ({ erro, limite }: { erro: string | null; limite: LimiteHora }) => {
+  const texto =
+    erro ??
+    (limite.min && limite.max
+      ? `Entre ${limite.min} e ${limite.max}`
+      : limite.min
+        ? `A partir das ${limite.min}`
+        : limite.max
+          ? `Até às ${limite.max}`
+          : null);
+  if (!texto) return null;
+  return (
+    <div className={erro ? 'text-danger' : 'text-muted'} style={{ fontSize: '0.7rem' }}>
+      {texto}
+    </div>
+  );
+};
+
 const DetalheItem = ({ icon, label, valor }: { icon: string; label: string; valor: string }) => (
   <div className="d-flex align-items-center gap-2">
     <div

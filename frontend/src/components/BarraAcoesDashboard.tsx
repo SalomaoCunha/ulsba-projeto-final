@@ -43,6 +43,12 @@ const BarraAcoesDashboard: React.FC<{ resumo: ResumoUtentes }> = ({ resumo }) =>
             <i className="bi bi-clock-fill text-success"></i>
             <span>Não urgentes: <strong className="text-dark">{resumo.totalNaoUrgentes}</strong></span>
           </div>
+          {resumo.totalSemPrioridade > 0 && (
+            <div className="d-flex align-items-center gap-2">
+              <i className="bi bi-question-circle text-secondary"></i>
+              <span>Sem prioridade: <strong className="text-dark">{resumo.totalSemPrioridade}</strong></span>
+            </div>
+          )}
         </div>
       </div>
     </div>

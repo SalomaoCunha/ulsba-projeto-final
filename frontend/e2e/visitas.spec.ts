@@ -9,7 +9,7 @@ const visita = {
   viatura_matricula: 'AA-12-BB', local_nome: 'Domicílio', local_morada: 'Morada fictícia',
 };
 
-async function prepararVisitas(page: Page, autorizado: boolean) {
+async function prepararVisitas(page: Page, autorizado: boolean, recusarConfirmacao = false) {
   await prepararPagina(page);
   let registo = { ...visita, pode_registar_ocorrencias: autorizado, pode_registar_horarios: autorizado };
   const ocorrencias: unknown[] = [];
@@ -28,6 +28,18 @@ async function prepararVisitas(page: Page, autorizado: boolean) {
   await page.route('**/api/v1/voltas/10/visitas/101/horarios-reais', async (route) => {
     if (route.request().method() === 'OPTIONS') { await route.fulfill({ status:204, headers: cors }); return; }
     const dados = route.request().postDataJSON();
+    if (!dados.confirmar) {
+      await route.fulfill({ headers: cors, json: {
+        visitas_alteradas: [{ visita_id: 102, utente_nome: 'Utente seguinte', inicio_atual: '2026-11-10T10:30:00Z', fim_atual: '2026-11-10T11:00:00Z', inicio_previsto: '2026-11-10T10:45:00Z', fim_previsto: '2026-11-10T11:15:00Z' }],
+        regresso_previsto: '2026-11-10T12:00:00Z', compromete_regresso_beja: false, aviso_regresso_beja: null, conflitos: [], token_previsao: 'token-teste',
+      } });
+      return;
+    }
+    expect(dados.token_previsao).toBe('token-teste');
+    if (recusarConfirmacao) {
+      await route.fulfill({ status: 409, headers: cors, json: { detail: 'A agenda mudou desde a pré-visualização.' } });
+      return;
+    }
     registo = { ...registo, inicio_real: dados.inicio_real, fim_real: dados.fim_real, visita_estado:'CONCLUIDA', pode_registar_horarios:false };
     await route.fulfill({ headers: cors, json: {id:10,data:'2026-11-10',estado:'CONFIRMADA',paragens:[]} });
   });
@@ -47,6 +59,14 @@ test('authorized professional records actual times and an occurrence after compl
   await page.getByLabel('Entrada real',{exact:true}).fill('2026-11-10T09:30');
   await page.getByLabel('Saída real',{exact:true}).fill('2026-11-10T10:00');
   await page.getByRole('button',{name:'Guardar horários reais'}).click();
+  // Cancelar a proposta não grava nada; só a confirmação explícita grava (RF47).
+  const modal = page.getByRole('dialog').filter({ hasText: 'Confirmar recálculo' });
+  await expect(modal.getByText('Utente seguinte')).toBeVisible();
+  await modal.getByRole('button',{name:'Cancelar'}).click();
+  await expect(modal).toHaveCount(0);
+  await expect(page.getByText('Horários reais guardados com sucesso.')).toHaveCount(0);
+  await page.getByRole('button',{name:'Guardar horários reais'}).click();
+  await modal.getByRole('button',{name:'Confirmar e gravar'}).click();
   await expect(page.getByText('Horários reais guardados com sucesso.')).toBeVisible();
   await expect(page.getByRole('button',{name:'Guardar horários reais'})).toHaveCount(0);
   await page.getByRole('button',{name:'Adicionar ocorrência'}).click();
@@ -56,4 +76,13 @@ test('authorized professional records actual times and an occurrence after compl
   await expect(page.getByText('Ocorrência registada com sucesso.')).toBeVisible();
   await expect(page.getByText('Nota fictícia da visita',{exact:true})).toBeVisible();
   await expect(page.getByText('Enf. Teste',{exact:false})).toBeVisible();
+});
+
+test('a refused confirmation closes the proposal and shows why', async ({page}) => {
+  await prepararVisitas(page,true,true);
+  await page.getByLabel('Entrada real',{exact:true}).fill('2026-11-10T09:45');
+  await page.getByRole('button',{name:'Guardar horários reais'}).click();
+  await page.getByRole('button',{name:'Confirmar e gravar'}).click();
+  await expect(page.getByRole('dialog').filter({ hasText: 'Confirmar recálculo' })).toHaveCount(0);
+  await expect(page.getByRole('alert')).toContainText('A agenda mudou');
 });

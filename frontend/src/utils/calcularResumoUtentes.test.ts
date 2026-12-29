@@ -2,18 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { calcularResumoUtentes } from './calcularResumoUtentes';
 
 describe('calcularResumoUtentes', () => {
-  it('counts active users, mapped users, and urgency groups from API data', () => {
+  it('só conta utentes no mapa e separa os que ainda não têm prioridade', () => {
     expect(calcularResumoUtentes([
-      { estado: 'Ativo', lat: 38, lng: -7, prioridade: 'Urgente 0 dias' },
-      { estado: 'Ativo', lat: null, lng: null, prioridade: 'Urgente 2 dias' },
-      { estado: 'Ativo', lat: 37, lng: -8, prioridade: 'Não urgente 1' },
-      { estado: 'Ativo', lat: null, lng: null, prioridade: 'Não urgente 2' },
-      { estado: 'Inativo', lat: 38, lng: -7, prioridade: 'Urgente 1 dia' },
-    ])).toEqual({
-      totalAtivos: 4,
-      totalNoMapa: 2,
-      totalUrgentes: 2,
-      totalNaoUrgentes: 2,
-    });
+      { lat: 38, lng: -7, prioridade: 'Urgente 0 dias' },
+      { lat: null, lng: null, prioridade: 'Urgente 2 dias' },
+      { lat: 37, lng: -8, prioridade: 'Não urgente 1' },
+      { lat: null, lng: null, prioridade: 'Não urgente 2' },
+      { lat: 38, lng: -7, prioridade: '' },
+    ])).toEqual({ totalNoMapa: 3, totalUrgentes: 1, totalNaoUrgentes: 1, totalSemPrioridade: 1 });
   });
 });

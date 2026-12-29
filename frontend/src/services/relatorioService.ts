@@ -8,6 +8,8 @@ import type {
 
 interface RelatorioDashboardDTO {
   agrupamento: AgrupamentoRelatorio;
+  equipa?: string;
+  concelho?: string;
   resumo: {
     total_utentes: number;
     visitas_hoje: number;
@@ -31,12 +33,16 @@ export async function getRelatorioDashboard(filtros: {
   dataInicio: string;
   dataFim: string;
   agrupamento: AgrupamentoRelatorio;
+  equipa?: string;
+  concelho?: string;
 }): Promise<RelatorioDashboard> {
   const parametros = new URLSearchParams({
     data_inicio: filtros.dataInicio,
     data_fim: filtros.dataFim,
     agrupamento: filtros.agrupamento,
   });
+  if (filtros.equipa) parametros.set('equipa', filtros.equipa);
+  if (filtros.concelho) parametros.set('concelho', filtros.concelho);
   const dto = await apiFetch<RelatorioDashboardDTO>(`/relatorios/resumo?${parametros.toString()}`);
 
   const visitasPorPeriodo: VisitasPorPeriodo[] = dto.visitas_por_periodo.map((item) => ({

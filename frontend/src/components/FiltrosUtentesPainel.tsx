@@ -1,7 +1,11 @@
 import React, { useMemo } from 'react';
 import { Dropdown, Form } from 'react-bootstrap';
 import type { Utente } from '../types/utente';
-import { NIVEIS_PRIORIDADE, NIVEIS_COMPLEXIDADE } from '@/config/niveis';
+import { NIVEIS_COMPLEXIDADE } from '@/config/niveis';
+import { useNiveisPrioridade } from '../hooks/useNiveisPrioridade';
+import type { SituacaoVisitas } from '../hooks/useSituacaoVisitas';
+import FiltroEstadoVisitas from './FiltroEstadoVisitas';
+import FiltroProximidade from './FiltroProximidade';
 import { filtrosVazios, type FiltrosUtentes } from '../utils/filtrosUtentes';
 
 interface Props {
@@ -13,15 +17,23 @@ interface Props {
   // Chamado com o novo objeto de filtros sempre que algum campo muda; o
   // componente pai é que aplica os filtros à lista de utentes.
   onChange: (filtros: FiltrosUtentes) => void;
+  situacaoVisitas: SituacaoVisitas;
+  // Rótulo da opção sem filtro de estado (a lista de utentes esconde os inativos).
+  rotuloTodosEstados?: string;
+  onEscolherReferencia?: () => void;
+  aEscolherReferencia?: boolean;
 }
 
 // Painel de filtros da lista/mapa de utentes (prioridade, complexidade,
 // estado, equipa, localidade e intervalo de datas da última visita). É um
 // componente controlado: não guarda o estado dos filtros, só o reporta via
 // `onChange` — quem decide o que fazer com eles é o componente pai.
-const FiltrosUtentesPainel: React.FC<Props> = ({ utentes, filtros, onChange }) => {
+const FiltrosUtentesPainel: React.FC<Props> = ({
+  utentes, filtros, onChange, situacaoVisitas, rotuloTodosEstados = 'Todos', onEscolherReferencia, aEscolherReferencia,
+}) => {
+  const niveis = useNiveisPrioridade();
   // Atualiza um único campo do objeto de filtros, mantendo os restantes.
-  const atualizar = (campo: keyof FiltrosUtentes, valor: string | null) => {
+  const atualizar = (campo: 'complexidade' | 'estado' | 'equipa' | 'tipoLocal' | 'dataDe' | 'dataAte', valor: string | null) => {
     onChange({ ...filtros, [campo]: valor });
   };
 
@@ -64,6 +76,16 @@ const FiltrosUtentesPainel: React.FC<Props> = ({ utentes, filtros, onChange }) =
     });
   };
 
+  const alternarPrioridade = (prioridade: string) => {
+    const atuais = filtros.prioridades;
+    onChange({
+      ...filtros,
+      prioridades: atuais.includes(prioridade)
+        ? atuais.filter((item) => item !== prioridade)
+        : [...atuais, prioridade],
+    });
+  };
+
   // Equivalente a alternarLocalidade, mas para o filtro de concelho.
   const alternarConcelho = (concelho: string) => {
     const atuais = filtros.concelhos;
@@ -76,20 +98,35 @@ const FiltrosUtentesPainel: React.FC<Props> = ({ utentes, filtros, onChange }) =
   };
 
   return (
-    <div className="card-header bg-white border-bottom p-3">
+    <div className="card-header utentes-filtros-barra border-bottom p-3">
       <div className="d-flex gap-3 flex-wrap align-items-end">
         <div>
-          <label className="form-label text-muted small fw-medium mb-1">Prioridade</label>
-          <select
-            className="form-select form-select-sm"
-            value={filtros.prioridade ?? ''}
-            onChange={(e) => atualizar('prioridade', e.target.value || null)}
-          >
-            <option value="">Todas</option>
-            {NIVEIS_PRIORIDADE.map((n) => (
-              <option key={n.valor} value={n.valor}>{n.label}</option>
-            ))}
-          </select>
+          <label className="form-label text-muted small fw-medium mb-1 d-block">Prioridade</label>
+          <Dropdown autoClose="outside">
+            <Dropdown.Toggle className={`utentes-filtro-toggle ${filtros.prioridades.length ? 'is-active' : ''}`} size="sm" aria-label="Filtrar por prioridade">
+              {filtros.prioridades.length === 0 ? 'Todas' : `${filtros.prioridades.length} selecionada(s)`}
+            </Dropdown.Toggle>
+            <Dropdown.Menu className="p-2">
+              <Form.Check
+                id="filtro-utentes-todas-prioridades"
+                type="checkbox"
+                label="Todas"
+                checked={filtros.prioridades.length === 0}
+                onChange={() => onChange({ ...filtros, prioridades: [] })}
+              />
+              <hr className="my-2" />
+              {niveis.map((nivel) => (
+                <Form.Check
+                  key={nivel.valor}
+                  id={`filtro-utentes-prioridade-${nivel.ordem}`}
+                  type="checkbox"
+                  label={<span className="d-flex align-items-center gap-2"><span className="utentes-prioridade-dot" style={{ backgroundColor: nivel.corDot }} />{nivel.label}</span>}
+                  checked={filtros.prioridades.includes(nivel.valor)}
+                  onChange={() => alternarPrioridade(nivel.valor)}
+                />
+              ))}
+            </Dropdown.Menu>
+          </Dropdown>
         </div>
 
         <div>
@@ -113,10 +150,11 @@ const FiltrosUtentesPainel: React.FC<Props> = ({ utentes, filtros, onChange }) =
             value={filtros.estado ?? ''}
             onChange={(e) => atualizar('estado', e.target.value || null)}
           >
-            <option value="">Todos</option>
+            <option value="">{rotuloTodosEstados}</option>
             <option value="Ativo">Ativo</option>
             <option value="Referenciado">Referenciado</option>
             <option value="Inativo">Inativo</option>
+            <option value="Sem equipa atribuída">Sem equipa atribuída</option>
           </select>
         </div>
 
@@ -137,9 +175,33 @@ const FiltrosUtentesPainel: React.FC<Props> = ({ utentes, filtros, onChange }) =
         </div>
 
         <div>
+          <label className="form-label text-muted small fw-medium mb-1">Tipo de local</label>
+          <select
+            className="form-select form-select-sm"
+            value={filtros.tipoLocal ?? ''}
+            onChange={(e) => atualizar('tipoLocal', e.target.value || null)}
+          >
+            <option value="">Todos</option>
+            {[...new Set(utentes.map((u) => u.tipoLocal).filter(Boolean))]
+              .sort((a, b) => a.localeCompare(b, 'pt'))
+              .map((tipo) => <option key={tipo} value={tipo}>{tipo}</option>)}
+          </select>
+        </div>
+
+        <FiltroEstadoVisitas id="filtro-utentes-visitas" filtros={filtros} onChange={onChange} situacao={situacaoVisitas} />
+
+        <FiltroProximidade
+          id="filtro-utentes-proximidade"
+          filtros={filtros}
+          onChange={onChange}
+          onEscolherNoMapa={onEscolherReferencia}
+          aEscolherNoMapa={aEscolherReferencia}
+        />
+
+        <div>
           <label className="form-label text-muted small fw-medium mb-1 d-block">Localidade</label>
           <Dropdown autoClose="outside">
-            <Dropdown.Toggle variant="outline-secondary" size="sm" aria-label="Filtrar por localidade">
+            <Dropdown.Toggle className={`utentes-filtro-toggle ${filtros.localidades.length ? 'is-active' : ''}`} size="sm" aria-label="Filtrar por localidade">
               {filtros.localidades.length === 0
                 ? 'Todas'
                 : `${filtros.localidades.length} selecionada(s)`}
@@ -170,7 +232,7 @@ const FiltrosUtentesPainel: React.FC<Props> = ({ utentes, filtros, onChange }) =
         <div>
           <label className="form-label text-muted small fw-medium mb-1 d-block">Concelho</label>
           <Dropdown autoClose="outside">
-            <Dropdown.Toggle variant="outline-secondary" size="sm" aria-label="Filtrar por concelho">
+            <Dropdown.Toggle className={`utentes-filtro-toggle ${filtros.concelhos.length ? 'is-active' : ''}`} size="sm" aria-label="Filtrar por concelho">
               {filtros.concelhos.length === 0
                 ? 'Todos'
                 : `${filtros.concelhos.length} selecionado(s)`}
@@ -219,7 +281,7 @@ const FiltrosUtentesPainel: React.FC<Props> = ({ utentes, filtros, onChange }) =
         </div>
 
         <button
-          className="btn btn-sm btn-outline-secondary"
+          className="btn btn-sm btn-outline-danger"
           onClick={() => onChange(filtrosVazios)}
         >
           Limpar filtros
