@@ -110,13 +110,14 @@ def corrigir(ocorrencia_id: int, dados: OcorrenciaCorrigir, conn=Depends(get_con
 
 
 @router.get("")
-def listar(volta_id: int | None = None, visita_id: int | None = None,
+def listar(volta_id: int | None = None, visita_id: int | None = None, incluir_visitas: bool = False,
            conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     # Só as versões em vigor: as corrigidas vêm dentro de versoes_anteriores.
     condicoes = ["NOT EXISTS (SELECT 1 FROM ocorrencia nova WHERE nova.retifica_id = o.id)"]
     parametros = []
     if volta_id is not None:
-        condicoes.append("o.volta_id = %s")
+        # incluir_visitas: também as ocorrências das visitas da volta (relatório impresso).
+        condicoes.append("v.id = %s" if incluir_visitas else "o.volta_id = %s")
         parametros.append(volta_id)
     if visita_id is not None:
         condicoes.append("o.visita_id = %s")
