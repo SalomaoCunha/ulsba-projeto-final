@@ -22,13 +22,14 @@
 | `migrations/0011_tempo_deslocacao_estimado.sql` | Acrescenta `volta.tempo_deslocacao_estimado_min` (deslocações por estrada). |
 | `migrations/0012_percurso_estimado_volta.sql` | Acrescenta `volta.percurso_estimado`, o percurso por estrada desenhado no mapa. |
 | `migrations/0013_rotas_por_estrada_sem_falhas.sql` | Deixa gravar a rota por estrada em voltas antigas, apaga estimativas em linha reta e impede que voltem a existir. |
+| `migrations/0014_base_hospital_beja.sql` | Põe a base no Hospital José Joaquim Fernandes e apaga as rotas que partiam do ponto antigo, para serem recalculadas. |
 | `migrate/Dockerfile` e `migrate/runner.py` | Serviço Docker `db-migrate` que aplica apenas as migrações pendentes e mantém o histórico de versões. |
 | `migrate/test_runner.py` | Testes do mecanismo de migrações. |
 | `tests/0001_verificacao_postgis.sql` | Verificação SQL do modelo e do PostGIS; reverte os dados temporários com `ROLLBACK`. |
 | `tests/0002_verificacao_seed_rf40.sql` | Verificação SQL dos dados fictícios semeados (RF40); reverte os dados temporários com `ROLLBACK`. |
 
 
-**Após as treze migrações:** 33 tabelas de domínio (as 32 originais + `viatura_bloqueio`), 18 ENUM e cinco níveis de urgência ativos. O migrador acrescenta a tabela técnica `public.schema_migrations`, que não pertence às tabelas de domínio.
+**Após as catorze migrações:** 33 tabelas de domínio (as 32 originais + `viatura_bloqueio`), 18 ENUM e cinco níveis de urgência ativos. O migrador acrescenta a tabela técnica `public.schema_migrations`, que não pertence às tabelas de domínio.
 
 A documentação do modelo e dos requisitos encontra-se em [`docs/modelo-dados.md`](../docs/modelo-dados.md) e [`docs/requisitos.md`](../docs/requisitos.md).
 
@@ -52,7 +53,7 @@ docker compose up -d --build
 O Docker segue esta sequência:
 
 1. Inicia `db` (PostgreSQL/PostGIS) e aguarda que esteja disponível.
-2. Executa `db-migrate`, aplicando `0001` → ... → `0013`, ou apenas as versões pendentes.
+2. Executa `db-migrate`, aplicando `0001` → ... → `0014`, ou apenas as versões pendentes.
 3. Inicia o backend FastAPI após a conclusão bem-sucedida das migrações.
 4. Inicia o frontend.
 

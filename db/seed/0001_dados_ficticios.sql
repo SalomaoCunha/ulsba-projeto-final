@@ -64,7 +64,7 @@ INSERT INTO _rf40_local VALUES
     ('L24', 'LAR', 'Lar Fictício de Mértola', 'Mértola', 'Mértola', 37.6429, -7.661, 'Rua do Sobreiral, 25', '7750-337'),
     ('L25', 'UNIDADE_CUIDADOS_PALIATIVOS', 'Unidade Fictícia da Planície de Moura', 'Moura', 'Moura', 38.1413, -7.4507, 'Rua da Unidade Fictícia, 26', '7860-220'),
     ('L26', 'LAR', 'Residência Fictícia do Vale', 'Barrancos', 'Barrancos', 38.1311, -6.9772, 'Rua das Oliveiras, 27', '7230-130'),
-    ('BASE', 'BASE', 'Base Fictícia de Planeamento RF40', 'Beja', 'Beja', 38.016, -7.872, 'Rua de Demonstração da Unidade, s/n', '7800-309');
+    ('BASE', 'BASE', 'Hospital José Joaquim Fernandes', 'Beja', 'Beja', 38.0137984, -7.8696578, 'Rua Dr. António Fernando Covas Lima', '7801-849');
 
 
 CREATE TEMP TABLE _rf40_utente (
@@ -354,7 +354,7 @@ SELECT s.dia,s.chave,s.estado::estado_volta,e.id,vi.id,b.id,
        (LEAST(s.dia-1, DATE '2026-11-06')::timestamp+interval '16 hours') AT TIME ZONE 'Europe/Lisbon'
 FROM _rf40_volta s JOIN equipa e ON e.codigo=s.equipa
 JOIN viatura vi ON vi.matricula=s.matricula
-CROSS JOIN (SELECT id FROM local WHERE morada='Rua de Demonstração da Unidade, s/n') b
+CROSS JOIN (SELECT id FROM local WHERE tipo='BASE' AND nome='Hospital José Joaquim Fernandes') b
 CROSS JOIN (SELECT id FROM utilizador WHERE email='sistema.rf40@exemplo.invalid') au
 WHERE (SELECT aplicar FROM _rf40_exec);
 -- A tripulação tem dois membros da equipa respetiva (enfermeiro e médico).
