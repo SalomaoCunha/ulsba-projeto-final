@@ -1,4 +1,5 @@
 """Rota das voltas por fazer quando a localização de um utente é corrigida."""
+import time
 from datetime import timedelta
 
 import psycopg
@@ -6,6 +7,10 @@ import psycopg
 from app.services.voltas_comum import (
     estimar_rota_volta, gravar_rota, limpar_rota, obter_fator_tempo_viagem,
 )
+
+# Com o ORS sem responder, cada pedido espera até ao limite de tempo. Ao fim
+# deste total desiste-se, para não deixar quem está a gravar à espera.
+ESPERA_MAXIMA_S = 8
 
 
 def recalcular_rotas_do_local(conn, local_id: int) -> list[int]:
@@ -38,12 +43,14 @@ def recalcular_rotas_do_local(conn, local_id: int) -> list[int]:
         (local_id, [volta["id"] for volta in voltas]),
     )
     fator = obter_fator_tempo_viagem(conn)
+    limite = time.monotonic() + ESPERA_MAXIMA_S
     for volta in voltas:
         paragens = conn.execute(
             "SELECT id, local_id FROM paragem WHERE volta_id = %s ORDER BY ordem", (volta["id"],)
         ).fetchall()
-        rota = estimar_rota_volta(conn, [p["local_id"] for p in paragens])
+        rota = estimar_rota_volta(conn, [p["local_id"] for p in paragens]) if time.monotonic() < limite else None
         if rota is None:
+            # rotas_em_falta.py volta a tentar quando a API arrancar.
             limpar_rota(conn, volta["id"])
             continue
         tempos = [round(troco["duracao_min"] * fator) for troco in rota["trocos"]]
