@@ -1,12 +1,13 @@
 # Router de gestão de locais (moradas/pontos geográficos). Um `local` é a
 # entidade que guarda a morada e a coordenada; utentes e outras entidades
 # associam-se a um local em vez de duplicarem morada/coordenada.
-import psycopg
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.db import get_conn
 from app.routers.auth import get_current_user
 from app.schemas import CoordenadasAtualizar, LocalCriar, validar_coordenadas_portugal
+from app.services.auditoria import auditar, auditar_diferencas
+from app.services.rotas_volta import recalcular_rotas_do_local
 
 router = APIRouter(prefix="/locais", tags=["locais"])
 
@@ -14,7 +15,7 @@ router = APIRouter(prefix="/locais", tags=["locais"])
 # GET /locais — lista locais ativos, com o nome do concelho já resolvido e
 # lat/lng extraídos do ponto PostGIS.
 @router.get("")
-def listar(conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def listar(conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     query = """
         SELECT l.id, l.tipo, l.nome, l.morada, l.localidade, c.nome AS concelho,
                ST_Y(l.geom::geometry) AS lat,
@@ -31,7 +32,7 @@ def listar(conn=Depends(get_conn), utilizador: dict = Depends(get_current_user))
 # concelho_id ao criar/editar um local (dados de referência, praticamente
 # estáticos).
 @router.get("/concelhos")
-def listar_concelhos(conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def listar_concelhos(conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     return conn.execute("SELECT id, nome FROM concelho ORDER BY nome").fetchall()
 
 
@@ -39,9 +40,7 @@ def listar_concelhos(conn=Depends(get_conn), utilizador: dict = Depends(get_curr
 # fase (podem ser definidas depois, ex. marcando no mapa, via
 # PUT /locais/{id}/coordenadas).
 @router.post("", status_code=201)
-def criar(dados: LocalCriar, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
-    # A tabela `local` não tem coluna criado_por, por isso não passamos
-    # utilizador["id"] para o INSERT (só serve para exigir autenticação).
+def criar(dados: LocalCriar, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     if (dados.lat is None) != (dados.lng is None):
         raise HTTPException(
             status_code=400,
@@ -83,12 +82,10 @@ def criar(dados: LocalCriar, conn=Depends(get_conn), utilizador: dict = Depends(
         origem,
     ]
 
-    try:
-        local_id = conn.execute(query, parametros).fetchone()["id"]
-    except psycopg.Error as erro:
-        conn.rollback()
-        raise HTTPException(status_code=400, detail=str(erro).split("\n", 1)[0]) from erro
+    local_id = conn.execute(query, parametros).fetchone()["id"]
 
+    auditar(conn, entidade="local", entidade_id=local_id, operacao="INSERT", utilizador_id=utilizador["id"],
+            depois=dados.model_dump())
     return {"id": local_id}
 
 
@@ -98,22 +95,29 @@ def criar(dados: LocalCriar, conn=Depends(get_conn), utilizador: dict = Depends(
 def atualizar_coordenadas(
     local_id: int,
     dados: CoordenadasAtualizar,
-    conn=Depends(get_conn),
+    conn=Depends(get_conn, scope="function"),
     utilizador: dict = Depends(get_current_user),
 ):
     validar_coordenadas_portugal(dados.lat, dados.lng)
 
-    cursor = conn.execute(
+    antes = conn.execute(
+        "SELECT ST_Y(geom::geometry) AS lat, ST_X(geom::geometry) AS lng FROM local WHERE id = %s AND ativo FOR UPDATE",
+        (local_id,),
+    ).fetchone()
+    if antes is None:
+        raise HTTPException(status_code=404, detail="Local não encontrado")
+
+    conn.execute(
         """
         UPDATE local
         SET geom = ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography,
             origem_coordenadas = 'MARCADA_NO_MAPA'
-        WHERE id = %s AND ativo = true
+        WHERE id = %s
         """,
         (dados.lng, dados.lat, local_id),
     )
 
-    if cursor.rowcount == 0:
-        raise HTTPException(status_code=404, detail="Local não encontrado")
-
+    auditar_diferencas(conn, entidade="local", entidade_id=local_id, utilizador_id=utilizador["id"],
+                       antes=antes, depois={"lat": dados.lat, "lng": dados.lng})
+    recalcular_rotas_do_local(conn, local_id)
     return {"id": local_id, "lat": dados.lat, "lng": dados.lng}

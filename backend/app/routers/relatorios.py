@@ -119,7 +119,7 @@ def obter_resumo(
     agrupamento: Literal["dia", "semana", "mes"] = "dia",
     equipa: str | None = None,
     concelho: str | None = None,
-    conn=Depends(get_conn),
+    conn=Depends(get_conn, scope="function"),
     utilizador: dict = Depends(get_current_user),
 ):
     if data_inicio > data_fim:

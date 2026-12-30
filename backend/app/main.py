@@ -4,13 +4,18 @@ import os
 from contextlib import asynccontextmanager
 
 import psycopg
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.db import DATABASE_URL
 from app.routers import (
-    auth, equipas, locais, niveis, ocorrencias, relatorios, rotas, utentes, viaturas, voltas, voltas_execucao,
+    auth, equipas, locais, niveis, ocorrencias, relatorios, rotas, utentes, viaturas, voltas,
+    voltas_alteracao, voltas_execucao,
 )
+from app.services.erros_bd import traduzir_erro
+from app.services.erros_validacao import traduzir_validacao
 from app.services.rotas_em_falta import iniciar_em_segundo_plano
 
 
@@ -45,6 +50,20 @@ app.add_middleware(
 )
 
 
+# Rede de segurança: qualquer erro da base de dados que um endpoint não trate
+# chega ao ecrã com uma explicação em português, em vez de um erro 500.
+@app.exception_handler(psycopg.Error)
+def erro_da_base_de_dados(_pedido: Request, erro: psycopg.Error) -> JSONResponse:
+    codigo, mensagem = traduzir_erro(erro)
+    return JSONResponse(status_code=codigo, content={"detail": mensagem})
+
+
+# Pedidos com campos inválidos: o Pydantic responde em inglês.
+@app.exception_handler(RequestValidationError)
+def erro_de_validacao(_pedido: Request, erro: RequestValidationError) -> JSONResponse:
+    return JSONResponse(status_code=422, content={"detail": traduzir_validacao(erro.errors())})
+
+
 @app.get("/health")
 def health():
     # Endpoint de verificação de vida: confirma que a app consegue mesmo
@@ -62,6 +81,7 @@ app.include_router(utentes.router, prefix="/api/v1")
 app.include_router(equipas.router, prefix="/api/v1")
 app.include_router(viaturas.router, prefix="/api/v1")
 app.include_router(voltas.router, prefix="/api/v1")
+app.include_router(voltas_alteracao.router, prefix="/api/v1")
 app.include_router(voltas_execucao.router, prefix="/api/v1")
 app.include_router(locais.router, prefix="/api/v1")
 app.include_router(niveis.router, prefix="/api/v1")

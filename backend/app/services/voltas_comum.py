@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 from fastapi import HTTPException
 
+from app.services.erros_bd import traduzir_erro
 from app.services.horarios_volta import HORA_LIMITE_BEJA_PADRAO, VisitaAgendaItem, _garantir_tz
 from app.services.rotas_ors import RotaIndisponivel, calcular_rota
 
@@ -38,8 +39,8 @@ def tratar_erro_bd(conn):
         yield
     except psycopg.Error as erro:
         conn.rollback()
-        mensagem = str(erro).split("\n", 1)[0]
-        raise HTTPException(status_code=400, detail=mensagem) from erro
+        codigo, mensagem = traduzir_erro(erro)
+        raise HTTPException(status_code=codigo, detail=mensagem) from erro
 
 
 def auditar_horarios_reais(conn, entidade, entidade_id, utilizador_id, inicio_anterior, fim_anterior, inicio_novo, fim_novo):
@@ -204,6 +205,73 @@ def estimar_rota_volta(conn, local_ids: list[int]) -> Optional[dict]:
         # Sem bloquear, mas deixa o motivo no log (ex.: chave em falta, quota).
         logger.warning("Rota não calculada pelo ORS: %s", erro)
         return None
+
+
+def gravar_rota(conn, volta_id: int, paragem_ids: list[int], rota: dict, tempo_min: int) -> None:
+    # Distância, deslocação, percurso e troços vêm todos da mesma rota.
+    conn.execute(
+        """
+        UPDATE volta
+        SET distancia_estimada_km = %s, metodo_distancia = 'ENCAMINHAMENTO_EXTERNO',
+            tempo_deslocacao_estimado_min = %s, percurso_estimado = ST_GeogFromText(%s)
+        WHERE id = %s
+        """,
+        (rota["distancia_km"], tempo_min, percurso_wkt(rota), volta_id),
+    )
+    for paragem_id, troco in zip(paragem_ids, rota["trocos"]):
+        conn.execute(
+            "UPDATE paragem SET distancia_desde_anterior_km = %s WHERE id = %s",
+            (troco["distancia_km"], paragem_id),
+        )
+
+
+def limpar_rota(conn, volta_id: int) -> None:
+    # Sem rota nova, os dados guardados são de um percurso que já não é o da
+    # volta: apagam-se todos, para a ficha não mostrar uma distância errada.
+    # rotas_em_falta.py volta a preenchê-los quando o ORS responder.
+    conn.execute(
+        """
+        UPDATE volta
+        SET percurso_estimado = NULL, distancia_estimada_km = NULL, metodo_distancia = NULL,
+            tempo_deslocacao_estimado_min = NULL
+        WHERE id = %s
+        """,
+        (volta_id,),
+    )
+    conn.execute("UPDATE paragem SET distancia_desde_anterior_km = NULL WHERE volta_id = %s", (volta_id,))
+
+
+def exigir_utentes_livres(
+    conn, visitas: list[tuple[int, datetime, datetime]], *, exceto_volta_id: Optional[int] = None
+) -> None:
+    """409 se algum utente já tiver outra visita marcada a essas horas.
+
+    `visitas`: (utente_id, início, fim). A BD também o impede
+    (ex_visita_utente_sem_sobreposicao), mas sem dizer quem nem com que volta.
+    """
+    if not visitas:
+        return
+    ocupados = conn.execute(
+        """
+        SELECT DISTINCT u.nome, vis.inicio_previsto, vis.fim_previsto, p.volta_id
+        FROM unnest(%s::integer[], %s::timestamptz[], %s::timestamptz[]) AS nova(utente_id, inicio, fim)
+        JOIN visita vis ON vis.utente_id = nova.utente_id
+                       AND vis.estado IN ('PLANEADA', 'EM_CURSO')
+                       AND vis.inicio_previsto < nova.fim AND vis.fim_previsto > nova.inicio
+        JOIN paragem p ON p.id = vis.paragem_id
+        JOIN utente u ON u.id = vis.utente_id
+        WHERE p.volta_id IS DISTINCT FROM %s
+        ORDER BY vis.inicio_previsto, u.nome
+        """,
+        ([v[0] for v in visitas], [v[1] for v in visitas], [v[2] for v in visitas], exceto_volta_id),
+    ).fetchall()
+    if ocupados:
+        frases = [
+            f"{o['nome']} já tem visita das {hora_lisboa(o['inicio_previsto'])} às "
+            f"{hora_lisboa(o['fim_previsto'])} na Volta #{o['volta_id']}."
+            for o in ocupados
+        ]
+        raise HTTPException(status_code=409, detail=" ".join([*frases, "Escolha outra hora ou retire o utente."]))
 
 
 def hora_lisboa(instante: datetime) -> str:
@@ -509,7 +577,7 @@ def mensagem_conflito_confirmacao(erro: psycopg.Error, volta_id: int, conn) -> s
     elif "ex_volta_equipa_sem_sobreposicao" in texto:
         campo = "equipa"
     else:
-        return texto.split("\n", 1)[0]
+        return traduzir_erro(erro)[1]
 
     conflito = _procurar_volta_em_conflito(volta_id, campo, conn)
     if conflito is None:
@@ -524,16 +592,9 @@ def mensagem_conflito_confirmacao(erro: psycopg.Error, volta_id: int, conn) -> s
 
 
 def commit_ou_erro(conn):
-    # get_conn() só faz commit quando a dependência do FastAPI é fechada, o
-    # que acontece DEPOIS da resposta HTTP já ter sido enviada ao cliente —
-    # uma falha nesse commit (p.ex. um trigger DEFERRABLE INITIALLY DEFERRED
-    # como trg_volta_validar_confirmacao, que só corre no COMMIT) fica
-    # invisível ao cliente, que recebe sempre 200 mesmo sem nada ter sido
-    # gravado. Ao comitar aqui dentro do próprio handler, uma falha é
-    # apanhada antes da resposta ser construída e devolvida como erro real.
-    try:
+    # Commit dentro do próprio handler, para os endpoints que a seguir leem e
+    # devolvem a ficha já atualizada: os triggers DEFERRABLE (ex.:
+    # trg_volta_validar_confirmacao) só correm no COMMIT, e uma falha tem de
+    # ser devolvida como erro antes dessa leitura.
+    with tratar_erro_bd(conn):
         conn.commit()
-    except psycopg.Error as erro:
-        conn.rollback()
-        mensagem = str(erro).split("\n", 1)[0]
-        raise HTTPException(status_code=400, detail=mensagem) from erro

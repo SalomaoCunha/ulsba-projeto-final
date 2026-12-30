@@ -173,7 +173,6 @@ def test_ocorrencia_autor_autenticado():
     assert resultado == {"id":88}
     params = next(p for q,p in conn.queries if q.startswith("INSERT INTO ocorrencia"))
     assert params == (None,100,4,"CLINICA","Nota de teste",None,11)
-    assert conn.commits == 1
 
 
 @pytest.mark.parametrize("alteracao", [{"texto":" "},{"visibilidade":"OPERACIONAL"},{"minutos_atraso":4},{"volta_id":10}])

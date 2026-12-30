@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Any, Iterable, Optional
+from typing import Any, Collection, Iterable, Optional
 from zoneinfo import ZoneInfo
 
 LISBON_TZ = ZoneInfo("Europe/Lisbon")
@@ -246,6 +246,7 @@ def ajustar_por_atraso_visita(
     """
     Propaga o atraso registado numa visita (início real tardio ou fim real posterior
     ao fim previsto) para todas as visitas posteriores e para o regresso previsto.
+    Corrigir uma hora já registada para mais cedo faz as seguintes recuarem.
     """
     visitas_ordenadas = _ordenar_visitas(visitas)
     indice_alvo = next(
@@ -281,10 +282,8 @@ def ajustar_por_atraso_visita(
     #
     # 1) Já se conhece o fim real da visita (passo final, a visita terminou)
     #    — o atraso relevante é "quanto o fim real ultrapassou o fim
-    #    previsto" (ou o fim real já registado antes, se for mais tardio —
-    #    mesma lógica de "referência mais tardia" do atraso de saída, para
-    #    uma correção não contar o atraso duas vezes). Este delta propaga-se
-    #    só às visitas seguintes; a própria visita-alvo não entra em
+    #    previsto". Este delta propaga-se só às visitas seguintes; a
+    #    própria visita-alvo não entra em
     #    `ajustadas` porque o seu horário previsto não muda — o que muda é
     #    só o horário real, que é gravado pelo router fora desta função.
     #
@@ -296,18 +295,19 @@ def ajustar_por_atraso_visita(
     #    começado mais tarde, também deve acabar mais tarde — mas o início
     #    previsto mantém-se (já passou, não há sentido em "adiar o
     #    passado") e o fim_real fica None porque ainda não é conhecido.
+    #
+    # Nos dois casos, ao corrigir uma hora já registada só conta a diferença
+    # para a anterior, como no registo da saída: corrigir para mais cedo dá um
+    # delta negativo e as visitas seguintes recuam, sem nunca ficarem antes do
+    # que estava planeado.
+    def diferenca(novo: datetime, anterior: Optional[datetime], previsto: datetime) -> timedelta:
+        return max(novo, previsto) - (max(anterior, previsto) if anterior is not None else previsto)
+
     if fim_real is not None and fim_prev_alvo is not None:
-        ref_fim = fim_prev_alvo
-        if fim_real_anterior is not None and fim_real_anterior > ref_fim:
-            ref_fim = fim_real_anterior
-        if fim_real > ref_fim:
-            delta = fim_real - ref_fim
+        delta = diferenca(fim_real, fim_real_anterior, fim_prev_alvo)
     elif ini_real is not None and ini_prev_alvo is not None and fim_prev_alvo is not None:
-        ref_ini = ini_prev_alvo
-        if ini_real_anterior is not None and ini_real_anterior > ref_ini:
-            ref_ini = ini_real_anterior
-        if ini_real > ref_ini:
-            delta = ini_real - ref_ini
+        delta = diferenca(ini_real, ini_real_anterior, ini_prev_alvo)
+        if delta != timedelta(0):
             ajustadas.append(
                 VisitaAgendaItem(
                     visita_id=alvo.visita_id,
@@ -320,7 +320,7 @@ def ajustar_por_atraso_visita(
                 )
             )
 
-    if delta > timedelta(0):
+    if delta != timedelta(0):
         # Propaga o mesmo delta a todas as visitas que vêm depois da visita
         # afetada na ordem do itinerário, exceto as que já são factos
         # consumados (terminadas ou com fim real já registado) — o mesmo
@@ -417,15 +417,17 @@ def replanear_com_deslocacoes(
     paragens: list[list[VisitaAgendaItem]],
     tempos_viagem_min: list[int],
     duracao_padrao_min: int = 30,
+    manter: Collection[int] = (),
 ) -> tuple[list[VisitaAgendaItem], datetime]:
     """
     Refaz o horário previsto das visitas ainda por iniciar a partir da rota
     atual (Base -> paragens -> Base), por exemplo depois de retirar uma
     visita. `partida` é a saída real, se já houver, ou a prevista.
 
-    As visitas já iniciadas ou fechadas mantêm o horário (já aconteceram) e
-    o relógio continua a partir do fim delas; as restantes encadeiam-se com
-    a deslocação de cada troço e mantêm a sua duração prevista.
+    As visitas já iniciadas ou fechadas mantêm o horário (já aconteceram), tal
+    como as indicadas em `manter` (ids), e o relógio continua a partir do fim
+    delas; as restantes encadeiam-se com a deslocação de cada troço e mantêm a
+    sua duração prevista.
 
     Devolve (visitas por iniciar com o novo horário, regresso previsto).
     """
@@ -443,9 +445,13 @@ def replanear_com_deslocacoes(
             if v.estado in ("CANCELADA", "PENDENTE"):
                 continue  # não acontece: não ocupa tempo
             if v.estado == "CONCLUIDA" or v.inicio_real is not None or v.fim_real is not None:
-                fim_real = _garantir_tz(v.fim_real)
+                # O fim previsto de uma visita a decorrer já inclui o atraso
+                # com que começou: somar-lhe a duração contava-o a dobrar.
                 ini_real = _garantir_tz(v.inicio_real)
-                instante = fim_real or (ini_real + duracao if ini_real else fim) or instante
+                instante = _garantir_tz(v.fim_real) or fim or (ini_real + duracao if ini_real else instante)
+                continue
+            if v.visita_id in manter and fim is not None:
+                instante = fim
                 continue
             ajustadas.append(
                 VisitaAgendaItem(

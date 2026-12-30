@@ -14,6 +14,7 @@ from app.services.horarios_volta import (
     ajustar_por_atraso_visita,
     calcular_resumo_volta,
     horario_cobre_deslocacoes,
+    replanear_com_deslocacoes,
 )
 
 LISBON = ZoneInfo("Europe/Lisbon")
@@ -931,3 +932,52 @@ def test_horario_cobre_deslocacoes():
     feita = visita(1, m(0), m(30), estado="CONCLUIDA", inicio_real=m(20), fim_real=m(50))
     assert cobre([feita, visita(2, m(64), m(94))], m(108))
     assert not cobre([feita, visita(2, m(60), m(90))], m(108))
+
+
+# --- Correções de horas reais e visitas a decorrer ------------------------------
+
+def _tres_visitas(**alvo):
+    base = [
+        dict(visita_id=1, paragem_ordem=1, estado="PLANEADA", inicio_previsto=_dt(11, 0), fim_previsto=_dt(11, 30)),
+        dict(visita_id=2, paragem_ordem=2, estado="PLANEADA", inicio_previsto=_dt(12, 0), fim_previsto=_dt(12, 30)),
+        dict(visita_id=3, paragem_ordem=3, estado="PLANEADA", inicio_previsto=_dt(13, 0), fim_previsto=_dt(13, 30)),
+    ]
+    base[0].update(alvo)
+    return [VisitaAgendaItem(**v) for v in base]
+
+
+@pytest.mark.parametrize("corrigido, recuo", [((11, 5), -15), ((10, 51), -20), ((11, 40), 20)])
+def test_corrigir_o_inicio_real_move_as_seguintes_so_a_diferenca(corrigido, recuo):
+    # Início registado às 11:20 (20 min de atraso): tudo já avançou 20 min.
+    visitas = _tres_visitas(estado="EM_CURSO", inicio_real=_dt(11, 20), fim_previsto=_dt(11, 50))
+    for v in visitas[1:]:
+        v.inicio_previsto += timedelta(minutes=20)
+        v.fim_previsto += timedelta(minutes=20)
+    ajuste = ajustar_por_atraso_visita(
+        data_volta=_dt(0, 0).date(), regresso_previsto=_dt(14, 20), visita_id=1,
+        novo_inicio_real=_dt(*corrigido), novo_fim_real=None, visitas=visitas,
+    )
+    delta = timedelta(minutes=recuo)
+    assert ajuste.atraso_aplicado_min == recuo
+    assert [v.inicio_previsto for v in ajuste.visitas_ajustadas] == [
+        _dt(11, 0), _dt(12, 20) + delta, _dt(13, 20) + delta]
+    assert ajuste.visitas_ajustadas[0].fim_previsto == _dt(11, 50) + delta
+    assert ajuste.novo_regresso_previsto == _dt(14, 20) + delta
+
+
+def test_replanear_nao_conta_a_dobrar_o_atraso_da_visita_a_decorrer():
+    # Começou 26 min tarde; o fim previsto (11:56) já inclui esse atraso.
+    visitas = _tres_visitas(estado="EM_CURSO", inicio_real=_dt(11, 26), fim_previsto=_dt(11, 56))
+    ajustadas, regresso = replanear_com_deslocacoes(
+        partida=_dt(10, 40), paragens=[[visitas[0]], [visitas[2]]], tempos_viagem_min=[20, 30, 30],
+    )
+    assert [v.inicio_previsto for v in ajustadas] == [_dt(12, 26)]
+    assert regresso == _dt(13, 26)
+
+
+def test_replanear_mantem_as_visitas_indicadas():
+    visitas = _tres_visitas()
+    ajustadas, _ = replanear_com_deslocacoes(
+        partida=_dt(9, 30), paragens=[[visitas[0]], [visitas[2]]], tempos_viagem_min=[14, 14, 14], manter={1},
+    )
+    assert [(v.visita_id, v.inicio_previsto) for v in ajustadas] == [(3, _dt(11, 44))]
