@@ -30,7 +30,7 @@ const linhas = (page: Page) => page.locator('.leaflet-overlay-pane path[fill="no
 test('sem rota por estrada, o mapa não liga as paragens em linha reta', async ({ page }) => {
   await abrirVolta(page, volta);
   await expect(page.getByText('Percurso por estrada ainda por calcular.')).toBeVisible();
-  await expect(page.getByText('Base Beja', { exact: true })).toBeVisible();
+  await expect(page.locator('.leaflet-tooltip', { hasText: 'saída e regresso' })).toBeVisible();
   await expect(linhas(page)).toHaveCount(0);
 });
 
@@ -40,7 +40,7 @@ test('com rota, o mapa mostra o percurso e a Base, e as moradas têm localidade'
     distancia_estimada_km: 122.4,
     percurso: [[38.016, -7.872], [37.98, -7.75], [37.944, -7.598], [38.05, -7.5], [38.14, -7.45], [38.09, -7.65], [38.016, -7.872]],
   });
-  await expect(page.getByText('Base Beja', { exact: true })).toBeVisible();
+  await expect(page.locator('.leaflet-tooltip', { hasText: 'saída e regresso' })).toBeVisible();
   await expect(linhas(page)).toHaveCount(1);
   await expect(page.getByText('Distância por estrada')).toBeVisible();
   await expect(page.getByText('Rua Fictícia, 1, Serpa').first()).toBeVisible();

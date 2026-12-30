@@ -151,7 +151,11 @@ const MapaPercursoVolta: React.FC<Props> = ({ paragens, percurso }) => {
           radius={8}
           pathOptions={{ color: '#ffffff', weight: 2, fillColor: '#1b4332', fillOpacity: 1 }}
         >
-          <Tooltip permanent direction="top" offset={[0, -8]}>{BASE_BEJA.nome}</Tooltip>
+          <Tooltip permanent direction="top" offset={[0, -8]} className="text-center">
+            <strong>{BASE_BEJA.nome}</strong>
+            <br />
+            saída e regresso
+          </Tooltip>
         </CircleMarker>
       </MapContainer>
       {!temPercurso && (
