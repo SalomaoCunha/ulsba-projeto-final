@@ -307,6 +307,7 @@ def listar_visitas(
                vi.matricula AS viatura_matricula,
                l.nome AS local_nome,
                l.morada AS local_morada,
+               l.localidade AS local_localidade,
                (perm.membro AND ({ESTADO_OCORRENCIA_SQL})) AS pode_registar_ocorrencias,
                (perm.membro AND ({ESTADO_HORARIOS_SQL})) AS pode_registar_horarios
         FROM visita vis
@@ -640,7 +641,7 @@ def obter(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_
         f"""
         SELECT p.id AS paragem_id, p.ordem, p.local_id,
                p.distancia_desde_anterior_km,
-               l.nome AS local_nome, l.morada AS local_morada,
+               l.nome AS local_nome, l.morada AS local_morada, l.localidade AS local_localidade,
                ST_Y(l.geom::geometry) AS lat, ST_X(l.geom::geometry) AS lng,
                vis.id AS visita_id, vis.utente_id, u.nome AS utente_nome,
                vis.estado AS visita_estado,
@@ -677,6 +678,7 @@ def obter(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_
                 "ordem": linha["ordem"],
                 "local_nome": linha["local_nome"],
                 "local_morada": linha["local_morada"],
+                "local_localidade": linha["local_localidade"],
                 "lat": linha["lat"],
                 "lng": linha["lng"],
                 "distancia_desde_anterior_km": (

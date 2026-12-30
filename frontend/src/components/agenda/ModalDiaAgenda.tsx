@@ -7,6 +7,7 @@ import { formatarHora } from '../../utils/formatarHora';
 import type { Volta, VisitaAgenda } from '../../types/volta';
 import type { BloqueioViatura } from '../../types/viatura';
 import { LABEL_ESTADO_VISITA, COR_ESTADO_VISITA, type VistaAgenda } from './tiposAgenda';
+import { formatarLocal } from '@/utils/formatarLocal';
 
 interface Props {
   dia: Date | null;
@@ -110,7 +111,7 @@ function ModalDiaAgenda({
                     {formatarHora(visita.inicioPrevisto)} → {formatarHora(visita.fimPrevisto)} · {visita.utenteNome}
                   </div>
                   <div className="small text-muted">
-                    {visita.localNome ?? visita.localMorada ?? 'Sem morada'} · {LABEL_ESTADO_VISITA[visita.visitaEstado]}
+                    {formatarLocal(visita)} · {LABEL_ESTADO_VISITA[visita.visitaEstado]}
                   </div>
                 </div>
                 <PontoCor cor={COR_ESTADO_VISITA[visita.visitaEstado]} />

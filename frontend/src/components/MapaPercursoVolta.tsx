@@ -1,8 +1,10 @@
 import React, { useEffect } from 'react';
-import { MapContainer, TileLayer, Marker, Popup, Polyline, ZoomControl, useMap } from 'react-leaflet';
+import { CircleMarker, MapContainer, TileLayer, Marker, Popup, Polyline, Tooltip, ZoomControl, useMap } from 'react-leaflet';
 import L from 'leaflet';
+import { BASE_BEJA } from '@/config/baseBeja';
 import type { ParagemDetalhe } from '../types/volta';
 import { getNivelPrioridade } from '@/config/niveis';
+import { formatarLocal } from '@/utils/formatarLocal';
 
 // Força o Leaflet a recalcular o tamanho do mapa sempre que o seu contentor
 // muda de dimensão (ex.: painel lateral a abrir/fechar). Sem isto o mapa
@@ -47,6 +49,8 @@ const EnquadrarVolta: React.FC<{ pontos: [number, number][] }> = ({ pontos }) =>
 
   return null;
 };
+
+const PONTO_BASE: [number, number] = [BASE_BEJA.lat, BASE_BEJA.lng];
 
 interface Props {
   // Paragens da volta, já ordenadas pelo backend (campo `ordem`); cada
@@ -95,8 +99,8 @@ const corDaParagem = (paragem: ParagemDetalhe) => {
 
 // Mapa de uma volta já criada: um pino numerado por paragem e o percurso por
 // estrada guardado na volta. Não chama o ORS: o percurso vem do backend, da
-// mesma rota que deu a distância e os tempos. Sem percurso, liga as paragens
-// por uma linha reta tracejada (só indicativa).
+// mesma rota que deu a distância e os tempos. Sem percurso, mostra só os pinos
+// e um aviso: ligá-los em linha reta parecia ser o caminho da volta.
 const MapaPercursoVolta: React.FC<Props> = ({ paragens, percurso }) => {
   // O type guard garante ao TypeScript que, a partir daqui, lat/lng não são
   // null — necessário porque nem todas as paragens têm coordenadas válidas.
@@ -104,6 +108,7 @@ const MapaPercursoVolta: React.FC<Props> = ({ paragens, percurso }) => {
     (p): p is ParagemDetalhe & { lat: number; lng: number } => p.lat !== null && p.lng !== null,
   );
   const pontos: [number, number][] = paragensComCoordenadas.map((p) => [p.lat, p.lng]);
+  const temPercurso = percurso !== null && percurso !== undefined && percurso.length > 1;
 
   if (paragensComCoordenadas.length === 0) {
     return (
@@ -121,7 +126,7 @@ const MapaPercursoVolta: React.FC<Props> = ({ paragens, percurso }) => {
         <TileLayer attribution='&copy; OpenStreetMap' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
         <ZoomControl position="bottomright" />
         <AjustarTamanhoMapa />
-        <EnquadrarVolta pontos={percurso && percurso.length > 1 ? percurso : pontos} />
+        <EnquadrarVolta pontos={temPercurso ? percurso : [PONTO_BASE, ...pontos]} />
 
         {paragensComCoordenadas.map((paragem) => (
           <Marker
@@ -130,7 +135,7 @@ const MapaPercursoVolta: React.FC<Props> = ({ paragens, percurso }) => {
             icon={criarIconeNumerado(paragem.ordem, corDaParagem(paragem))}
           >
             <Popup>
-              <strong>{paragem.localNome ?? paragem.localMorada}</strong>
+              <strong>{formatarLocal(paragem)}</strong>
               {paragem.visitas.map((v) => (
                 <div key={v.visitaId}>{v.utenteNome}</div>
               ))}
@@ -138,15 +143,20 @@ const MapaPercursoVolta: React.FC<Props> = ({ paragens, percurso }) => {
           </Marker>
         ))}
 
-        {percurso && percurso.length > 1 ? (
-          <Polyline positions={percurso} color="#0d6efd" />
-        ) : (
-          pontos.length > 1 && <Polyline positions={pontos} color="#0d6efd" dashArray="6 6" />
-        )}
+        {temPercurso && <Polyline positions={percurso} color="#0d6efd" />}
+
+        {/* A volta parte da Base e regressa a ela: aparece sempre no mapa. */}
+        <CircleMarker
+          center={PONTO_BASE}
+          radius={8}
+          pathOptions={{ color: '#ffffff', weight: 2, fillColor: '#1b4332', fillOpacity: 1 }}
+        >
+          <Tooltip permanent direction="top" offset={[0, -8]}>{BASE_BEJA.nome}</Tooltip>
+        </CircleMarker>
       </MapContainer>
-      {!percurso && pontos.length > 1 && (
+      {!temPercurso && (
         <div className="position-absolute top-0 start-0 m-2 rounded bg-white px-2 py-1 small shadow-sm" role="status" style={{ zIndex: 1000 }}>
-          Percurso por estrada indisponível: linha reta entre paragens, só indicativa.
+          Percurso por estrada ainda por calcular.
         </div>
       )}
     </div>

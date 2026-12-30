@@ -57,6 +57,7 @@ export interface VisitaAgenda {
   viaturaMatricula: string | null;
   localNome: string | null;
   localMorada: string | null;
+  localLocalidade?: string | null;
 }
 
 // Filtros para listar a agenda de visitas (ver getVisitasAgenda).
@@ -141,6 +142,7 @@ export interface ParagemDetalhe {
   ordem: number;
   localNome: string | null;
   localMorada: string;
+  localLocalidade?: string | null;
   lat: number | null;
   lng: number | null;
   distanciaDesdeAnteriorKm?: number | null;

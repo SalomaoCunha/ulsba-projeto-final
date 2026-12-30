@@ -931,17 +931,12 @@ const PainelConstrucaoRota = ({
                       url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
                     />
                     <AjustarVistaPrevia pontos={coordenadasRota} />
-                    {/* Percurso por estrada quando disponível; senão, ligação
-                        tracejada em linha reta entre os pontos. */}
-                    {previsao?.geometria ? (
+                    {/* Só o percurso por estrada; enquanto não existe, ficam os
+                        pontos (o estado aparece no resumo da distância). */}
+                    {previsao?.geometria && (
                       <Polyline
                         positions={previsao.geometria}
                         pathOptions={{ color: '#198754', weight: 3 }}
-                      />
-                    ) : (
-                      <Polyline
-                        positions={coordenadasRota}
-                        pathOptions={{ color: '#198754', weight: 3, dashArray: '6 4' }}
                       />
                     )}
                     <CircleMarker

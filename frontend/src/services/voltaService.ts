@@ -53,6 +53,7 @@ interface VisitaAgendaDTO {
   viatura_matricula: string | null;
   local_nome: string | null;
   local_morada: string | null;
+  local_localidade?: string | null;
 }
 
 // Forma real (snake_case) do resumo calculado de uma volta: durações previstas vs. reais,
@@ -100,6 +101,7 @@ interface ParagemDetalheDTO {
   ordem: number;
   local_nome: string | null;
   local_morada: string;
+  local_localidade?: string | null;
   lat: number | null;
   lng: number | null;
   distancia_desde_anterior_km?: number | null;
@@ -171,6 +173,7 @@ function mapearVoltaDetalhe(dto: VoltaDetalheDTO): VoltaDetalhe {
       ordem: p.ordem,
       localNome: p.local_nome,
       localMorada: p.local_morada,
+      localLocalidade: p.local_localidade ?? null,
       lat: p.lat,
       lng: p.lng,
       distanciaDesdeAnteriorKm: p.distancia_desde_anterior_km ?? null,
@@ -219,6 +222,7 @@ function mapearVisitaAgenda(dto: VisitaAgendaDTO): VisitaAgenda {
     viaturaMatricula: dto.viatura_matricula,
     localNome: dto.local_nome,
     localMorada: dto.local_morada,
+    localLocalidade: dto.local_localidade ?? null,
   };
 }
 
