@@ -90,7 +90,7 @@ test('mapa: estado das visitas, várias prioridades e ponto de referência', asy
   await page.locator('.leaflet-container').click({ position: { x: 400, y: 250 } });
   await expect(page.getByText('Ponto no mapa (', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Usar a Base' }).click();
-  await expect(page.getByText('Base Beja')).toBeVisible();
+  await expect(page.getByText('Hospital de Beja')).toBeVisible();
 });
 
 test('se as visitas não carregarem, o filtro fica desativado com aviso', async ({ page }) => {
