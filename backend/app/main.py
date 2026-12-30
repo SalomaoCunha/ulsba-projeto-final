@@ -1,6 +1,7 @@
 # Ponto de entrada da API: cria a app FastAPI, configura CORS e regista
 # todos os routers (cada um sob o prefixo comum /api/v1).
 import os
+from contextlib import asynccontextmanager
 
 import psycopg
 from fastapi import FastAPI
@@ -10,8 +11,18 @@ from app.db import DATABASE_URL
 from app.routers import (
     auth, equipas, locais, niveis, ocorrencias, relatorios, rotas, utentes, viaturas, voltas, voltas_execucao,
 )
+from app.services.rotas_em_falta import iniciar_em_segundo_plano
 
-app = FastAPI(title="ULSBA — Cuidados Domiciliários API")
+
+@asynccontextmanager
+async def ao_arrancar(_app: FastAPI):
+    # Voltas sem rota por estrada (antigas ou criadas com o ORS em baixo):
+    # preenchidas em segundo plano, sem atrasar o arranque.
+    iniciar_em_segundo_plano(DATABASE_URL)
+    yield
+
+
+app = FastAPI(title="ULSBA — Cuidados Domiciliários API", lifespan=ao_arrancar)
 
 # Origens do frontend permitidas em CORS: as de desenvolvimento local (Vite)
 # estão sempre incluídas; ORIGENS_EXTRA permite acrescentar origens de

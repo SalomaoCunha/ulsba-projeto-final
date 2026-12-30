@@ -1698,6 +1698,7 @@ Agenda identificada de uma equipa num dia: viatura, partida e regresso previstos
 - `ck_volta_intervalo_previsto`: O regresso previsto é posterior à partida prevista.
 - `ck_volta_intervalo_real`: O regresso real não é anterior à partida real.
 - `ck_volta_distancia_estimada`: Distância estimada e método surgem juntos (não se apresentam distâncias sem método, RF32).
+- `ck_volta_distancia_por_estrada`: A distância estimada nunca é `LINHA_RETA` (migração `0013`); sem rota por estrada fica nula.
 - `ck_volta_distancia_real`: Distância real só existe com fonte de medição; nunca se infere (RF32).
 - `ck_volta_confirmada_completa`: Confirmar exige equipa, viatura, horas previstas e quem confirmou (RF50).
 - `ck_volta_cancelada_motivo`: Cancelar exige motivo.

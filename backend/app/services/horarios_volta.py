@@ -461,6 +461,35 @@ def replanear_com_deslocacoes(
     return ajustadas, regresso
 
 
+def horario_cobre_deslocacoes(
+    *,
+    partida: datetime,
+    regresso: datetime,
+    paragens: list[list[VisitaAgendaItem]],
+    tempos_viagem_min: list[int],
+) -> bool:
+    """
+    Diz se o horário previsto atual já deixa tempo para cada deslocação. Se
+    deixar, não há razão para mudar as horas das visitas (podem ter sido
+    acertadas à mão pelo coordenador).
+    """
+    livre = _garantir_tz(partida)
+    for visitas, viagem in zip(paragens, tempos_viagem_min):
+        livre += timedelta(minutes=max(viagem, 0))
+        for v in visitas:
+            if v.estado in ("CANCELADA", "PENDENTE"):
+                continue
+            inicio, fim = _garantir_tz(v.inicio_previsto), _garantir_tz(v.fim_previsto)
+            ja_comecou = v.estado == "CONCLUIDA" or v.inicio_real is not None or v.fim_real is not None
+            if ja_comecou:
+                livre = _garantir_tz(v.fim_real) or fim or livre
+                continue
+            if inicio is None or fim is None or inicio < livre:
+                return False
+            livre = fim
+    return _garantir_tz(regresso) >= livre + timedelta(minutes=max(tempos_viagem_min[-1], 0))
+
+
 def planear_horarios_volta(
     *,
     partida: datetime,
