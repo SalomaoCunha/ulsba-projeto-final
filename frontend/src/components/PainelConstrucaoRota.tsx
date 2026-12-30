@@ -2,14 +2,14 @@ import { BASE_BEJA } from '@/config/baseBeja';
 import { useEffect, useMemo, useState } from 'react';
 import { differenceInCalendarDays, format, parseISO } from 'date-fns';
 import { Dropdown, Form } from 'react-bootstrap';
-import { MapContainer, TileLayer, Polyline, CircleMarker, Tooltip, useMap } from 'react-leaflet';
-import 'leaflet/dist/leaflet.css';
+import MapaPercursoVolta from './MapaPercursoVolta';
 import { criarVolta, preverHorariosVolta } from '../services/voltaService';
 import { viaturaBloqueadaNoDia } from '../services/viaturaService';
 import { getNivelPrioridade } from '../config/niveis';
+import { useNiveisPrioridade } from '../hooks/useNiveisPrioridade';
 import type { Equipa } from '../types/equipa';
 import type { BloqueioViatura, Viatura } from '../types/viatura';
-import type { PrevisaoHorariosVolta, Volta } from '../types/volta';
+import type { ParagemDetalhe, PrevisaoHorariosVolta, Volta } from '../types/volta';
 import type { Utente } from '../types/utente';
 import {
   ajustarHorarioVolta,
@@ -39,9 +39,8 @@ interface Props {
   // Todas as voltas do mês corrente, usadas só para saber o que já está
   // ocupado nesse dia (equipas e viaturas já escaladas).
   voltasDoMes: Volta[];
-  // Chamado depois de a volta ser criada com sucesso no backend, para a
-  // página pai poder recarregar a lista/calendário.
-  onCriada: () => void;
+  // Chamado com o id da volta criada (ainda em rascunho, por confirmar).
+  onCriada: (voltaId: number) => void;
 }
 
 // Resultado do pedido de previsão para uma dada `chave` (seleção + partida).
@@ -121,35 +120,33 @@ function diasSemVisita(ultimaVisita?: string | null): number | null {
   return Math.max(0, differenceInCalendarDays(new Date(), dt));
 }
 
-// Ajusta o enquadramento (zoom/centro) do mini-mapa de pré-visualização da
-// rota sempre que a lista de pontos muda: com 2+ pontos enquadra todos
-// (fitBounds), com 1 só centra nele, e sem nenhum mostra a Base de Beja.
-// Também corre no mount e observa o tamanho do contentor (tal como no
-// MapaLeaflet/MapaPercursoVolta) porque este painel vive dentro de um
-// offcanvas/modal cujo tamanho real só é conhecido depois do primeiro render.
-function AjustarVistaPrevia({ pontos }: { pontos: [number, number][] }) {
-  const map = useMap();
+// Hora escrita à mão ou escolhida no seletor. O valor só é validado ao sair do
+// campo (ou com Enter): a meio de escrever "11:30" o campo passa por "01:00", e
+// validar logo apagava o que se estava a escrever.
+function CampoHora({ valor, rotulo, onConfirmar }: { valor: string; rotulo: string; onConfirmar: (valor: string) => boolean }) {
+  const [texto, setTexto] = useState(valor);
+  // Outra visita empurrou esta: mostra a hora nova.
+  const [valorAplicado, setValorAplicado] = useState(valor);
+  if (valor !== valorAplicado) {
+    setValorAplicado(valor);
+    setTexto(valor);
+  }
 
-  useEffect(() => {
-    const ajustarVista = () => {
-      map.invalidateSize();
-      if (pontos.length >= 2) {
-        map.fitBounds(pontos, { padding: [24, 24] });
-      } else if (pontos.length === 1) {
-        map.setView(pontos[0], 11);
-      } else {
-        map.setView([BASE_BEJA.lat, BASE_BEJA.lng], 9);
-      }
-    };
+  const confirmar = () => {
+    if (texto !== valor && !onConfirmar(texto)) setTexto(valor);
+  };
 
-    ajustarVista();
-    const observer = new ResizeObserver(ajustarVista);
-    observer.observe(map.getContainer());
-
-    return () => observer.disconnect();
-  }, [map, pontos]);
-
-  return null;
+  return (
+    <Form.Control
+      type="time"
+      size="sm"
+      value={texto}
+      aria-label={rotulo}
+      onChange={(evento) => setTexto(evento.target.value)}
+      onBlur={confirmar}
+      onKeyDown={(evento) => { if (evento.key === 'Enter') { evento.preventDefault(); confirmar(); } }}
+    />
+  );
 }
 
 // Formulário guiado (wizard em passos, não em páginas separadas) para
@@ -172,6 +169,7 @@ const PainelConstrucaoRota = ({
   onCriada,
 }: Props) => {
   const diaIso = format(data, 'yyyy-MM-dd');
+  const niveis = useNiveisPrioridade();
   // Voltas desse dia específico que ainda contam como "ocupação" real —
   // uma volta CANCELADA não bloqueia a equipa/viatura para uma nova volta.
   const voltasDesseDia = useMemo(
@@ -411,6 +409,38 @@ const PainelConstrucaoRota = ({
     return [[BASE_BEJA.lat, BASE_BEJA.lng], ...coordsUtentes, [BASE_BEJA.lat, BASE_BEJA.lng]];
   }, [utentesSelecionados]);
 
+  // As mesmas paragens que a volta vai ter: utentes no mesmo sítio partilham uma.
+  const paragensPrevia = useMemo<ParagemDetalhe[]>(() => {
+    const porLocal = new Map<string, ParagemDetalhe>();
+    for (const utente of utentesSelecionados) {
+      const coordenadas = obterCoordenadas(utente);
+      const chave = coordenadas?.join(',') ?? `sem-${utente.id}`;
+      const paragem = porLocal.get(chave) ?? {
+        ordem: porLocal.size + 1,
+        localNome: null,
+        localMorada: utente.ruaNumero,
+        localLocalidade: utente.localidade,
+        lat: coordenadas?.[0] ?? null,
+        lng: coordenadas?.[1] ?? null,
+        visitas: [],
+      };
+      paragem.visitas.push({
+        visitaId: Number(utente.id),
+        utenteId: Number(utente.id),
+        utenteNome: utente.nome,
+        visitaEstado: 'PLANEADA',
+        inicioPrevisto: null,
+        fimPrevisto: null,
+        inicioReal: null,
+        fimReal: null,
+        urgenciaDesignacao: utente.prioridade,
+        urgenciaCor: niveis.find((nivel) => nivel.valor === utente.prioridade)?.corDot ?? null,
+      });
+      porLocal.set(chave, paragem);
+    }
+    return [...porLocal.values()];
+  }, [utentesSelecionados, niveis]);
+
   // Utentes selecionados que não entram na pré-visualização por não terem
   // coordenadas válidas — mostrados como aviso para o utilizador saber que
   // a estimativa de distância/mapa está incompleta.
@@ -511,7 +541,7 @@ const PainelConstrucaoRota = ({
     setAEnviar(true);
     setErroAgendamento(null);
     try {
-      await criarVolta({
+      const { id } = await criarVolta({
         data: diaIso,
         equipaId,
         viaturaId,
@@ -523,21 +553,22 @@ const PainelConstrucaoRota = ({
           ? undefined
           : horariosPrevistos.map(({ utenteId, inicio, fim }) => ({ utenteId, inicio, fim })),
       });
-      onCriada();
+      onCriada(id);
     } catch (erro) {
       console.error('Falha ao criar volta:', erro);
       setErroAgendamento(
         erro instanceof Error
           ? erro.message
-          : 'Não foi possível agendar a volta. Tente novamente.',
+          : 'Não foi possível criar a volta. Tente novamente.',
       );
     } finally {
       setAEnviar(false);
     }
   };
 
-  const editarHorario = (indice: number, campo: 'inicio' | 'fim', valor: string) => {
-    if (temposViagemMin === null) return;
+  // Devolve false se o horário não for possível (o campo volta à hora anterior).
+  const editarHorario = (indice: number, campo: 'inicio' | 'fim', valor: string): boolean => {
+    if (temposViagemMin === null) return false;
     const horarios = ajustarHorarioVolta(
       horariosPrevistos,
       indice,
@@ -553,13 +584,14 @@ const PainelConstrucaoRota = ({
           ? `O horário escolhido é inválido: não deixa tempo para a deslocação ou a visita fica fora de ${previsao.duracaoVisitaMin}–${previsao.duracaoVisitaMax} min.`
           : 'O horário escolhido é inválido ou não deixa tempo suficiente para a deslocação.',
       );
-      return;
+      return false;
     }
 
     setErroHorario(null);
     setResultadoEstrada((atual) =>
       atual?.chave === chaveRota ? { ...atual, horarios } : atual,
     );
+    return true;
   };
 
   return (
@@ -869,22 +901,18 @@ const PainelConstrucaoRota = ({
                             {horario.paragemOrdem}. {utente?.nome ?? `Utente ${horario.utenteId}`}
                           </div>
                           <div className="col-5 col-sm-3">
-                            <Form.Control
-                              type="time"
-                              size="sm"
-                              value={horario.inicio}
-                              aria-label={`Início da visita de ${utente?.nome ?? horario.utenteId}`}
-                              onChange={(evento) => editarHorario(indice, 'inicio', evento.target.value)}
+                            <CampoHora
+                              valor={horario.inicio}
+                              rotulo={`Início da visita de ${utente?.nome ?? horario.utenteId}`}
+                              onConfirmar={(valor) => editarHorario(indice, 'inicio', valor)}
                             />
                           </div>
                           <div className="col-2 col-sm-1 text-center small text-muted">–</div>
                           <div className="col-5 col-sm-3">
-                            <Form.Control
-                              type="time"
-                              size="sm"
-                              value={horario.fim}
-                              aria-label={`Fim da visita de ${utente?.nome ?? horario.utenteId}`}
-                              onChange={(evento) => editarHorario(indice, 'fim', evento.target.value)}
+                            <CampoHora
+                              valor={horario.fim}
+                              rotulo={`Fim da visita de ${utente?.nome ?? horario.utenteId}`}
+                              onConfirmar={(valor) => editarHorario(indice, 'fim', valor)}
                             />
                           </div>
                         </div>
@@ -920,51 +948,15 @@ const PainelConstrucaoRota = ({
 
               {/* 4. Pré-visualização da rota no mapa antes de confirmar */}
               {coordenadasRota.length >= 2 && (
-                <div className="rounded overflow-hidden border" style={{ height: '180px' }}>
-                  <MapContainer
-                    center={[BASE_BEJA.lat, BASE_BEJA.lng]}
-                    zoom={9}
-                    style={{ height: '100%', width: '100%' }}
-                  >
-                    <TileLayer
-                      attribution="&copy; OpenStreetMap"
-                      url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                    />
-                    <AjustarVistaPrevia pontos={coordenadasRota} />
-                    {/* Só o percurso por estrada; enquanto não existe, ficam os
-                        pontos (o estado aparece no resumo da distância). */}
-                    {previsao?.geometria && (
-                      <Polyline
-                        positions={previsao.geometria}
-                        pathOptions={{ color: '#198754', weight: 3 }}
-                      />
-                    )}
-                    <CircleMarker
-                      center={[BASE_BEJA.lat, BASE_BEJA.lng]}
-                      radius={7}
-                      pathOptions={{ color: '#0d6efd', fillColor: '#0d6efd', fillOpacity: 0.9 }}
-                    >
-                      <Tooltip permanent>{BASE_BEJA.nome} (Partida/Regresso)</Tooltip>
-                    </CircleMarker>
-                    {utentesSelecionados.map((u, idx) =>
-                      u.lat !== null &&
-                      u.lat !== undefined &&
-                      u.lng !== null &&
-                      u.lng !== undefined &&
-                      obterCoordenadas(u) !== null ? (
-                        <CircleMarker
-                          key={u.id}
-                          center={[u.lat, u.lng]}
-                          radius={6}
-                          pathOptions={{ color: '#198754', fillColor: '#198754', fillOpacity: 0.85 }}
-                        >
-                          <Tooltip>
-                            {idx + 1}. {u.nome} ({u.localidade ?? '—'})
-                          </Tooltip>
-                        </CircleMarker>
-                      ) : null,
-                    )}
-                  </MapContainer>
+                <div className="rounded overflow-hidden border">
+                  {/* O mesmo mapa do detalhe da volta. Enquanto a rota não
+                      existe ficam só os pontos (o estado está mais acima). */}
+                  <MapaPercursoVolta
+                    paragens={paragensPrevia}
+                    percurso={previsao?.geometria ?? null}
+                    altura="220px"
+                    avisoSemPercurso={null}
+                  />
                 </div>
               )}
             </div>
@@ -983,7 +975,7 @@ const PainelConstrucaoRota = ({
         }
         onClick={submeter}
       >
-        {aEnviar ? 'A agendar volta...' : 'Confirmar e agendar volta'}
+        {aEnviar ? 'A criar volta...' : 'Criar volta'}
       </button>
       {erroAgendamento && (
         <div className="alert alert-danger small mt-2 mb-0" role="alert">

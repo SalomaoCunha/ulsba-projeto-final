@@ -1,4 +1,4 @@
-import type { Utente } from '../types/utente';
+import type { Utente, VisitaMarcada } from '../types/utente';
 import { apiFetch } from './apiClient';
 
 // Forma real da resposta da API (snake_case). Situação clínica e notas já
@@ -9,6 +9,8 @@ interface UtenteDTO {
   numero_utente: string;
   nome: string;
   estado: string;
+  genero: string;
+  idade: number;
   data_nascimento: string;
   ultima_visita: string | null;
   contacto_telefonico: string | null;
@@ -23,9 +25,19 @@ interface UtenteDTO {
   cuidador_principal_nome: string | null;
   situacao_clinica: string | null;
   notas: string | null;
+  data_referenciacao?: string | null;
+  data_triagem?: string | null;
+  data_admissao?: string | null;
   lat: number | null;
   lng: number | null;
 }
+
+const LABEL_GENERO: Record<string, string> = {
+  FEMININO: 'Feminino',
+  MASCULINO: 'Masculino',
+  OUTRO: 'Outro',
+  NAO_INDICADO: 'Não indicado',
+};
 
 // O histórico de prioridade/complexidade continua por implementar no
 // backend — ficam com valores vazios até existirem esses endpoints.
@@ -34,6 +46,8 @@ function mapearUtente(dto: UtenteDTO): Utente {
     id: dto.utente_id,
     numeroUtente: dto.numero_utente,
     nome: dto.nome,
+    genero: LABEL_GENERO[dto.genero] ?? 'Não indicado',
+    idade: dto.idade ?? null,
     dataNascimento: dto.data_nascimento,
     ultimaVisita: dto.ultima_visita ?? '',
     telefone: dto.contacto_telefonico ?? '',
@@ -56,6 +70,9 @@ function mapearUtente(dto: UtenteDTO): Utente {
     complexidade: (dto.complexidade_designacao ?? '') as Utente['complexidade'],
     historicoComplexidade: [],
     estado: dto.estado === 'ATIVO' ? 'Ativo' : dto.estado === 'REFERENCIADO' ? 'Referenciado' : 'Inativo',
+    dataReferenciacao: dto.data_referenciacao ?? null,
+    dataTriagem: dto.data_triagem ?? null,
+    dataAdmissao: dto.data_admissao ?? null,
   };
 }
 
@@ -66,7 +83,9 @@ export async function getUtentes(opcoes: { incluirInativos?: boolean } = {}): Pr
   return dtos.map(mapearUtente);
 }
 
-// Obtém a ficha completa de um utente pelo id.
+// Obtém a ficha completa de um utente pelo id. O servidor regista quem a abriu
+// (RNF04), por isso chama-se sempre que alguém abre uma ficha, mesmo que os
+// dados já tenham vindo na lista.
 export async function getUtenteById(id: string): Promise<Utente> {
   const dto = await apiFetch<UtenteDTO>(`/utentes/${id}`);
   return mapearUtente(dto);
@@ -183,10 +202,16 @@ export async function ativarUtente(utenteId: Utente['id'], motivo: string): Prom
 }
 
 // Inativa um utente (ex.: óbito, alta, transferência), registando o motivo no histórico.
-export async function inativarUtente(utenteId: Utente['id'], motivo: string): Promise<Utente> {
+// `cancelarVisitas` tem de ir a true quando há visitas marcadas (ver getVisitasMarcadas).
+export async function inativarUtente(utenteId: Utente['id'], motivo: string, cancelarVisitas = false): Promise<Utente> {
   const dto = await apiFetch<UtenteDTO>(`/utentes/${utenteId}/inativar`, {
     method: 'PUT',
-    body: JSON.stringify({ motivo }),
+    body: JSON.stringify({ motivo, cancelar_visitas: cancelarVisitas }),
   });
   return mapearUtente(dto);
+}
+
+// Visitas ainda por fazer do utente, de hoje em diante.
+export function getVisitasMarcadas(utenteId: Utente['id']): Promise<VisitaMarcada[]> {
+  return apiFetch<VisitaMarcada[]>(`/utentes/${utenteId}/visitas-marcadas`);
 }

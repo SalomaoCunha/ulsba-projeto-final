@@ -1,14 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import { Modal, Button, Form } from 'react-bootstrap';
-import type { TipoLocal, Utente } from '../types/utente';
+import type { TipoLocal, Utente, VisitaMarcada } from '../types/utente';
 import { NIVEIS_PRIORIDADE, NIVEIS_COMPLEXIDADE } from '@/config/niveis';
 import type { PrioridadeValor, ComplexidadeValor } from '@/config/niveis';
-import { alterarPrioridade, alterarComplexidade, alterarEquipaResponsavel, updateUtente, getUtenteById, ativarUtente, inativarUtente } from '../services/utenteService';
+import { alterarPrioridade, alterarComplexidade, alterarEquipaResponsavel, updateUtente, getUtenteById, ativarUtente, getVisitasMarcadas, inativarUtente } from '../services/utenteService';
 import { getNiveisUrgencia, getNiveisComplexidade } from '../services/nivelService';
 import { getEquipas } from '../services/equipaService';
 import { getUtilizadorAtual } from '../services/authService';
 import type { NivelUrgenciaDTO, NivelComplexidadeDTO } from '../types/nivel';
 import type { Equipa } from '../types/equipa';
+import { formatarData } from '../utils/formatarData';
+import { mensagemErro } from '../utils/mensagemErro';
 
 interface Props {
   // Utente a editar (fonte da verdade para inicializar o rascunho local).
@@ -31,9 +33,9 @@ const TIPOS_LOCAL: TipoLocal[] = ['Domicílio', 'Lar', 'Unidade de Saúde'];
 // relevantes, não apenas dados de contacto. Inclui ainda a transição de
 // estado (ativar/inativar o utente), com motivo obrigatório.
 const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar }) => {
-  // Inicializa já com a prop `utente` — o componente é remontado (via `key`
-  // no DashboardPage/UtentesPage) sempre que o utente a editar muda, por
-  // isso não precisamos de useEffect para "sincronizar" isto.
+  // Inicializa já com a prop `utente`: o DashboardPage e a UtentesPage só
+  // montam o componente enquanto o modal está aberto, por isso cada abertura
+  // começa com os dados guardados.
   const [rascunho, setRascunho] = useState<Utente | null>(utente);
   // Motivo da alteração de prioridade (obrigatório pela regra RF10 — ver `validar`).
   const [motivo, setMotivo] = useState('');
@@ -56,6 +58,9 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
   const [motivoTransicao, setMotivoTransicao] = useState('');
   const [aTransitar, setATransitar] = useState(false);
   const [erroTransicao, setErroTransicao] = useState<string | null>(null);
+  // Visitas ainda por fazer: null enquanto não se sabe. Quem desativa o utente
+  // tem de saber que são canceladas.
+  const [visitasMarcadas, setVisitasMarcadas] = useState<VisitaMarcada[] | null>(null);
 
   // Carrega os dados de referência (equipas, níveis, perfil do utilizador)
   // uma única vez quando o modal monta — não depende de `utente`, por isso
@@ -89,6 +94,16 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
     return lista;
   };
 
+  const pedirInativacao = () => {
+    setModoTransicaoEstado('inativar');
+    setErroTransicao(null);
+    setVisitasMarcadas(null);
+    getVisitasMarcadas(utente.id)
+      .then(setVisitasMarcadas)
+      .catch((erro) => setErroTransicao(mensagemErro(erro, 'Não foi possível verificar as visitas marcadas.')));
+  };
+  const temVisitasMarcadas = modoTransicaoEstado === 'inativar' && !!visitasMarcadas?.length;
+
   // Confirma a ativação/inativação do utente (fluxo separado do "Guardar"
   // principal, com o seu próprio motivo obrigatório e endpoint dedicado).
   const confirmarTransicaoEstado = async () => {
@@ -101,7 +116,7 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
     try {
       const atualizado = modoTransicaoEstado === 'ativar'
         ? await ativarUtente(utente.id, motivoTransicao)
-        : await inativarUtente(utente.id, motivoTransicao);
+        : await inativarUtente(utente.id, motivoTransicao, temVisitasMarcadas);
       setRascunho(atualizado);
       setModoTransicaoEstado(null);
       setMotivoTransicao('');
@@ -166,7 +181,7 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
       onGuardar(utenteFinal);
     } catch (erro) {
       console.error('Falha ao guardar utente:', erro);
-      setErros(['Não foi possível guardar as alterações. Tenta novamente.']);
+      setErros([mensagemErro(erro, 'Não foi possível guardar as alterações. Tente novamente.')]);
     } finally {
       setAGuardar(false);
     }
@@ -203,7 +218,7 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
             <Button
               size="sm"
               variant="outline-danger"
-              onClick={() => { setModoTransicaoEstado('inativar'); setErroTransicao(null); }}
+              onClick={pedirInativacao}
             >
               Desativar
             </Button>
@@ -212,10 +227,24 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
 
         {modoTransicaoEstado && (
           <div className="border rounded p-2 mb-3">
-            <Form.Label className="small fw-medium">
+            {temVisitasMarcadas && (
+              <div className="alert alert-warning small py-2" role="alert">
+                <strong>Este utente tem visitas marcadas.</strong> Ao desativar, são canceladas:
+                <ul className="mb-0 ps-3">
+                  {visitasMarcadas?.map((visita) => (
+                    <li key={visita.visita_id}>
+                      {formatarData(visita.data)}, Volta #{visita.volta_id}
+                      {visita.unica_da_volta && ' (só tem esta visita: a volta também é cancelada)'}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <Form.Label className="small fw-medium" htmlFor="motivo-transicao">
               Motivo para {modoTransicaoEstado === 'ativar' ? 'ativar' : 'desativar'} o utente
             </Form.Label>
             <Form.Control
+              id="motivo-transicao"
               as="textarea"
               rows={2}
               value={motivoTransicao}
@@ -230,17 +259,22 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
                 onClick={() => { setModoTransicaoEstado(null); setMotivoTransicao(''); setErroTransicao(null); }}
                 disabled={aTransitar}
               >
-                Cancelar
+                Voltar atrás
               </Button>
-              <Button size="sm" variant="primary" onClick={confirmarTransicaoEstado} disabled={aTransitar}>
-                {aTransitar ? 'A guardar...' : 'Confirmar'}
+              <Button
+                size="sm"
+                variant={temVisitasMarcadas ? 'danger' : 'primary'}
+                onClick={confirmarTransicaoEstado}
+                disabled={aTransitar || (modoTransicaoEstado === 'inativar' && visitasMarcadas === null)}
+              >
+                {aTransitar ? 'A guardar...' : temVisitasMarcadas ? 'Cancelar visitas e desativar' : 'Confirmar'}
               </Button>
             </div>
           </div>
         )}
 
         <Form>
-          <Form.Group className="mb-3">
+          <Form.Group className="mb-3" controlId="editar-nome">
             <Form.Label>Nome</Form.Label>
             <Form.Control
               value={rascunho.nome}
@@ -248,7 +282,7 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
             />
           </Form.Group>
 
-          <Form.Group className="mb-3">
+          <Form.Group className="mb-3" controlId="editar-telefone">
             <Form.Label>Telefone</Form.Label>
             <Form.Control
               value={rascunho.telefone}
@@ -258,7 +292,7 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
 
           <hr />
 
-          <Form.Group className="mb-3">
+          <Form.Group className="mb-3" controlId="editar-tipo-local">
             <Form.Label>Tipo de Local</Form.Label>
             <Form.Select value={rascunho.tipoLocal} disabled>
               {TIPOS_LOCAL.map((tipo) => (
@@ -268,38 +302,38 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
           </Form.Group>
 
           {rascunho.tipoLocal !== 'Domicílio' && (
-            <Form.Group className="mb-3">
+            <Form.Group className="mb-3" controlId="editar-instituicao">
               <Form.Label>Nome da Instituição</Form.Label>
               <Form.Control value={rascunho.nomeInstituicao ?? ''} disabled />
             </Form.Group>
           )}
 
-          <Form.Group className="mb-3">
+          <Form.Group className="mb-3" controlId="editar-rua">
             <Form.Label>Rua e Número</Form.Label>
             <Form.Control value={rascunho.ruaNumero} disabled />
           </Form.Group>
 
-          <Form.Group className="mb-3">
+          <Form.Group className="mb-3" controlId="editar-codigo-postal">
             <Form.Label>Código Postal</Form.Label>
             <Form.Control value={rascunho.codigoPostal} disabled />
           </Form.Group>
 
-          <Form.Group className="mb-3">
+          <Form.Group className="mb-3" controlId="editar-localidade">
             <Form.Label>Localidade</Form.Label>
             <Form.Control value={rascunho.localidade} disabled />
           </Form.Group>
 
-          <Form.Group className="mb-3">
+          <Form.Group className="mb-3" controlId="editar-concelho">
             <Form.Label>Concelho</Form.Label>
             <Form.Control value={rascunho.concelho} disabled />
           </Form.Group>
 
-          <Form.Group className="mb-3">
+          <Form.Group className="mb-3" controlId="editar-cuidador">
             <Form.Label>Cuidador Principal</Form.Label>
             <Form.Control value={rascunho.cuidadorPrincipal} disabled />
           </Form.Group>
 
-          <Form.Group className="mb-3">
+          <Form.Group className="mb-3" controlId="editar-situacao">
             <Form.Label>Situação Clínica</Form.Label>
             <Form.Control
               as="textarea"
@@ -309,7 +343,7 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
             />
           </Form.Group>
 
-          <Form.Group className="mb-3">
+          <Form.Group className="mb-3" controlId="editar-notas">
             <Form.Label>Notas</Form.Label>
             <Form.Control
               value={rascunho.notas}
@@ -319,7 +353,7 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
 
           <hr />
 
-          <Form.Group className="mb-3">
+          <Form.Group className="mb-3" controlId="editar-equipa">
             <Form.Label>Equipa Responsável</Form.Label>
             {podeEditarEquipa ? (
               <Form.Select
@@ -339,7 +373,7 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
             )}
           </Form.Group>
 
-          <Form.Group className="mb-3">
+          <Form.Group className="mb-3" controlId="editar-complexidade">
             <Form.Label>Complexidade</Form.Label>
             <Form.Select
               value={rascunho.complexidade}
@@ -352,7 +386,7 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
             </Form.Select>
           </Form.Group>
 
-          <Form.Group className="mb-3">
+          <Form.Group className="mb-3" controlId="editar-prioridade">
             <Form.Label>Prioridade</Form.Label>
             <Form.Select
               value={rascunho.prioridade}
@@ -366,7 +400,7 @@ const EditarUtenteModal: React.FC<Props> = ({ utente, show, onHide, onGuardar })
           </Form.Group>
 
           {prioridadeMudou && (
-            <Form.Group className="mb-3">
+            <Form.Group className="mb-3" controlId="editar-motivo-prioridade">
               <Form.Label>Motivo da Alteração de Prioridade</Form.Label>
               <Form.Control
                 as="textarea"

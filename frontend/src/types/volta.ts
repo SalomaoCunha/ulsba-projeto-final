@@ -83,6 +83,14 @@ export interface VoltaCriar {
   horariosVisitas?: HorarioVisitaVoltaCriar[];
 }
 
+// Novos dados de uma volta ainda por começar (ver reagendarVolta).
+export interface VoltaReagendar {
+  data: string;
+  horaPartida: string;
+  equipaId: number;
+  viaturaId: number;
+}
+
 export interface HorarioVisitaVoltaCriar {
   utenteId: number;
   inicio: string;
@@ -169,6 +177,7 @@ export interface ResumoVolta {
 // Detalhe completo de uma volta: inclui as paragens com as respetivas visitas e,
 // quando disponível, o resumo calculado (resumo é opcional porque pode não vir da API).
 export interface VoltaDetalhe extends Volta {
+  motivoCancelamento: string | null;
   distanciaEstimadaKm: number | null;
   distanciaRealKm: number | null;
   paragens: ParagemDetalhe[];

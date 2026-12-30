@@ -85,18 +85,22 @@ const ObservarPopup: React.FC<{ onMudar: (aberto: boolean) => void }> = ({ onMud
   return null;
 };
 
-// Quando os filtros mudam o conjunto de utentes, enquadra-os no mapa: filtrar
-// por um concelho longe de Beja deixaria o ecrã vazio. A vista inicial mantém-se.
+// Enquadra todos os utentes ao abrir o mapa (vão de Beja a Barrancos: com um zoom
+// fixo só se via uma parte) e sempre que os filtros mudam o conjunto.
 const EnquadrarUtentes: React.FC<{ utentes: UtenteNoMapa[]; ativo: boolean; obterMargem: () => [number, number] }> = ({ utentes, ativo, obterMargem }) => {
   const map = useMap();
   const ultimaChave = useRef<string | null>(null);
 
   useEffect(() => {
     const chave = utentes.map((utente) => utente.id).join(',');
-    const mudou = ultimaChave.current !== null && ultimaChave.current !== chave;
+    if (!ativo || utentes.length === 0) return;
+    const primeiraVez = ultimaChave.current === null;
+    const mudou = ultimaChave.current !== chave;
     ultimaChave.current = chave;
-    if (mudou && ativo && utentes.length > 0) {
-      map.fitBounds(L.latLngBounds(utentes.map((utente) => [utente.lat, utente.lng])), { paddingTopLeft: obterMargem(), paddingBottomRight: [40, 40], maxZoom: 13 });
+    if (mudou) {
+      map.fitBounds(L.latLngBounds(utentes.map((utente) => [utente.lat, utente.lng])), {
+        paddingTopLeft: obterMargem(), paddingBottomRight: [40, 40], maxZoom: 13, animate: !primeiraVez,
+      });
     }
   }, [ativo, map, obterMargem, utentes]);
 
@@ -239,11 +243,10 @@ const MapaLeaflet: React.FC<Props> = ({
       {mostrarLegenda && (
         <div
           ref={legendaRef}
-          className={`position-absolute bg-white p-3 rounded shadow-sm border d-none d-sm-block ${popupAberto ? 'invisible' : ''}`}
-          style={{ top: '16px', left: '16px', zIndex: 1000, width: '185px', opacity: 0.95 }}
+          className={`mapa-legenda bg-white rounded shadow-sm border ${popupAberto ? 'invisible' : ''} ${modoEdicao || aEscolherReferencia ? 'd-none d-sm-block' : ''}`}
         >
           <h6 className="fw-bold text-dark mb-2 small">Legenda</h6>
-          <div className="d-flex flex-column gap-2 small mb-2">
+          <div className="mapa-legenda-itens small">
             {niveis.map((nivel) => (
               <div key={nivel.valor} className="d-flex align-items-center gap-2">
                 <span

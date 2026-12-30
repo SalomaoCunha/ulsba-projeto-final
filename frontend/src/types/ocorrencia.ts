@@ -12,4 +12,14 @@ export interface Ocorrencia {
   minutosAtraso: number | null;
   criadaEm: string;
   autorNome: string;
+  // Textos anteriores às correções (RF45), do mais recente para o mais antigo.
+  versoesAnteriores: VersaoOcorrencia[];
+}
+
+export interface VersaoOcorrencia {
+  id: number;
+  texto: string;
+  minutosAtraso: number | null;
+  criadaEm: string;
+  autorNome: string;
 }

@@ -1,6 +1,9 @@
 import { useState, useEffect } from 'react';
+import { flushSync } from 'react-dom';
 import { useParams, useNavigate } from 'react-router-dom';
+import type { Ocorrencia } from '../types/ocorrencia';
 import type { VoltaDetalhe, VisitaDetalhe } from '../types/volta';
+import { getOcorrencias } from '../services/ocorrenciaService';
 import {
   getVoltaDetalhe,
   registarHorariosReaisVisita,
@@ -11,6 +14,7 @@ import {
   confirmarVolta,
   concluirVolta,
   cancelarVisita,
+  cancelarVolta,
 } from '../services/voltaService';
 import { LABEL_ESTADO_VOLTA, COR_ESTADO_VOLTA } from '../config/estadoVolta';
 import { LABEL_ESTADO_VISITA, COR_ESTADO_VISITA } from '../config/estadoVisita';
@@ -19,16 +23,23 @@ import MapaPercursoVolta from '../components/MapaPercursoVolta';
 import ModalConfirmacao from '../components/ModalConfirmacao';
 import ModalPrevisaoHorarios from '../components/ModalPrevisaoHorarios';
 import ModalAjustarRegresso from '../components/ModalAjustarRegresso';
+import ModalReagendarVolta from '../components/ModalReagendarVolta';
+import FolhaVolta from '../components/FolhaVolta';
+import ErroCarregamento from '../components/ErroCarregamento';
 import OcorrenciasVisita from '../components/OcorrenciasVisita';
 import { formatarHora } from '../utils/formatarHora';
 import { erroLimite, maisCedo, maisTarde, type LimiteHora } from '../utils/limitesHorariosReais';
 import { formatarLocal } from '@/utils/formatarLocal';
+import { capitalizar } from '../utils/capitalizar';
+import { corDoTexto, tomClaro } from '../utils/corDoTexto';
+import { mensagemErro as mensagemErroDe } from '../utils/mensagemErro';
 
 // Uma visita da volta "achatada" (deixa de estar agrupada por paragem) e
 // enriquecida com a informação da paragem a que pertence — usada para
 // construir a lista plana de visitas mostrada na coluna 1.
 interface VisitaComLocal extends VisitaDetalhe {
-  paragemOrdem: number;
+  // Posição da paragem na volta, a mesma do marcador no mapa.
+  paragemNumero: number;
   localNome: string | null;
   localMorada: string;
   localLocalidade?: string | null;
@@ -83,6 +94,8 @@ const VoltaDetalhePage = () => {
   const [volta, setVolta] = useState<VoltaDetalhe | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [erroCarregarVolta, setErroCarregarVolta] = useState<string | null>(null);
+  // Muda para repetir o pedido (botão "Tentar novamente").
+  const [tentativa, setTentativa] = useState(0);
   const [visitaSelecionadaId, setVisitaSelecionadaId] = useState<number | null>(null);
 
   // Inputs de horários reais da volta
@@ -105,6 +118,16 @@ const VoltaDetalhePage = () => {
   const [visitaParaCancelar, setVisitaParaCancelar] = useState<VisitaComLocal | null>(null);
   const [motivoCancelamento, setMotivoCancelamento] = useState('');
   const [aCancelarVisita, setACancelarVisita] = useState(false);
+
+  // Cancelar a volta inteira (exige motivo) e reagendá-la.
+  const [cancelarVoltaAberto, setCancelarVoltaAberto] = useState(false);
+  const [motivoVolta, setMotivoVolta] = useState('');
+  const [aCancelarVolta, setACancelarVolta] = useState(false);
+  const [reagendarAberto, setReagendarAberto] = useState(false);
+
+  // Ocorrências da volta e das visitas, para a folha impressa.
+  const [ocorrenciasFolha, setOcorrenciasFolha] = useState<Ocorrencia[]>([]);
+  const [aPrepararFolha, setAPrepararFolha] = useState(false);
 
   // Modal para retirar visitas quando o regresso a Beja fica comprometido.
   const [ajustarRegressoAberto, setAjustarRegressoAberto] = useState(false);
@@ -137,16 +160,16 @@ const VoltaDetalhePage = () => {
     return () => {
       cancelado = true;
     };
-  }, [id]);
+  }, [id, tentativa]);
 
   // "Achata" a estrutura paragens → visitas numa lista única de visitas, cada
   // uma já com a informação da sua paragem anexada — mais simples de percorrer
   // na coluna 1 (lista) e para encontrar a visita selecionada.
   const visitas: VisitaComLocal[] = volta
-    ? volta.paragens.flatMap((paragem) =>
+    ? volta.paragens.flatMap((paragem, indice) =>
         paragem.visitas.map((visita) => ({
           ...visita,
-          paragemOrdem: paragem.ordem,
+          paragemNumero: indice + 1,
           localNome: paragem.localNome,
           localMorada: paragem.localMorada,
           localLocalidade: paragem.localLocalidade,
@@ -340,6 +363,42 @@ const VoltaDetalhePage = () => {
     }
   };
 
+  const handleCancelarVolta = async () => {
+    if (!volta || !motivoVolta.trim()) return;
+    setMensagemErro(null);
+    setMensagemSucesso(null);
+    setACancelarVolta(true);
+    try {
+      setVolta(await cancelarVolta(volta.id, motivoVolta.trim()));
+      setMensagemSucesso('Volta cancelada.');
+      setMotivoVolta('');
+    } catch (erro) {
+      setMensagemErro(mensagemErroDe(erro, 'Não foi possível cancelar a volta.'));
+    } finally {
+      setACancelarVolta(false);
+      setCancelarVoltaAberto(false);
+    }
+  };
+
+  // Pede as ocorrências na altura (podem ter sido registadas entretanto) e só
+  // depois abre a janela de impressão, já com a folha completa no ecrã.
+  const handleImprimir = async () => {
+    if (!volta) return;
+    setMensagemErro(null);
+    setAPrepararFolha(true);
+    try {
+      const ocorrencias = await getOcorrencias({ voltaId: volta.id, incluirVisitas: true });
+      flushSync(() => {
+        setOcorrenciasFolha(ocorrencias);
+        setAPrepararFolha(false);
+      });
+      window.print();
+    } catch (erro) {
+      setAPrepararFolha(false);
+      setMensagemErro(mensagemErroDe(erro, 'Não foi possível preparar a impressão.'));
+    }
+  };
+
   // Cancela a visita selecionada no modal de confirmação. O motivo é
   // obrigatório (RF29) — o próprio botão de confirmar no modal fica
   // desativado enquanto o campo de motivo estiver vazio (ver
@@ -369,9 +428,15 @@ const VoltaDetalhePage = () => {
 
   if (erroCarregarVolta) {
     return (
-      <div className="alert alert-danger m-3">
-        Não foi possível carregar a volta: {erroCarregarVolta}
-      </div>
+      <ErroCarregamento
+        titulo="Não foi possível carregar a volta."
+        detalhe={erroCarregarVolta}
+        onTentarNovamente={() => {
+          setCarregando(true);
+          setErroCarregarVolta(null);
+          setTentativa((atual) => atual + 1);
+        }}
+      />
     );
   }
 
@@ -380,6 +445,9 @@ const VoltaDetalhePage = () => {
   }
 
   const resumo = volta.resumo;
+  const temVisitasIniciadas = visitasAtivas.some((v) => v.visitaEstado === 'EM_CURSO' || v.visitaEstado === 'CONCLUIDA');
+  const podeReagendar = ['RASCUNHO', 'CONFIRMADA'].includes(volta.estado) && !volta.partidaReal && !temVisitasIniciadas;
+  const podeCancelar = ['RASCUNHO', 'CONFIRMADA', 'EM_CURSO'].includes(volta.estado) && !temVisitasIniciadas;
   // Mostra a distância mais fiável disponível, por ordem de preferência:
   // real (registada) > estimada (planeamento) > soma das distâncias entre
   // paragens (cálculo de recurso), ou null se nenhuma estiver disponível.
@@ -397,7 +465,9 @@ const VoltaDetalhePage = () => {
   );
 
   return (
-    <div className="h-100 d-flex flex-column align-items-center overflow-auto py-2 py-md-3">
+    <>
+    <FolhaVolta volta={volta} ocorrencias={ocorrenciasFolha} />
+    <div className="h-100 d-flex flex-column align-items-center overflow-auto py-2 py-md-3 d-print-none">
       <div className="card shadow border-0 w-100 ulsba-volta-caixa">
         {/* Cabeçalho */}
         <div className="card-header bg-white border-bottom p-3">
@@ -415,20 +485,10 @@ const VoltaDetalhePage = () => {
             </div>
 
             <div className="d-flex align-items-center gap-2 flex-shrink-0">
-              {/* Confirmar é planeamento; concluir não cria horários reais. */}
-              {volta.estado === 'RASCUNHO' && (
-                <button
-                  className="btn btn-sm btn-primary d-print-none"
-                  onClick={handleConfirmarVolta}
-                  disabled={aAtualizarEstado}
-                >
-                  <i className="bi bi-check2-square"></i>
-                  <span className="d-none d-sm-inline"> {aAtualizarEstado ? 'A confirmar...' : 'Confirmar volta'}</span>
-                </button>
-              )}
               {volta.podeConcluir && (
                 <button
-                  className="btn btn-sm btn-success d-print-none"
+                  className="btn btn-sm btn-success"
+                  aria-label="Marcar volta como feita"
                   onClick={handleConcluirVolta}
                   disabled={aAtualizarEstado}
                   title="Conclui a volta apenas depois de registar os horários reais das visitas ou cancelar as não realizadas"
@@ -437,14 +497,27 @@ const VoltaDetalhePage = () => {
                   <span className="d-none d-sm-inline"> {aAtualizarEstado ? 'A concluir...' : 'Marcar como feita'}</span>
                 </button>
               )}
-              <button className="btn btn-sm btn-outline-secondary d-print-none" onClick={() => window.print()}>
-                <i className="bi bi-printer"></i>
-                <span className="d-none d-sm-inline"> Imprimir relatório</span>
+              {podeReagendar && (
+                <button className="btn btn-sm btn-outline-secondary" aria-label="Reagendar volta" title="Reagendar volta" onClick={() => setReagendarAberto(true)}>
+                  <i className="bi bi-calendar2-week" aria-hidden="true"></i>
+                  <span className="d-none d-lg-inline"> Reagendar</span>
+                </button>
+              )}
+              {podeCancelar && (
+                <button className="btn btn-sm btn-outline-danger" aria-label="Cancelar volta" title="Cancelar volta" onClick={() => setCancelarVoltaAberto(true)}>
+                  <i className="bi bi-calendar2-x" aria-hidden="true"></i>
+                  <span className="d-none d-lg-inline"> Cancelar volta</span>
+                </button>
+              )}
+              <button className="btn btn-sm btn-outline-secondary" aria-label="Imprimir relatório" title="Imprimir relatório" onClick={handleImprimir} disabled={aPrepararFolha}>
+                <i className="bi bi-printer" aria-hidden="true"></i>
+                <span className="d-none d-lg-inline"> {aPrepararFolha ? 'A preparar...' : 'Imprimir'}</span>
               </button>
               <button
-                className="btn btn-sm btn-light rounded-circle d-flex align-items-center justify-content-center d-print-none"
+                className="btn btn-sm btn-light rounded-circle d-flex align-items-center justify-content-center"
                 style={{ width: '32px', height: '32px' }}
                 title="Voltar ao calendário"
+                aria-label="Voltar ao calendário"
                 onClick={() => navigate('/agenda')}
               >
                 <i className="bi bi-x-lg"></i>
@@ -452,9 +525,28 @@ const VoltaDetalhePage = () => {
             </div>
           </div>
 
-          <p className="text-muted small mb-3 text-capitalize">
-            {new Date(volta.data).toLocaleDateString('pt-PT', { weekday: 'long', day: 'numeric', month: 'long' })}
+          <p className="text-muted small mb-3">
+            {capitalizar(new Date(volta.data).toLocaleDateString('pt-PT', { weekday: 'long', day: 'numeric', month: 'long' }))}
           </p>
+
+          {/* Uma volta nova nasce em rascunho: o passo seguinte tem de se ver logo. */}
+          {volta.estado === 'RASCUNHO' && (
+            <div className="alert alert-primary d-flex flex-wrap align-items-center justify-content-between gap-2 py-2 px-3 mb-3">
+              <span className="small">
+                <strong>Volta em rascunho.</strong> Reveja as visitas e confirme para ficar agendada.
+              </span>
+              <button type="button" className="btn btn-primary" onClick={handleConfirmarVolta} disabled={aAtualizarEstado}>
+                <i className="bi bi-check2-square me-1" aria-hidden="true"></i>
+                {aAtualizarEstado ? 'A confirmar...' : 'Confirmar volta'}
+              </button>
+            </div>
+          )}
+
+          {volta.estado === 'CANCELADA' && volta.motivoCancelamento && (
+            <div className="alert alert-secondary py-2 px-3 small mb-3">
+              <strong>Volta cancelada:</strong> {volta.motivoCancelamento}
+            </div>
+          )}
 
           {/* Aviso de regresso a Beja (aviso, não bloqueio) */}
           {resumo?.comprometeRegressoBeja && resumo.avisoRegressoBeja && (
@@ -466,7 +558,7 @@ const VoltaDetalhePage = () => {
               {['RASCUNHO', 'CONFIRMADA', 'EM_CURSO'].includes(volta.estado) && (
                 <button
                   type="button"
-                  className="btn btn-warning btn-sm flex-shrink-0 d-print-none"
+                  className="btn btn-warning btn-sm flex-shrink-0"
                   onClick={() => setAjustarRegressoAberto(true)}
                 >
                   <i className="bi bi-sliders me-1"></i>
@@ -488,7 +580,7 @@ const VoltaDetalhePage = () => {
               {['CONFIRMADA', 'EM_CURSO'].includes(volta.estado) && (
                 <button
                   type="button"
-                  className="btn btn-warning btn-sm flex-shrink-0 d-print-none"
+                  className="btn btn-warning btn-sm flex-shrink-0"
                   onClick={() => setAjustarRegressoAberto(true)}
                 >
                   <i className="bi bi-sliders me-1"></i>
@@ -514,16 +606,16 @@ const VoltaDetalhePage = () => {
           )}
 
           {mensagemErro && (
-            <div className="alert alert-danger py-2 px-3 small mb-3 d-flex justify-content-between align-items-center">
+            <div className="alert alert-danger py-2 px-3 small mb-3 d-flex justify-content-between align-items-center" role="alert">
               <span>{mensagemErro}</span>
-              <button type="button" className="btn-close btn-sm" onClick={() => setMensagemErro(null)} />
+              <button type="button" className="btn-close btn-sm" aria-label="Fechar" onClick={() => setMensagemErro(null)} />
             </div>
           )}
 
           {mensagemSucesso && (
-            <div className="alert alert-success py-2 px-3 small mb-3 d-flex justify-content-between align-items-center">
+            <div className="alert alert-success py-2 px-3 small mb-3 d-flex justify-content-between align-items-center" role="status">
               <span>{mensagemSucesso}</span>
-              <button type="button" className="btn-close btn-sm" onClick={() => setMensagemSucesso(null)} />
+              <button type="button" className="btn-close btn-sm" aria-label="Fechar" onClick={() => setMensagemSucesso(null)} />
             </div>
           )}
 
@@ -591,7 +683,7 @@ const VoltaDetalhePage = () => {
               cancelada, os horários reais ficam decididos e mostram-se só como
               leitura mais acima. */}
           {volta.podeRegistarHorarios && (
-            <form onSubmit={handleGuardarHorariosVolta} className="bg-light rounded-3 p-2 px-3 mt-3 d-print-none">
+            <form onSubmit={handleGuardarHorariosVolta} className="bg-light rounded-3 p-2 px-3 mt-3">
               <div className="row g-2 align-items-start">
                 <div className="col-12 col-md-4">
                   <div className="small fw-semibold text-dark">
@@ -603,8 +695,9 @@ const VoltaDetalhePage = () => {
                   </div>
                 </div>
                 <div className="col-6 col-md-3">
-                  <label className="form-label mb-1 text-muted" style={{ fontSize: '0.72rem' }}>Saída real</label>
+                  <label htmlFor="saida-real" className="form-label mb-1 text-muted" style={{ fontSize: '0.72rem' }}>Saída real</label>
                   <input
+                    id="saida-real"
                     type="time"
                     className="form-control form-control-sm"
                     value={partidaRealHora}
@@ -615,8 +708,9 @@ const VoltaDetalhePage = () => {
                   <AjudaLimite erro={erroPartida} limite={limitePartida} />
                 </div>
                 <div className="col-6 col-md-3">
-                  <label className="form-label mb-1 text-muted" style={{ fontSize: '0.72rem' }}>Regresso real</label>
+                  <label htmlFor="regresso-real" className="form-label mb-1 text-muted" style={{ fontSize: '0.72rem' }}>Regresso real</label>
                   <input
+                    id="regresso-real"
                     type="time"
                     className="form-control form-control-sm"
                     value={regressoRealHora}
@@ -659,7 +753,7 @@ const VoltaDetalhePage = () => {
                 Visitas ({visitas.length})
               </h6>
               <div className="d-flex flex-column gap-2">
-                {visitas.map((visita, indice) => (
+                {visitas.map((visita) => (
                   <button
                     key={visita.visitaId}
                     onClick={() => setVisitaSelecionadaId(visita.visitaId)}
@@ -667,10 +761,10 @@ const VoltaDetalhePage = () => {
                   >
                     <div className="d-flex align-items-start gap-2">
                       <span
-                        className="rounded-circle d-flex align-items-center justify-content-center flex-shrink-0 text-white fw-bold"
-                        style={{ width: '28px', height: '28px', fontSize: '0.75rem', backgroundColor: visita.urgenciaCor ?? '#6c757d' }}
+                        className="rounded-circle d-flex align-items-center justify-content-center flex-shrink-0 fw-bold"
+                        style={{ width: '28px', height: '28px', fontSize: '0.75rem', backgroundColor: visita.urgenciaCor ?? '#6c757d', color: corDoTexto(visita.urgenciaCor ?? '#6c757d') }}
                       >
-                        {indice + 1}
+                        {visita.paragemNumero}
                       </span>
                       <div className="flex-grow-1" style={{ minWidth: 0 }}>
                         <div className="fw-medium text-dark text-truncate">{visita.utenteNome}</div>
@@ -708,7 +802,7 @@ const VoltaDetalhePage = () => {
                     {visitaSelecionada.urgenciaDesignacao && (
                       <span
                         className="ulsba-pill"
-                        style={{ backgroundColor: `${visitaSelecionada.urgenciaCor}22`, color: visitaSelecionada.urgenciaCor ?? undefined }}
+                        style={{ backgroundColor: tomClaro(visitaSelecionada.urgenciaCor ?? '#6c757d'), color: '#212529' }}
                       >
                         {visitaSelecionada.urgenciaDesignacao}
                       </span>
@@ -743,11 +837,12 @@ const VoltaDetalhePage = () => {
 
                   {/* A autorização é calculada e validada pelo backend. */}
                   {visitaSelecionada.podeRegistarHorarios && (
-                      <form onSubmit={handleGuardarHorariosVisita} className="bg-light rounded-3 p-2 mb-3 d-print-none">
+                      <form onSubmit={handleGuardarHorariosVisita} className="bg-light rounded-3 p-2 mb-3">
                         <div className="row g-2 align-items-start">
                           <div className="col-6">
-                            <label className="form-label mb-1 text-muted" style={{ fontSize: '0.72rem' }}>Início real</label>
+                            <label htmlFor="inicio-real" className="form-label mb-1 text-muted" style={{ fontSize: '0.72rem' }}>Início real</label>
                             <input
+                              id="inicio-real"
                               type="time"
                               className="form-control form-control-sm"
                               value={visitaInicioRealHora}
@@ -758,8 +853,9 @@ const VoltaDetalhePage = () => {
                             <AjudaLimite erro={erroInicioVisita} limite={limiteInicioVisita} />
                           </div>
                           <div className="col-6">
-                            <label className="form-label mb-1 text-muted" style={{ fontSize: '0.72rem' }}>Fim real</label>
+                            <label htmlFor="fim-real" className="form-label mb-1 text-muted" style={{ fontSize: '0.72rem' }}>Fim real</label>
                             <input
+                              id="fim-real"
                               type="time"
                               className="form-control form-control-sm"
                               value={visitaFimRealHora}
@@ -793,7 +889,7 @@ const VoltaDetalhePage = () => {
                     visitaSelecionada.visitaEstado !== 'CANCELADA' && (
                       <button
                         type="button"
-                        className="btn btn-outline-danger btn-sm w-100 mb-3 d-print-none"
+                        className="btn btn-outline-danger btn-sm w-100 mb-3"
                         onClick={() => setVisitaParaCancelar(visitaSelecionada)}
                       >
                         <i className="bi bi-x-circle me-1"></i>
@@ -807,21 +903,25 @@ const VoltaDetalhePage = () => {
             </div>
 
             {/* Coluna 3 — mapa + legenda */}
-            <div className="col-12 col-lg-4 d-print-none">
+            <div className="col-12 col-lg-4">
               <h6 className="fw-bold small text-uppercase text-muted mb-2">
                 <i className="bi bi-map me-1"></i> Mapa do percurso
               </h6>
 
-              {legendaPrioridades.length > 0 && (
-                <div className="d-flex flex-wrap gap-2 mb-2">
-                  {legendaPrioridades.map(([designacao, cor]) => (
-                    <span key={designacao} className="d-flex align-items-center gap-1 text-muted" style={{ fontSize: '0.7rem' }}>
-                      <span className="rounded-circle d-inline-block" style={{ width: '8px', height: '8px', backgroundColor: cor }} />
-                      {designacao}
-                    </span>
-                  ))}
-                </div>
-              )}
+              <div className="d-flex flex-wrap gap-2 mb-2">
+                <span className="d-flex align-items-center gap-1 text-muted" style={{ fontSize: '0.7rem' }}>
+                  <span className="d-inline-flex align-items-center justify-content-center" style={{ width: '14px', height: '14px', borderRadius: '4px', backgroundColor: '#1b4332' }}>
+                    <svg width="8" height="8" viewBox="0 0 14 14" aria-hidden="true"><path d="M5 1h4v4h4v4H9v4H5V9H1V5h4z" fill="#fff" /></svg>
+                  </span>
+                  Hospital (saída e regresso)
+                </span>
+                {legendaPrioridades.map(([designacao, cor]) => (
+                  <span key={designacao} className="d-flex align-items-center gap-1 text-muted" style={{ fontSize: '0.7rem' }}>
+                    <span className="rounded-circle d-inline-block" style={{ width: '8px', height: '8px', backgroundColor: cor }} />
+                    {designacao}
+                  </span>
+                ))}
+              </div>
 
               <div className="rounded-3 overflow-hidden border">
                 {/* key força remonte ao mudar de volta: o MapContainer do
@@ -847,7 +947,7 @@ const VoltaDetalhePage = () => {
         </div>
 
         {/* Rodapé */}
-        <div className="card-footer bg-white d-print-none p-3">
+        <div className="card-footer bg-white p-3">
           <button className="btn btn-outline-secondary btn-sm" onClick={() => navigate('/agenda')}>
             <i className="bi bi-arrow-left"></i> Voltar ao calendário
           </button>
@@ -878,6 +978,7 @@ const VoltaDetalhePage = () => {
         }
         textoConfirmar="Cancelar visita"
         textoAProcessar="A cancelar..."
+        textoCancelar="Voltar atrás"
         aProcessar={aCancelarVisita}
         confirmarDesabilitado={!motivoCancelamento.trim()}
         onConfirmar={handleCancelarVisita}
@@ -889,11 +990,57 @@ const VoltaDetalhePage = () => {
         <textarea
           className="form-control form-control-sm mt-2"
           rows={2}
+          aria-label="Motivo do cancelamento da visita"
           placeholder="Ex: Utente indisponível, internamento, pedido de adiamento..."
           value={motivoCancelamento}
           onChange={(e) => setMotivoCancelamento(e.target.value)}
         />
       </ModalConfirmacao>
+
+      <ModalConfirmacao
+        aberto={cancelarVoltaAberto}
+        titulo="Cancelar volta"
+        mensagem={
+          <>
+            Cancelar <strong>{volta.designacao ?? `a Volta #${volta.id}`}</strong>? As visitas por fazer
+            {visitasAtivas.length > 0 && ` (${visitasAtivas.length})`} também são canceladas, e a equipa, a viatura e os
+            utentes ficam livres. Indique o motivo (obrigatório).
+          </>
+        }
+        textoConfirmar="Cancelar volta"
+        textoAProcessar="A cancelar..."
+        textoCancelar="Voltar atrás"
+        aProcessar={aCancelarVolta}
+        confirmarDesabilitado={!motivoVolta.trim()}
+        onConfirmar={handleCancelarVolta}
+        onCancelar={() => {
+          setCancelarVoltaAberto(false);
+          setMotivoVolta('');
+        }}
+      >
+        <textarea
+          className="form-control form-control-sm mt-2"
+          rows={2}
+          maxLength={280}
+          aria-label="Motivo do cancelamento da volta"
+          placeholder="Ex: Viatura avariada, equipa indisponível..."
+          value={motivoVolta}
+          onChange={(e) => setMotivoVolta(e.target.value)}
+        />
+      </ModalConfirmacao>
+
+      {reagendarAberto && (
+        <ModalReagendarVolta
+          volta={volta}
+          onFechar={() => setReagendarAberto(false)}
+          onReagendada={(atualizada) => {
+            setVolta(atualizada);
+            setReagendarAberto(false);
+            setMensagemErro(null);
+            setMensagemSucesso('Volta reagendada.');
+          }}
+        />
+      )}
 
       <ModalAjustarRegresso
         aberto={ajustarRegressoAberto}
@@ -909,6 +1056,7 @@ const VoltaDetalhePage = () => {
         }}
       />
     </div>
+    </>
   );
 };
 

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import { getUtilizadorAtual, logout } from '../services/authService';
 import type { UtilizadorAtual } from '../services/authService';
+import ManterSessao from '../components/ManterSessao';
 
 // Texto a mostrar para cada perfil de utilizador (o backend devolve o código em maiúsculas).
 const LABEL_PERFIL: Record<string, string> = {
@@ -134,6 +135,7 @@ const MainLayout: React.FC = () => {
 
   return (
     <div className="d-flex vh-100 bg-light">
+      <ManterSessao />
 
       {/* Fundo escurecido atrás do menu, só visível em mobile com o menu aberto */}
       {menuAberto && <div className="side-backdrop" onClick={() => setMenuAberto(false)} aria-hidden="true" />}
@@ -165,6 +167,8 @@ const MainLayout: React.FC = () => {
           <div>
             <strong>ULSBA</strong>
             <small>Cuidados Paliativos</small>
+            {/* RF42: os utentes desta plataforma não são reais. */}
+            <small className="brand-aviso">Dados fictícios</small>
           </div>
         </div>
 
@@ -211,21 +215,13 @@ const MainLayout: React.FC = () => {
           </div>
 
           <div className="d-flex align-items-center gap-3">
-            {/* Sino de Notificações — só a partir de md (tal como na referência) */}
-            <div className="position-relative cursor-pointer flex-shrink-0 d-none d-md-flex align-items-center">
-              <i className="bi bi-bell fs-5 text-secondary"></i>
-              <span className="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger border border-light" style={{ fontSize: '0.6rem', padding: '0.2em 0.4em' }}>
-                3
-              </span>
-            </div>
-
-            {/* Separador — só faz sentido a partir de sm, quando há nome/cargo ao lado */}
-            <div className="d-none d-sm-block vr"></div>
-
             {/* Perfil + seletor de acesso */}
             <div className="position-relative">
-              <div
-                className="d-flex align-items-center gap-2 cursor-pointer"
+              <button
+                type="button"
+                className="d-flex align-items-center gap-2 border-0 bg-transparent p-0"
+                aria-label="Menu do utilizador"
+                aria-expanded={perfilAberto}
                 onClick={() => setPerfilAberto((aberto) => !aberto)}
               >
                 <div
@@ -238,8 +234,8 @@ const MainLayout: React.FC = () => {
                   <p className="mb-0 fw-bold small text-dark lh-1 mt-1">{utilizador?.nome ?? 'A carregar…'}</p>
                   <p className="mb-0 text-muted" style={{ fontSize: '11px' }}>{utilizador ? LABEL_PERFIL[utilizador.perfil] ?? utilizador.perfil : ''}</p>
                 </div>
-                <i className="bi bi-chevron-down text-muted small d-none d-sm-inline"></i>
-              </div>
+                <i className="bi bi-chevron-down text-muted small d-none d-sm-inline" aria-hidden="true"></i>
+              </button>
 
               {perfilAberto && (
                 <>

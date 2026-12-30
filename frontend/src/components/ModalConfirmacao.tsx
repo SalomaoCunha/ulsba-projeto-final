@@ -13,6 +13,9 @@ interface Props {
   textoConfirmar?: string;
   // Texto do botão enquanto a ação está em curso (ex.: "A apagar...").
   textoAProcessar?: string;
+  // Texto do botão que fecha sem fazer nada; "Cancelar" confunde-se com a ação
+  // quando esta também é cancelar (uma volta, uma visita).
+  textoCancelar?: string;
   // true enquanto o pedido ao backend está em curso — desativa ambos os botões.
   aProcessar?: boolean;
   // Permite desativar só o botão de confirmar (ex.: falta preencher um campo
@@ -36,6 +39,7 @@ const ModalConfirmacao: React.FC<Props> = ({
   mensagem,
   textoConfirmar = 'Apagar',
   textoAProcessar = 'A apagar...',
+  textoCancelar = 'Cancelar',
   aProcessar = false,
   confirmarDesabilitado = false,
   children,
@@ -52,7 +56,7 @@ const ModalConfirmacao: React.FC<Props> = ({
     </Modal.Body>
     <Modal.Footer>
       <Button variant="light" className="border" onClick={onCancelar} disabled={aProcessar}>
-        Cancelar
+        {textoCancelar}
       </Button>
       <Button variant="danger" onClick={onConfirmar} disabled={aProcessar || confirmarDesabilitado}>
         {aProcessar ? textoAProcessar : textoConfirmar}

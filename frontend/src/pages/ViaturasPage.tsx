@@ -12,6 +12,8 @@ import {
 } from '../services/viaturaService';
 import type { BloqueioViatura, EstadoViatura, Viatura } from '../types/viatura';
 import EcraCarregamento from '../components/EcraCarregamento';
+import ErroCarregamento from '../components/ErroCarregamento';
+import { mensagemErro } from '../utils/mensagemErro';
 import ModalConfirmacao from '../components/ModalConfirmacao';
 import ListaViaturas from '../components/viaturas/ListaViaturas';
 import ModalBloqueios from '../components/viaturas/ModalBloqueios';
@@ -49,6 +51,9 @@ const ViaturasPage: React.FC = () => {
   const [viaturas, setViaturas] = useState<Viatura[]>([]);
   const [bloqueios, setBloqueios] = useState<BloqueioViatura[]>([]);
   const [carregando, setCarregando] = useState(true);
+  const [erroCarga, setErroCarga] = useState<string | null>(null);
+  // Muda para repetir o pedido (botão "Tentar novamente").
+  const [tentativa, setTentativa] = useState(0);
   const [filtroEstado, setFiltroEstado] = useState<'TODAS' | EstadoViatura>('TODAS');
 
   // Modal de edição/criação de viatura
@@ -73,12 +78,18 @@ const ViaturasPage: React.FC = () => {
     comAtrasoMinimo(Promise.allSettled([getViaturas(), getBloqueiosViaturas()]))
       .then(([resultadoViaturas, resultadoBloqueios]) => {
         if (resultadoViaturas.status === 'fulfilled') setViaturas(resultadoViaturas.value);
-        else setErroApi('Não foi possível carregar as viaturas da API. Verifica a ligação ao servidor.');
+        else setErroCarga(mensagemErro(resultadoViaturas.reason, 'Tente novamente dentro de momentos.'));
         if (resultadoBloqueios.status === 'fulfilled') setBloqueios(resultadoBloqueios.value);
-        else setErroApi('Não foi possível carregar os bloqueios de viaturas da API.');
+        else setErroApi('Não foi possível carregar os bloqueios das viaturas.');
       })
       .finally(() => setCarregando(false));
-  }, []);
+  }, [tentativa]);
+
+  const tentarNovamente = () => {
+    setCarregando(true);
+    setErroCarga(null);
+    setTentativa((atual) => atual + 1);
+  };
 
   // Conta bloqueios ainda em vigor ou futuros (ignora os que já terminaram),
   // usado para mostrar o indicador "N bloqueios" junto ao estado da viatura.
@@ -224,6 +235,10 @@ const ViaturasPage: React.FC = () => {
       )}
       {erroApi && <div className="alert alert-danger alert-dismissible" role="alert">{erroApi}<button type="button" className="btn-close" onClick={() => setErroApi(null)} aria-label="Fechar" /></div>}
 
+      {erroCarga && (
+        <ErroCarregamento titulo="Não foi possível carregar as viaturas." detalhe={erroCarga} onTentarNovamente={tentarNovamente} />
+      )}
+
       {/* Filtros por Estado */}
       <div className="d-flex flex-wrap gap-2 mb-3">
         {FILTROS_ESTADO.map(([valor, rotulo]) => (
@@ -240,14 +255,14 @@ const ViaturasPage: React.FC = () => {
         ))}
       </div>
 
-      <ListaViaturas
+      {!erroCarga && <ListaViaturas
         itens={viaturasComEstado}
         aApagarId={aApagarId}
         onBloqueios={setViaturaBloqueiosModal}
         onCalendario={verNoCalendario}
         onEditar={abrirModalEdicao}
         onApagar={setViaturaParaApagar}
-      />
+      />}
 
       {viaturaEmEdicao && (
         <ModalViatura

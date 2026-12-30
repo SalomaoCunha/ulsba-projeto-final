@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Ocorrencia } from '../types/ocorrencia';
-import { criarOcorrencia, getOcorrencias, getTiposOcorrencia, type AlvoOcorrencia, type TipoOcorrencia } from '../services/ocorrenciaService';
+import { mensagemErro } from '../utils/mensagemErro';
+import { corrigirOcorrencia, criarOcorrencia, getOcorrencias, getTiposOcorrencia, type AlvoOcorrencia, type TipoOcorrencia } from '../services/ocorrenciaService';
 
 interface Props {
   // Visita (ocorrências da visita) ou volta (ocorrências gerais da volta).
@@ -8,6 +9,74 @@ interface Props {
   podeRegistar: boolean;
   titulo?: string;
   icone?: string;
+}
+
+const dataHora = (iso: string) => new Date(iso).toLocaleString('pt-PT', {
+  day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Lisbon',
+});
+
+// Uma ocorrência registada. Corrigir não apaga: o texto anterior continua a
+// poder ser consultado, com quem o escreveu e quando (RF45).
+function NotaOcorrencia({ ocorrencia: o, podeCorrigir, onCorrigida }: { ocorrencia: Ocorrencia; podeCorrigir: boolean; onCorrigida: () => void }) {
+  const [aCorrigir, setACorrigir] = useState(false);
+  const [texto, setTexto] = useState(o.texto);
+  const [minutos, setMinutos] = useState(String(o.minutosAtraso ?? ''));
+  const [aGuardar, setAGuardar] = useState(false);
+  const [erro, setErro] = useState('');
+  const corrigida = o.versoesAnteriores.length > 0;
+
+  async function guardar(e: FormEvent) {
+    e.preventDefault();
+    setErro(''); setAGuardar(true);
+    try {
+      await corrigirOcorrencia(o.id, texto.trim(), o.minutosAtraso === null ? null : Number(minutos));
+      onCorrigida();
+    } catch (e) {
+      setErro(mensagemErro(e, 'Não foi possível corrigir a ocorrência.'));
+      setAGuardar(false);
+    }
+  }
+
+  return (
+    <div className="ulsba-nota mb-2">
+      <div className="d-flex gap-2 flex-wrap align-items-center small fw-semibold mb-1">
+        {o.tipoDesignacao}<span className="text-muted fw-normal">· {o.visibilidade === 'CLINICA' ? 'Clínica' : 'Operacional'}</span>
+        {podeCorrigir && !aCorrigir && (
+          <button type="button" className="btn btn-link btn-sm p-0 ms-auto text-secondary" onClick={() => setACorrigir(true)}>Corrigir</button>
+        )}
+      </div>
+      {aCorrigir ? (
+        <form onSubmit={guardar}>
+          <label className="visually-hidden" htmlFor={`corrigir-${o.id}`}>Texto corrigido</label>
+          <textarea id={`corrigir-${o.id}`} className="form-control form-control-sm mb-2" rows={3} value={texto} onChange={(e) => setTexto(e.target.value)} required disabled={aGuardar} autoFocus />
+          {o.minutosAtraso !== null && <><label className="form-label small" htmlFor={`corrigir-minutos-${o.id}`}>Minutos de atraso</label><input id={`corrigir-minutos-${o.id}`} type="number" min="1" max="32767" step="1" className="form-control form-control-sm mb-2" value={minutos} onChange={(e) => setMinutos(e.target.value)} required disabled={aGuardar} /></>}
+          {erro && <div role="alert" className="alert alert-danger small py-2 mb-2">{erro}</div>}
+          <p className="text-muted mb-2" style={{ fontSize: '0.72rem' }}>O texto anterior fica guardado.</p>
+          <div className="d-flex gap-2 justify-content-end">
+            <button type="button" className="btn btn-light btn-sm" disabled={aGuardar} onClick={() => { setACorrigir(false); setErro(''); setTexto(o.texto); setMinutos(String(o.minutosAtraso ?? '')); }}>Cancelar</button>
+            <button type="submit" className="btn btn-success btn-sm" disabled={aGuardar || !texto.trim()}>{aGuardar ? 'A guardar...' : 'Guardar correção'}</button>
+          </div>
+        </form>
+      ) : (
+        <>
+          <p className="small mb-1" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{o.texto}</p>
+          {o.minutosAtraso !== null && <p className="small mb-1">Atraso: {o.minutosAtraso} min</p>}
+        </>
+      )}
+      <p className="text-muted mb-0" style={{ fontSize: '0.72rem' }}>{corrigida && 'Corrigida por '}{o.autorNome} · {dataHora(o.criadaEm)}</p>
+      {corrigida && (
+        <details className="mt-1" style={{ fontSize: '0.72rem' }}>
+          <summary className="text-muted">Ver {o.versoesAnteriores.length === 1 ? 'texto anterior' : `${o.versoesAnteriores.length} textos anteriores`}</summary>
+          {o.versoesAnteriores.map((versao) => (
+            <div key={versao.id} className="border-top mt-1 pt-1">
+              <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{versao.texto}{versao.minutosAtraso !== null && ` (${versao.minutosAtraso} min)`}</div>
+              <div className="text-muted">{versao.autorNome} · {dataHora(versao.criadaEm)}</div>
+            </div>
+          ))}
+        </details>
+      )}
+    </div>
+  );
 }
 
 // Usado na página Visitas e no detalhe da volta (visita selecionada e
@@ -99,12 +168,12 @@ export default function OcorrenciasVisita({ alvo, podeRegistar, titulo = 'Ocorr�
       )}
       {!podeRegistar && <p className="small text-muted d-print-none mb-2">Apenas os profissionais da execução podem acrescentar ocorrências, nos estados permitidos.</p>}
       {carregando ? <p className="text-muted small">A carregar ocorrências...</p> : lista.length === 0 && !erro ? <p className="text-muted small">Sem ocorrências registadas.</p> : lista.map((o) => (
-        <div key={o.id} className="ulsba-nota mb-2">
-          <div className="d-flex gap-2 flex-wrap small fw-semibold mb-1">{o.tipoDesignacao}<span className="text-muted fw-normal">· {o.visibilidade === 'CLINICA' ? 'Clínica' : 'Operacional'}</span></div>
-          <p className="small mb-1" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{o.texto}</p>
-          {o.minutosAtraso !== null && <p className="small mb-1">Atraso: {o.minutosAtraso} min</p>}
-          <p className="text-muted mb-0" style={{ fontSize: '0.72rem' }}>{o.autorNome} · {new Date(o.criadaEm).toLocaleString('pt-PT', { timeZone: 'Europe/Lisbon' })}</p>
-        </div>
+        <NotaOcorrencia
+          key={o.id}
+          ocorrencia={o}
+          podeCorrigir={podeRegistar}
+          onCorrigida={() => { setErro(''); setSucesso('Ocorrência corrigida. O texto anterior ficou guardado.'); setRevisao((r) => r + 1); }}
+        />
       ))}
     </section>
   );

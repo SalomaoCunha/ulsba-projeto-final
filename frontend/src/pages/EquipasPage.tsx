@@ -9,6 +9,8 @@ import {
 } from '../services/equipaService';
 import type { DadosEquipa, Equipa } from '../types/equipa';
 import EcraCarregamento from '../components/EcraCarregamento';
+import ErroCarregamento from '../components/ErroCarregamento';
+import { mensagemErro } from '../utils/mensagemErro';
 import ModalConfirmacao from '../components/ModalConfirmacao';
 import CartaoEquipa from '../components/equipas/CartaoEquipa';
 import EdicaoProfissional from '../components/equipas/EdicaoProfissional';
@@ -35,6 +37,9 @@ const FORMULARIO_EQUIPA_VAZIO: FormularioEquipa = { codigo: '', designacao: '', 
 const EquipasPage: React.FC = () => {
   const [equipas, setEquipas] = useState<Equipa[]>([]);
   const [carregando, setCarregando] = useState(true);
+  const [erroCarga, setErroCarga] = useState<string | null>(null);
+  // Muda para repetir o pedido (botão "Tentar novamente").
+  const [tentativa, setTentativa] = useState(0);
   const [modalAberto, setModalAberto] = useState(false);
   const [equipaEditandoId, setEquipaEditandoId] = useState<number | null>(null);
   const [dadosFormulario, setDadosFormulario] = useState<FormularioEquipa>(FORMULARIO_EQUIPA_VAZIO);
@@ -89,7 +94,9 @@ const EquipasPage: React.FC = () => {
   useEffect(() => {
     comAtrasoMinimo(
       Promise.allSettled([
-        getEquipas().then(setEquipas).catch((erro) => console.error('Falha ao carregar equipas:', erro)),
+        getEquipas()
+          .then(setEquipas)
+          .catch((erro) => setErroCarga(mensagemErro(erro, 'Tente novamente dentro de momentos.'))),
         getProfissionaisEquipa()
           .then(setProfissionais)
           .catch((erro) => {
@@ -101,7 +108,13 @@ const EquipasPage: React.FC = () => {
           .catch((erro) => console.error('Falha ao carregar funções clínicas:', erro)),
       ]),
     ).finally(() => setCarregando(false));
-  }, [setProfissionais, setFuncoes]);
+  }, [setProfissionais, setFuncoes, tentativa]);
+
+  const tentarNovamente = () => {
+    setCarregando(true);
+    setErroCarga(null);
+    setTentativa((atual) => atual + 1);
+  };
 
   // Abre o modal em modo "criação": limpa o formulário e o id de edição.
   const abrirNovaEquipa = () => {
@@ -264,7 +277,10 @@ const EquipasPage: React.FC = () => {
       {gestao.erroAcaoProfissional && <div className="alert alert-danger alert-dismissible" role="alert">{gestao.erroAcaoProfissional}<button type="button" className="btn-close" onClick={() => gestao.setErroAcaoProfissional(null)} aria-label="Fechar" /></div>}
 
       {/* Grelha de Cartões por Equipa */}
-      {equipas.length === 0 && (
+      {erroCarga && (
+        <ErroCarregamento titulo="Não foi possível carregar as equipas." detalhe={erroCarga} onTentarNovamente={tentarNovamente} />
+      )}
+      {!erroCarga && equipas.length === 0 && (
         <div className="alert alert-info">
           Ainda não existem equipas. Usa “Nova Equipa” para criar a primeira.
         </div>

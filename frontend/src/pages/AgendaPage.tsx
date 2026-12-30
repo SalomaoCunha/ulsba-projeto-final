@@ -4,12 +4,10 @@ import {
   addDays,
   format,
   parse,
-  startOfWeek,
   getDay,
   startOfMonth,
   endOfMonth,
   endOfDay,
-  endOfWeek,
   isSameDay,
 } from 'date-fns';
 import { pt } from 'date-fns/locale';
@@ -33,11 +31,12 @@ import {
   type VistaCalendario,
 } from '../components/agenda/tiposAgenda';
 import { useDadosAgenda } from '../hooks/useDadosAgenda';
+import ErroCarregamento from '../components/ErroCarregamento';
+import { fimDaSemana, inicioDaSemana } from '../utils/semana';
 
-// Localizador do react-big-calendar baseado em date-fns, configurado com o
-// locale pt-PT (necessário para nomes de meses/dias e para o cálculo correto
-// do início da semana).
-const localizer = dateFnsLocalizer({ format, parse, startOfWeek, getDay, locales: { 'pt-PT': pt } });
+// Localizador do react-big-calendar baseado em date-fns: nomes de meses e dias
+// do locale pt e semana a começar à segunda-feira.
+const localizer = dateFnsLocalizer({ format, parse, startOfWeek: inicioDaSemana, getDay, locales: { 'pt-PT': pt } });
 
 // Traduções dos textos fixos da UI do react-big-calendar (a biblioteca não
 // traduz automaticamente, só o locale das datas vem do date-fns acima).
@@ -124,21 +123,22 @@ const AgendaPage = () => {
   const [diaSelecionado, setDiaSelecionado] = useState<Date | null>(null);
   const [mostrarFormularioNovaVolta, setMostrarFormularioNovaVolta] = useState(false);
 
+  // Grelha do mês, de segunda a domingo: inclui os dias dos meses vizinhos que
+  // também aparecem (e onde também se pode agendar).
+  const intervaloMes = useMemo(() => ({
+    dataInicio: format(inicioDaSemana(startOfMonth(dataAtual)), 'yyyy-MM-dd'),
+    dataFim: format(fimDaSemana(endOfMonth(dataAtual)), 'yyyy-MM-dd'),
+  }), [dataAtual]);
   // Intervalo [início, fim] do período visível no calendário (dia, semana ou
   // mês), usado como filtro de datas nos pedidos da vista.
   const intervalo = useMemo(() => {
-    const inicio = vistaCalendario === 'day' ? dataAtual
-      : vistaCalendario === 'week' ? startOfWeek(dataAtual, { locale: pt })
-        : startOfMonth(dataAtual);
-    const fim = vistaCalendario === 'day' ? dataAtual
-      : vistaCalendario === 'week' ? endOfWeek(dataAtual, { locale: pt })
-        : endOfMonth(dataAtual);
-    return { dataInicio: format(inicio, 'yyyy-MM-dd'), dataFim: format(fim, 'yyyy-MM-dd') };
-  }, [dataAtual, vistaCalendario]);
-  const intervaloMes = useMemo(() => ({
-    dataInicio: format(startOfMonth(dataAtual), 'yyyy-MM-dd'),
-    dataFim: format(endOfMonth(dataAtual), 'yyyy-MM-dd'),
-  }), [dataAtual]);
+    if (vistaCalendario === 'month') return intervaloMes;
+    const semana = vistaCalendario === 'week';
+    return {
+      dataInicio: format(semana ? inicioDaSemana(dataAtual) : dataAtual, 'yyyy-MM-dd'),
+      dataFim: format(semana ? fimDaSemana(dataAtual) : dataAtual, 'yyyy-MM-dd'),
+    };
+  }, [dataAtual, vistaCalendario, intervaloMes]);
 
   const {
     voltas,
@@ -150,6 +150,7 @@ const AgendaPage = () => {
     utentes,
     carregando,
     erroReferencias,
+    erroDados,
     limparErroReferencias,
     recarregarDadosVista,
     recarregarVoltasEBloqueiosDoMes,
@@ -351,7 +352,7 @@ const AgendaPage = () => {
     if (!coluna || !grelha) return;
     const indice = Array.from(grelha.querySelectorAll('.rbc-day-bg, .rbc-day-slot')).indexOf(coluna);
     const primeiroDia = vistaCalendario === 'day' ? dataAtual
-      : startOfWeek(vistaCalendario === 'week' ? dataAtual : startOfMonth(dataAtual), { locale: pt });
+      : inicioDaSemana(vistaCalendario === 'week' ? dataAtual : startOfMonth(dataAtual));
     abrirDia(addDays(primeiroDia, indice));
   };
 
@@ -408,6 +409,14 @@ const AgendaPage = () => {
             aria-label="Fechar"
           ></button>
         </div>
+      )}
+
+      {erroDados && (
+        <ErroCarregamento
+          titulo="Não foi possível carregar o calendário."
+          detalhe={erroDados}
+          onTentarNovamente={() => { recarregarDadosVista(); recarregarVoltasEBloqueiosDoMes(); }}
+        />
       )}
 
       <FiltrosAgenda
@@ -494,16 +503,8 @@ const AgendaPage = () => {
               viaturaIdInicial={viaturaId}
               utentes={utentes}
               voltasDoMes={voltasDoMes}
-              // Após criar a volta com sucesso, fecha o modal e recarrega
-              // tanto os dados da vista atual como as voltas/bloqueios do
-              // mês, para que o calendário e qualquer novo agendamento já
-              // reflitam a volta recém-criada.
-              onCriada={() => {
-                setDiaSelecionado(null);
-                setMostrarFormularioNovaVolta(false);
-                recarregarDadosVista();
-                recarregarVoltasEBloqueiosDoMes();
-              }}
+              // A volta nasce em rascunho: abre logo o detalhe, onde se confirma.
+              onCriada={abrirVolta}
             />
           )
         }

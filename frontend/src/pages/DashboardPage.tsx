@@ -4,9 +4,11 @@ import MapaLeaflet from '../components/MapaLeaflet';
 import PesquisaUtente from '../components/PesquisaUtente';
 import PainelPrioridades from '../components/PainelPrioridades';
 import BarraAcoesDashboard from '../components/BarraAcoesDashboard';
-import { getUtentes } from '../services/utenteService';
+import { getUtenteById, getUtentes } from '../services/utenteService';
 import EditarUtenteModal from '../components/EditarUtenteModal';
 import EcraCarregamento from '../components/EcraCarregamento';
+import ErroCarregamento from '../components/ErroCarregamento';
+import { mensagemErro } from '../utils/mensagemErro';
 import { comAtrasoMinimo } from '../utils/comAtrasoMinimo';
 import { calcularResumoUtentes } from '../utils/calcularResumoUtentes';
 import { useSituacaoVisitas } from '../hooks/useSituacaoVisitas';
@@ -26,6 +28,9 @@ const DashboardPage: React.FC = () => {
   const [aEscolherReferencia, setAEscolherReferencia] = useState(false);
   const [modalAberto, setModalAberto] = useState(false);
   const [carregando, setCarregando] = useState(true);
+  const [erroCarga, setErroCarga] = useState<string | null>(null);
+  // Muda para repetir o pedido (botão "Tentar novamente").
+  const [tentativa, setTentativa] = useState(0);
   const situacaoVisitas = useSituacaoVisitas();
 
   // Carrega a lista de utentes uma única vez ao montar a página e seleciona
@@ -38,12 +43,24 @@ const DashboardPage: React.FC = () => {
         setUtentes(lista);
         setUtenteSelecionado(lista.find((utente) => utente.estado === 'Ativo') ?? lista[0] ?? null);
       })
-      .catch(() => {
-        setUtentes([]);
-        setUtenteSelecionado(null);
-      })
+      .catch((erro) => setErroCarga(mensagemErro(erro, 'Tente novamente dentro de momentos.')))
       .finally(() => setCarregando(false));
-  }, []);
+  }, [tentativa]);
+
+  const tentarNovamente = () => {
+    setCarregando(true);
+    setErroCarga(null);
+    setTentativa((atual) => atual + 1);
+  };
+
+  // Mostra a ficha de um utente escolhido pela pessoa. O pedido traz os dados
+  // mais recentes e deixa registado quem abriu a ficha (RNF04).
+  const abrirFicha = (utente: Utente) => {
+    setUtenteSelecionado(utente);
+    getUtenteById(String(utente.id))
+      .then((ficha) => setUtenteSelecionado((atual) => (atual?.id === ficha.id ? ficha : atual)))
+      .catch(() => undefined);
+  };
 
   const executarPesquisa = (termo: string) => {
     const t = termo.trim().toLowerCase();
@@ -52,7 +69,7 @@ const DashboardPage: React.FC = () => {
       utentes.find(u => u.numeroUtente.toLowerCase() === t || u.nome.toLowerCase() === t) ??
       utentes.find(u => u.numeroUtente.toLowerCase().includes(t) || u.nome.toLowerCase().includes(t) || u.localidade.toLowerCase().includes(t));
     if (utenteEncontrado) {
-      setUtenteSelecionado(utenteEncontrado);
+      abrirFicha(utenteEncontrado);
     }
   };
 
@@ -90,6 +107,10 @@ const DashboardPage: React.FC = () => {
     );
   }
 
+  if (erroCarga) {
+    return <ErroCarregamento titulo="Não foi possível carregar os utentes." detalhe={erroCarga} onTentarNovamente={tentarNovamente} />;
+  }
+
   return (
     <div className="h-100 d-flex flex-column overflow-hidden dashboard-shell">
       <div className="row g-3 flex-grow-1 dashboard-row">
@@ -105,7 +126,7 @@ const DashboardPage: React.FC = () => {
         <div className="col-12 col-md-5 h-100 dashboard-col dashboard-col-mapa">
           <MapaLeaflet
             utentes={utentesFiltrados}
-            onSelecionarUtente={setUtenteSelecionado}
+            onSelecionarUtente={abrirFicha}
             proximidade={filtros}
             aEscolherReferencia={aEscolherReferencia}
             onEscolherReferencia={definirReferencia}
@@ -129,16 +150,16 @@ const DashboardPage: React.FC = () => {
       <div className="pt-2 flex-shrink-0">
         <BarraAcoesDashboard resumo={resumoUtentes} />
       </div>
-      <EditarUtenteModal
-        // Mudar a key quando o utente selecionado muda força o React a
-        // desmontar/remontar o modal, repondo o seu estado interno do
-        // formulário em vez de manter dados de edição do utente anterior.
-        key={utenteSelecionado?.id}
-        utente={utenteSelecionado}
-        show={modalAberto}
-        onHide={() => setModalAberto(false)}
-        onGuardar={guardarEdicao}
-      />
+      {/* Só existe enquanto está aberto: ao fechar, o formulário é descartado
+          e "Cancelar" não deixa alterações por guardar para a vez seguinte. */}
+      {modalAberto && (
+        <EditarUtenteModal
+          utente={utenteSelecionado}
+          show
+          onHide={() => setModalAberto(false)}
+          onGuardar={guardarEdicao}
+        />
+      )}
     </div>
   );
 };

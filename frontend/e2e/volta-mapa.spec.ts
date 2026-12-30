@@ -27,10 +27,12 @@ async function abrirVolta(page: Page, dados: typeof volta) {
 
 const linhas = (page: Page) => page.locator('.leaflet-overlay-pane path[fill="none"]');
 
+const hospital = (page: Page) => page.getByTitle('Hospital de Beja (saída e regresso)');
+
 test('sem rota por estrada, o mapa não liga as paragens em linha reta', async ({ page }) => {
   await abrirVolta(page, volta);
   await expect(page.getByText('Percurso por estrada ainda por calcular.')).toBeVisible();
-  await expect(page.locator('.leaflet-tooltip', { hasText: /Hospital de Beja\s*saída e regresso/ })).toBeVisible();
+  await expect(hospital(page)).toBeVisible();
   await expect(linhas(page)).toHaveCount(0);
 });
 
@@ -40,9 +42,11 @@ test('com rota, o mapa mostra o percurso e a Base, e as moradas têm localidade'
     distancia_estimada_km: 122.4,
     percurso: [[38.016, -7.872], [37.98, -7.75], [37.944, -7.598], [38.05, -7.5], [38.14, -7.45], [38.09, -7.65], [38.016, -7.872]],
   });
-  await expect(page.locator('.leaflet-tooltip', { hasText: /Hospital de Beja\s*saída e regresso/ })).toBeVisible();
-  await expect(linhas(page)).toHaveCount(1);
+  await expect(hospital(page)).toBeVisible();
+  await expect(page.getByText('Hospital (saída e regresso)')).toBeVisible();
+  // O percurso são duas linhas: a azul e, por baixo, o contorno branco.
+  await expect(linhas(page)).toHaveCount(2);
   await expect(page.getByText('Distância por estrada')).toBeVisible();
-  await expect(page.getByText('Rua Fictícia, 1, Serpa').first()).toBeVisible();
-  await expect(page.getByText('Rua Fictícia, 2, Moura').first()).toBeVisible();
+  await expect(page.getByText('Rua Fictícia, 1, Serpa').filter({ visible: true }).first()).toBeVisible();
+  await expect(page.getByText('Rua Fictícia, 2, Moura').filter({ visible: true }).first()).toBeVisible();
 });

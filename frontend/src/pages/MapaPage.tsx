@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import MapaLeaflet from '../components/MapaLeaflet';
 import FiltrosUtentesPainel from '../components/FiltrosUtentesPainel';
 import EcraCarregamento from '../components/EcraCarregamento';
+import ErroCarregamento from '../components/ErroCarregamento';
+import { mensagemErro } from '../utils/mensagemErro';
 import { atualizarCoordenadasUtente, getUtentes } from '../services/utenteService';
 import type { Utente } from '../types/utente';
 import { comAtrasoMinimo } from '../utils/comAtrasoMinimo';
@@ -106,6 +108,9 @@ const MapaPage: React.FC = () => {
   const [aEscolherReferencia, setAEscolherReferencia] = useState(false);
   const [filtrosAbertos, setFiltrosAbertos] = useState(false);
   const [carregando, setCarregando] = useState(true);
+  const [erroCarga, setErroCarga] = useState<string | null>(null);
+  // Muda para repetir o pedido (botão "Tentar novamente").
+  const [tentativa, setTentativa] = useState(0);
 
   // Estado da edição manual de coordenadas (RF04)
   const [modoEdicao, setModoEdicao] = useState(false);
@@ -119,9 +124,15 @@ const MapaPage: React.FC = () => {
   useEffect(() => {
     comAtrasoMinimo(getUtentes({ incluirInativos: true }))
       .then(setUtentes)
-      .catch(() => setUtentes([]))
+      .catch((erro) => setErroCarga(mensagemErro(erro, 'Tente novamente dentro de momentos.')))
       .finally(() => setCarregando(false));
-  }, []);
+  }, [tentativa]);
+
+  const tentarNovamente = () => {
+    setCarregando(true);
+    setErroCarga(null);
+    setTentativa((atual) => atual + 1);
+  };
 
   // Lista de utentes já filtrada (RF16/RF17); é esta lista — e não `utentes`
   // diretamente — que alimenta o mapa e os contadores abaixo.
@@ -265,6 +276,10 @@ const MapaPage: React.FC = () => {
     );
   }
 
+  if (erroCarga) {
+    return <ErroCarregamento titulo="Não foi possível carregar os utentes." detalhe={erroCarga} onTentarNovamente={tentarNovamente} />;
+  }
+
   return (
     <div className="d-flex flex-column min-vh-100 pb-3">
       {/* Cabeçalho */}
@@ -334,10 +349,11 @@ const MapaPage: React.FC = () => {
             <form onSubmit={handleGuardarCoordenadas}>
               <div className="row g-3 align-items-end">
                 <div className="col-12 col-lg-4">
-                  <label className="form-label small fw-medium text-muted mb-1">
+                  <label htmlFor="coordenadas-utente" className="form-label small fw-medium text-muted mb-1">
                     Utente / Local a georreferenciar
                   </label>
                   <select
+                    id="coordenadas-utente"
                     className="form-select form-select-sm"
                     value={utenteSelecionadoId}
                     onChange={(e) => handleTrocarUtente(e.target.value)}
@@ -354,10 +370,11 @@ const MapaPage: React.FC = () => {
                 </div>
 
                 <div className="col-6 col-sm-4 col-lg-3">
-                  <label className="form-label small fw-medium text-muted mb-1">
+                  <label htmlFor="coordenadas-lat" className="form-label small fw-medium text-muted mb-1">
                     Latitude (Norte)
                   </label>
                   <input
+                    id="coordenadas-lat"
                     type="text"
                     className={`form-control form-control-sm ${
                       latTexto && !validacao.valido ? 'is-invalid' : ''
@@ -372,10 +389,11 @@ const MapaPage: React.FC = () => {
                 </div>
 
                 <div className="col-6 col-sm-4 col-lg-3">
-                  <label className="form-label small fw-medium text-muted mb-1">
+                  <label htmlFor="coordenadas-lng" className="form-label small fw-medium text-muted mb-1">
                     Longitude (Oeste)
                   </label>
                   <input
+                    id="coordenadas-lng"
                     type="text"
                     className={`form-control form-control-sm ${
                       lngTexto && !validacao.valido ? 'is-invalid' : ''

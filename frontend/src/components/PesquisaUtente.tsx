@@ -74,9 +74,10 @@ const PesquisaUtente: React.FC<Props> = ({ utentes, onPesquisar }) => {
 
         {/* --- Pesquisa por Número --- */}
         <div className="mb-2 position-relative">
-          <label className="form-label text-muted small fw-medium mb-1">Número de Utente</label>
+          <label htmlFor="pesquisa-numero" className="form-label text-muted small fw-medium mb-1">Número de Utente</label>
           <div className="input-group">
-            <input 
+            <input
+              id="pesquisa-numero"
               type="text" 
               className="form-control bg-light border-end-0" 
               placeholder="Ex: 12569"
@@ -125,9 +126,10 @@ const PesquisaUtente: React.FC<Props> = ({ utentes, onPesquisar }) => {
 
         {/* --- Pesquisa por Nome --- */}
         <div className="position-relative">
-          <label className="form-label text-muted small fw-medium mb-1">Nome ou localidade</label>
+          <label htmlFor="pesquisa-nome" className="form-label text-muted small fw-medium mb-1">Nome ou localidade</label>
           <div className="input-group">
-            <input 
+            <input
+              id="pesquisa-nome"
               type="text" 
               className="form-control bg-light border-end-0" 
               placeholder="Ex: maria ter..."

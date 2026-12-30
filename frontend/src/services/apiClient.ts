@@ -24,7 +24,8 @@ export async function apiFetch<T>(caminho: string, opcoes: RequestInit = {}): Pr
     // fetch lança TypeError quando não consegue sequer estabelecer a ligação
     // (backend em baixo, URL errada, CORS, etc.) — distingue-se de um erro de negócio.
     if (erro instanceof TypeError) {
-      throw new Error(`Não foi possível contactar a API em ${API_ORIGIN}. Confirme se o backend está ativo e se a URL está correta.`, { cause: erro });
+      console.error(`Sem ligação à API em ${API_ORIGIN}`, erro);
+      throw new Error('Não foi possível ligar ao servidor. Verifique a ligação à internet e tente novamente.', { cause: erro });
     }
     throw erro;
   }
@@ -37,6 +38,7 @@ export async function apiFetch<T>(caminho: string, opcoes: RequestInit = {}): Pr
     // Token expirado/inválido: sem isto a app fica "presa" a repetir pedidos
     // que nunca mais vão ter sucesso, em vez de pedir novo login.
     localStorage.removeItem('token');
+    guardarAvisoLogin('A sua sessão terminou. Entre novamente para continuar.');
     if (window.location.pathname !== '/login') {
       window.location.href = '/login';
     }
@@ -47,7 +49,9 @@ export async function apiFetch<T>(caminho: string, opcoes: RequestInit = {}): Pr
     // Tenta extrair a mensagem de erro do corpo da resposta; se o corpo não for
     // JSON válido (ou estiver vazio), cai-se na mensagem genérica com o código HTTP.
     const erro = await resposta.json().catch(() => null);
-    throw new Error(formatarDetailErro(erro?.detail) ?? `Erro ${resposta.status}`);
+    throw new Error(formatarDetailErro(erro?.detail) ?? (resposta.status >= 500
+      ? 'O servidor não conseguiu responder. Tente novamente dentro de momentos.'
+      : `Erro ${resposta.status}`));
   }
 
   if (resposta.status === 204 || resposta.headers.get('content-length') === '0') {
@@ -56,6 +60,13 @@ export async function apiFetch<T>(caminho: string, opcoes: RequestInit = {}): Pr
 
   return resposta.json();
 }
+
+// Aviso a mostrar na página de login depois do redirecionamento (que recarrega
+// a página, por isso o estado do React não serve).
+const CHAVE_AVISO_LOGIN = 'aviso-login';
+export const guardarAvisoLogin = (aviso: string) => sessionStorage.setItem(CHAVE_AVISO_LOGIN, aviso);
+export const lerAvisoLogin = () => sessionStorage.getItem(CHAVE_AVISO_LOGIN) ?? '';
+export const limparAvisoLogin = () => sessionStorage.removeItem(CHAVE_AVISO_LOGIN);
 
 // O FastAPI devolve "detail" como string nos HTTPException normais, mas como
 // lista de objetos {msg, loc, ...} nos erros de validação 422 — sem isto,
@@ -66,7 +77,7 @@ function formatarDetailErro(detail: unknown): string | null {
   if (Array.isArray(detail)) {
     return detail
       .map((item) => (item && typeof item === 'object' && 'msg' in item ? String(item.msg) : JSON.stringify(item)))
-      .join('; ');
+      .join(' ');
   }
 
   return null;

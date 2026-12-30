@@ -5,9 +5,11 @@ import { format, startOfMonth, endOfMonth } from 'date-fns';
 import type { EstadoVisita, VisitaAgenda } from '../types/volta';
 import { LABEL_ESTADO_VISITA, COR_ESTADO_VISITA } from '../config/estadoVisita';
 import { getVisitasAgenda, registarHorariosReaisVisita, preverHorariosReaisVisita } from '../services/voltaService';
+import { formatarData } from '../utils/formatarData';
 import { formatarHora } from '../utils/formatarHora';
 import ModalPrevisaoHorarios from '../components/ModalPrevisaoHorarios';
 import OcorrenciasVisita from '../components/OcorrenciasVisita';
+import ErroCarregamento from '../components/ErroCarregamento';
 
 // Inputs datetime-local permitem distinguir o dia de início do dia de fim.
 function paraInput(iso: string | null): string {
@@ -102,14 +104,14 @@ export default function VisitasPage() {
       <div className="col-6 col-lg-4"><label htmlFor="visitas-pesquisa" className="form-label small">Pesquisar</label><input id="visitas-pesquisa" className="form-control form-control-sm" placeholder="Utente, número ou equipa" value={pesquisa} onChange={(e) => setPesquisa(e.target.value)} /></div>
     </div></div>
     {invalidas && <div className="alert alert-warning small">Indique um intervalo de datas válido.</div>}
-    {erro && <div role="alert" className="alert alert-danger small">{erro}</div>}
+    {erro && <ErroCarregamento titulo="Não foi possível carregar as visitas." detalhe={erro} onTentarNovamente={() => { setCarregando(true); setErro(''); setRevisao((r) => r + 1); }} />}
     <div className="row g-3">
       <div className={selecionada ? 'col-12 col-xl-7' : 'col-12'}><div className="card shadow-sm border-0 p-3">
         <h2 className="h6 fw-bold mb-3">Lista de visitas {!carregando && !invalidas && `(${filtradas.length})`}</h2>
-        {carregando && !invalidas ? <p className="text-muted small">A carregar visitas...</p> : filtradas.length === 0 ? <p className="text-muted small mb-0">Sem visitas agendadas neste período.</p> : <>
+        {carregando && !invalidas ? <p className="text-muted small">A carregar visitas...</p> : erro ? null : filtradas.length === 0 ? <p className="text-muted small mb-0">Sem visitas agendadas neste período.</p> : <>
           {/* Ecrãs médios e grandes: tabela */}
           <div className="table-responsive d-none d-md-block"><table className="table align-middle table-hover small mb-0"><thead><tr><th>Utente</th><th>Data / hora prevista</th><th>Equipa</th><th>Estado</th><th><span className="visually-hidden">Ações</span></th></tr></thead><tbody>
-            {filtradas.map((v) => <tr key={v.visitaId} className={v.visitaId === selecionadaId ? 'table-active' : ''}><td><div className="fw-semibold">{v.utenteNome}</div><span className="text-muted">{v.utenteNumero}</span></td><td>{v.dataVolta}<br />{formatarHora(v.inicioPrevisto)} – {formatarHora(v.fimPrevisto)}</td><td>{v.equipaCodigo ?? '—'}</td><td><span className="badge text-white" style={{ backgroundColor: COR_ESTADO_VISITA[v.visitaEstado] }}>{LABEL_ESTADO_VISITA[v.visitaEstado]}</span></td><td><button className="btn btn-outline-success btn-sm" onClick={() => abrirVisita(v.visitaId)} aria-label={`Abrir visita de ${v.utenteNome}`}>Detalhe</button></td></tr>)}
+            {filtradas.map((v) => <tr key={v.visitaId} className={v.visitaId === selecionadaId ? 'table-active' : ''}><td><div className="fw-semibold">{v.utenteNome}</div><span className="text-muted">{v.utenteNumero}</span></td><td>{formatarData(v.dataVolta)}<br />{formatarHora(v.inicioPrevisto)} – {formatarHora(v.fimPrevisto)}</td><td>{v.equipaCodigo ?? '—'}</td><td><span className="badge text-white" style={{ backgroundColor: COR_ESTADO_VISITA[v.visitaEstado] }}>{LABEL_ESTADO_VISITA[v.visitaEstado]}</span></td><td><button className="btn btn-outline-success btn-sm" onClick={() => abrirVisita(v.visitaId)} aria-label={`Abrir visita de ${v.utenteNome}`}>Detalhe</button></td></tr>)}
           </tbody></table></div>
           {/* Telemóvel: lista de cartões tocáveis */}
           <div className="list-group list-group-flush d-md-none" style={{ marginInline: "-1rem" }}>
@@ -119,7 +121,7 @@ export default function VisitasPage() {
                   <span className="badge text-white flex-shrink-0" style={{ backgroundColor: COR_ESTADO_VISITA[v.visitaEstado] }}>{LABEL_ESTADO_VISITA[v.visitaEstado]}</span>
                 </div>
                 <div className="small text-muted mt-1 d-flex flex-wrap column-gap-3">
-                  <span><i className="bi bi-calendar3 me-1" aria-hidden="true" />{v.dataVolta}</span>
+                  <span><i className="bi bi-calendar3 me-1" aria-hidden="true" />{formatarData(v.dataVolta)}</span>
                   <span><i className="bi bi-clock me-1" aria-hidden="true" />{formatarHora(v.inicioPrevisto)} – {formatarHora(v.fimPrevisto)}</span>
                   <span><i className="bi bi-people me-1" aria-hidden="true" />{v.equipaCodigo ?? '—'}</span>
                 </div>
