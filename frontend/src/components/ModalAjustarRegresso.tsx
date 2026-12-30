@@ -3,11 +3,13 @@ import { Modal, Button } from 'react-bootstrap';
 import type { VoltaDetalhe, VisitaDetalhe } from '../types/volta';
 import { retirarVisita } from '../services/voltaService';
 import { formatarHora } from '../utils/formatarHora';
+import { formatarLocal } from '@/utils/formatarLocal';
 
 // Visita que ainda pode sair da volta (planeada e não iniciada), com o local da paragem.
 interface VisitaRetiravel extends VisitaDetalhe {
   localNome: string | null;
   localMorada: string;
+  localLocalidade?: string | null;
   diasSemVisita: number | null; // até ao dia da volta; null = utente ainda sem visitas
   duracaoMin: number;
 }
@@ -64,7 +66,7 @@ const ModalAjustarRegresso = ({ aberto, volta, onFechar, onAtualizada }: Props) 
     .filter((v) => v.visitaEstado !== 'CANCELADA' && v.visitaEstado !== 'PENDENTE');
 
   const candidatas: VisitaRetiravel[] = volta.paragens
-    .flatMap((p) => p.visitas.map((v) => ({ ...v, localNome: p.localNome, localMorada: p.localMorada })))
+    .flatMap((p) => p.visitas.map((v) => ({ ...v, localNome: p.localNome, localMorada: p.localMorada, localLocalidade: p.localLocalidade })))
     .filter((v) => v.visitaEstado === 'PLANEADA' && !v.inicioReal)
     .map((v) => ({ ...v, diasSemVisita: diasDesde(v.ultimaVisita, agora), duracaoMin: duracaoPrevista(v) }))
     .sort(compararCandidatas);
@@ -142,7 +144,7 @@ const ModalAjustarRegresso = ({ aberto, volta, onFechar, onAtualizada }: Props) 
                         )}
                       </div>
                       <div className="text-muted text-truncate" style={{ maxWidth: '16rem' }}>
-                        {v.localNome ?? v.localMorada}
+                        {formatarLocal(v)}
                       </div>
                     </td>
                     <td>

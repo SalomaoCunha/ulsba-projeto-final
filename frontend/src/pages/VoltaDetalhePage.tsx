@@ -22,6 +22,7 @@ import ModalAjustarRegresso from '../components/ModalAjustarRegresso';
 import OcorrenciasVisita from '../components/OcorrenciasVisita';
 import { formatarHora } from '../utils/formatarHora';
 import { erroLimite, maisCedo, maisTarde, type LimiteHora } from '../utils/limitesHorariosReais';
+import { formatarLocal } from '@/utils/formatarLocal';
 
 // Uma visita da volta "achatada" (deixa de estar agrupada por paragem) e
 // enriquecida com a informação da paragem a que pertence — usada para
@@ -30,6 +31,7 @@ interface VisitaComLocal extends VisitaDetalhe {
   paragemOrdem: number;
   localNome: string | null;
   localMorada: string;
+  localLocalidade?: string | null;
 }
 
 type DadosRecalculoPendente =
@@ -147,6 +149,7 @@ const VoltaDetalhePage = () => {
           paragemOrdem: paragem.ordem,
           localNome: paragem.localNome,
           localMorada: paragem.localMorada,
+          localLocalidade: paragem.localLocalidade,
         })),
       )
     : [];
@@ -542,7 +545,7 @@ const VoltaDetalhePage = () => {
             <div className="col-6 col-md-3">
               <DetalheItem
                 icon="bi-signpost-2"
-                label="Distância"
+                label={volta.distanciaRealKm != null ? 'Distância real' : 'Distância por estrada'}
                 valor={distanciaMostrada !== null ? `${distanciaMostrada} km` : 'Por calcular'}
               />
             </div>
@@ -672,7 +675,7 @@ const VoltaDetalhePage = () => {
                       <div className="flex-grow-1" style={{ minWidth: 0 }}>
                         <div className="fw-medium text-dark text-truncate">{visita.utenteNome}</div>
                         <div className="text-muted text-truncate" style={{ fontSize: '0.75rem' }}>
-                          {visita.localNome ?? visita.localMorada}
+                          {formatarLocal(visita)}
                         </div>
                         <div className="d-flex align-items-center gap-2 mt-1 flex-wrap">
                           <span className="text-muted" style={{ fontSize: '0.75rem' }}>
@@ -711,7 +714,7 @@ const VoltaDetalhePage = () => {
                       </span>
                     )}
                   </div>
-                  <p className="text-muted small mb-3">{visitaSelecionada.localNome ?? visitaSelecionada.localMorada}</p>
+                  <p className="text-muted small mb-3">{formatarLocal(visitaSelecionada)}</p>
 
                   <h6 className="fw-bold small text-uppercase text-muted mb-2">
                     <i className="bi bi-clock me-1"></i> Horários da visita

@@ -720,9 +720,19 @@ def retirar_visita(
                     (troco["distancia_km"], paragem_id),
                 )
         else:
-            # Sem rota nova, o percurso guardado ainda passava pela paragem
-            # retirada: apaga-se para o mapa não mostrar um caminho errado.
-            conn.execute("UPDATE volta SET percurso_estimado = NULL WHERE id = %s", (volta_id,))
+            # Sem rota nova, os dados guardados ainda são da rota com a visita
+            # retirada: apagam-se todos (e não só o percurso), para a ficha não
+            # mostrar uma distância errada. rotas_em_falta.py volta a preenchê-los.
+            conn.execute(
+                """
+                UPDATE volta
+                SET percurso_estimado = NULL, distancia_estimada_km = NULL, metodo_distancia = NULL,
+                    tempo_deslocacao_estimado_min = NULL
+                WHERE id = %s
+                """,
+                (volta_id,),
+            )
+            conn.execute("UPDATE paragem SET distancia_desde_anterior_km = NULL WHERE volta_id = %s", (volta_id,))
         commit_ou_erro(conn)
 
     return obter(volta_id, conn, utilizador)

@@ -216,8 +216,12 @@ def test_sem_rota_as_seguintes_avancam_so_a_duracao(sem_obter, monkeypatch):
     assert conn.escritas("UPDATE visita SET inicio_previsto") == [(h(10), h(10, 30), 2)]
     assert conn.escritas("UPDATE volta SET regresso_previsto") == [(h(13), 10)]
     assert conn.escritas("UPDATE volta SET distancia_estimada_km") == []
-    # O percurso guardado ainda passava pela visita retirada: é apagado.
-    assert conn.escritas("UPDATE volta SET percurso_estimado = NULL") == [(10,)]
+    # A rota guardada ainda passava pela visita retirada: é apagada por inteiro.
+    assert conn.escritas(
+        "UPDATE volta SET percurso_estimado = NULL, distancia_estimada_km = NULL, metodo_distancia = NULL, "
+        "tempo_deslocacao_estimado_min = NULL"
+    ) == [(10,)]
+    assert conn.escritas("UPDATE paragem SET distancia_desde_anterior_km = NULL") == [(10,)]
 
 
 @pytest.mark.parametrize("linhas, visita_id, estado_volta, codigo", [

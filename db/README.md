@@ -19,13 +19,16 @@
 | `migrations/0008_backfill_volta_profissional.sql` | Preenche `volta_profissional` em voltas antigas que nunca tiveram tripulação registada (impedia-as de serem confirmadas). |
 | `migrations/0009_recalcular_horarios_visitas_antigas.sql` | Recalcula horários sequenciais de visitas em voltas antigas que tinham todas o mesmo horário "congelado". |
 | `migrations/0010_remover_viatura_habitual_equipa.sql` | Elimina `equipa.viatura_habitual_id`; a viatura passa a ser selecionada por volta, sem afetação fixa. |
+| `migrations/0011_tempo_deslocacao_estimado.sql` | Acrescenta `volta.tempo_deslocacao_estimado_min` (deslocações por estrada). |
+| `migrations/0012_percurso_estimado_volta.sql` | Acrescenta `volta.percurso_estimado`, o percurso por estrada desenhado no mapa. |
+| `migrations/0013_rotas_por_estrada_sem_falhas.sql` | Deixa gravar a rota por estrada em voltas antigas, apaga estimativas em linha reta e impede que voltem a existir. |
 | `migrate/Dockerfile` e `migrate/runner.py` | Serviço Docker `db-migrate` que aplica apenas as migrações pendentes e mantém o histórico de versões. |
 | `migrate/test_runner.py` | Testes do mecanismo de migrações. |
 | `tests/0001_verificacao_postgis.sql` | Verificação SQL do modelo e do PostGIS; reverte os dados temporários com `ROLLBACK`. |
 | `tests/0002_verificacao_seed_rf40.sql` | Verificação SQL dos dados fictícios semeados (RF40); reverte os dados temporários com `ROLLBACK`. |
 
 
-**Após as dez migrações:** 33 tabelas de domínio (as 32 originais + `viatura_bloqueio`), 18 ENUM e cinco níveis de urgência ativos. O migrador acrescenta a tabela técnica `public.schema_migrations`, que não pertence às tabelas de domínio.
+**Após as treze migrações:** 33 tabelas de domínio (as 32 originais + `viatura_bloqueio`), 18 ENUM e cinco níveis de urgência ativos. O migrador acrescenta a tabela técnica `public.schema_migrations`, que não pertence às tabelas de domínio.
 
 A documentação do modelo e dos requisitos encontra-se em [`docs/modelo-dados.md`](../docs/modelo-dados.md) e [`docs/requisitos.md`](../docs/requisitos.md).
 
@@ -49,7 +52,7 @@ docker compose up -d --build
 O Docker segue esta sequência:
 
 1. Inicia `db` (PostgreSQL/PostGIS) e aguarda que esteja disponível.
-2. Executa `db-migrate`, aplicando `0001` → ... → `0010`, ou apenas as versões pendentes.
+2. Executa `db-migrate`, aplicando `0001` → ... → `0013`, ou apenas as versões pendentes.
 3. Inicia o backend FastAPI após a conclusão bem-sucedida das migrações.
 4. Inicia o frontend.
 
@@ -170,3 +173,22 @@ Uma base de dados que já tenha as migrações antigas deve aplicar normalmente
 checksums intacto. Não executar `docker compose down -v` para forçar a migração.
 O seed RF40 foi atualizado para ser executado **após** `0010` numa base de
 desenvolvimento; não corre automaticamente.
+
+## Migração 0013 — Rotas por estrada em todas as voltas
+
+O SQL não consegue chamar o OpenRouteService, por isso a migração prepara os
+dados e o backend preenche-os:
+
+1. Aplicar a `0013` (`docker compose run --rm db-migrate migrate`).
+2. Arrancar o backend com `ORS_API_KEY`: as voltas sem rota são preenchidas em
+   segundo plano. Só grava distância, tempo de deslocação e percurso.
+3. Opcional, para as voltas por concluir cujo horário não contava com as
+   deslocações: `python scripts/recalcular_deslocacoes.py --dry-run` e, se
+   estiver certo, sem `--dry-run`. Este passo muda horas de visitas.
+
+Confirmar que não falta nenhuma (deve devolver 0 linhas):
+
+```sql
+SELECT id, data, estado FROM volta v
+WHERE percurso_estimado IS NULL AND EXISTS (SELECT 1 FROM paragem p WHERE p.volta_id = v.id);
+```

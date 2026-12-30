@@ -348,6 +348,7 @@ class VisitaAgendaResumo(BaseModel):
     viatura_matricula: Optional[str]
     local_nome: Optional[str]
     local_morada: Optional[str]
+    local_localidade: Optional[str] = None
     pode_registar_ocorrencias: bool = False
     pode_registar_horarios: bool = False
 

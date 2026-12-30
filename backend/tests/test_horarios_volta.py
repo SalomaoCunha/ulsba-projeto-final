@@ -1,4 +1,4 @@
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -13,6 +13,7 @@ from app.services.horarios_volta import (
     ajustar_por_atraso_saida,
     ajustar_por_atraso_visita,
     calcular_resumo_volta,
+    horario_cobre_deslocacoes,
 )
 
 LISBON = ZoneInfo("Europe/Lisbon")
@@ -405,6 +406,7 @@ class _FakeConn:
                 "distancia_desde_anterior_km": 10.0,
                 "local_nome": None,
                 "local_morada": "Rua A, 1",
+                "local_localidade": "Serpa",
                 "lat": 38.01,
                 "lng": -7.86,
                 "visita_id": 101,
@@ -427,6 +429,7 @@ class _FakeConn:
                 "distancia_desde_anterior_km": 15.0,
                 "local_nome": None,
                 "local_morada": "Rua B, 2",
+                "local_localidade": "Moura",
                 "lat": 38.05,
                 "lng": -7.88,
                 "visita_id": 102,
@@ -903,3 +906,28 @@ def test_minimos_para_o_frontend_seguem_as_mesmas_regras(rota_fixa):
     assert inicios == {1: _dt(9, 54)}
     assert regresso == _dt(12, 14)
     assert len(rota_fixa) == 1
+
+
+def test_horario_cobre_deslocacoes():
+    def visita(i, inicio, fim, **extra):
+        return VisitaAgendaItem(**{"visita_id": i, "paragem_ordem": i, "estado": "PLANEADA", "inicio_previsto": inicio,
+                                   "fim_previsto": fim, "inicio_real": None, "fim_real": None, **extra})
+
+    base = datetime(2026, 12, 8, 9, 30, tzinfo=timezone.utc)
+    m = lambda minutos: base + timedelta(minutes=minutos)  # noqa: E731
+    cobre = lambda visitas, regresso: horario_cobre_deslocacoes(  # noqa: E731
+        partida=base, regresso=regresso, paragens=[[v] for v in visitas], tempos_viagem_min=[14, 14, 14])
+
+    # Visitas seguidas, sem viagem pelo meio (voltas antigas).
+    assert not cobre([visita(1, m(0), m(30)), visita(2, m(30), m(60))], m(60))
+    # Há tempo até à primeira visita, mas não entre as duas.
+    assert not cobre([visita(1, m(20), m(50)), visita(2, m(50), m(80))], m(120))
+    # Só falta o regresso à base.
+    assert not cobre([visita(1, m(14), m(44)), visita(2, m(58), m(88))], m(90))
+    # Horário justo e horário com folga posta à mão.
+    assert cobre([visita(1, m(14), m(44)), visita(2, m(58), m(88))], m(102))
+    assert cobre([visita(1, m(30), m(60)), visita(2, m(120), m(150))], m(200))
+    # Visita já feita: conta a hora a que acabou mesmo.
+    feita = visita(1, m(0), m(30), estado="CONCLUIDA", inicio_real=m(20), fim_real=m(50))
+    assert cobre([feita, visita(2, m(64), m(94))], m(108))
+    assert not cobre([feita, visita(2, m(60), m(90))], m(108))
