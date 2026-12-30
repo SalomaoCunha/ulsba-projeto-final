@@ -125,7 +125,11 @@ Decisão: **PostgreSQL + PostGIS**.
   contra injeção SQL.
 - **CORS** restrito à origem do frontend.
 - **Segredos** no `.env`, fora do Git.
-- **Auditoria:** registo de quem consultou ou alterou fichas de utentes.
+- **Auditoria:** a tabela `auditoria`, só de acrescentar, guarda quem alterou
+  uma ficha de utente (com os valores antes e depois), quem a abriu e quem
+  mudou horários, reagendou ou cancelou voltas.
+- **Contas e sessão:** bloqueio de 5 minutos ao fim de 5 falhas de login; a
+  sessão renova-se durante o uso e avisa antes de terminar.
 - **Dados fictícios** em todo o desenvolvimento, por proteção de dados
   clínicos (RGPD). Não há integração com sistemas da ULSBA nesta fase.
 
