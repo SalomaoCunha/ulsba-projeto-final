@@ -4,6 +4,7 @@ import { getEquipas } from '../services/equipaService';
 import { getViaturas, getBloqueiosViaturas } from '../services/viaturaService';
 import { getUtentes } from '../services/utenteService';
 import { comAtrasoMinimo } from '../utils/comAtrasoMinimo';
+import { mensagemErro } from '../utils/mensagemErro';
 import type { Volta, VisitaAgenda } from '../types/volta';
 import type { Equipa } from '../types/equipa';
 import type { BloqueioViatura, Viatura } from '../types/viatura';
@@ -21,7 +22,7 @@ interface Opcoes {
   filtros: FiltrosAgendaValores;
   // Período visível no calendário (dia, semana ou mês).
   intervalo: Intervalo;
-  // Mês inteiro que contém o período visível.
+  // Grelha do mês que contém o período visível (com os dias dos meses vizinhos).
   intervaloMes: Intervalo;
 }
 
@@ -39,6 +40,7 @@ export function useDadosAgenda({ vista, filtros, intervalo, intervaloMes }: Opco
   const [utentes, setUtentes] = useState<Utente[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [erroReferencias, setErroReferencias] = useState<string | null>(null);
+  const [erroDados, setErroDados] = useState<string | null>(null);
 
   // Dados de referência (equipas, viaturas, utentes) usados para preencher os
   // filtros — não dependem do mês nem da vista, carregam-se uma só vez.
@@ -74,6 +76,12 @@ export function useDadosAgenda({ vista, filtros, intervalo, intervaloMes }: Opco
 
   const recarregarDadosVista = useCallback(() => {
     const idDoPedido = ++pedidoDadosVistaIdRef.current;
+    // Sem este aviso, um calendário vazio parecia dizer "não há voltas".
+    const aoFalhar = (erro: unknown) => {
+      if (idDoPedido === pedidoDadosVistaIdRef.current) {
+        setErroDados(mensagemErro(erro, 'Tente novamente dentro de momentos.'));
+      }
+    };
 
     if (vista === 'utente') {
       return getVisitasAgenda({
@@ -82,9 +90,11 @@ export function useDadosAgenda({ vista, filtros, intervalo, intervaloMes }: Opco
         estado: estadoVisita,
       })
         .then((dados) => {
-          if (idDoPedido === pedidoDadosVistaIdRef.current) setVisitas(dados);
+          if (idDoPedido !== pedidoDadosVistaIdRef.current) return;
+          setVisitas(dados);
+          setErroDados(null);
         })
-        .catch((erro) => console.error('Falha ao carregar visitas do utente:', erro));
+        .catch(aoFalhar);
     }
 
     return getVoltas({
@@ -95,9 +105,11 @@ export function useDadosAgenda({ vista, filtros, intervalo, intervaloMes }: Opco
       estado: estadoVolta,
     })
       .then((dados) => {
-        if (idDoPedido === pedidoDadosVistaIdRef.current) setVoltas(dados);
+        if (idDoPedido !== pedidoDadosVistaIdRef.current) return;
+        setVoltas(dados);
+        setErroDados(null);
       })
-      .catch((erro) => console.error('Falha ao carregar voltas:', erro));
+      .catch(aoFalhar);
   }, [vista, intervalo, equipaId, profissionalId, viaturaId, estadoVolta, utenteId, estadoVisita]);
 
   // TODAS as voltas e bloqueios de viaturas do mês, independentemente da
@@ -141,6 +153,7 @@ export function useDadosAgenda({ vista, filtros, intervalo, intervaloMes }: Opco
     utentes,
     carregando,
     erroReferencias,
+    erroDados,
     limparErroReferencias: () => setErroReferencias(null),
     recarregarDadosVista,
     recarregarVoltasEBloqueiosDoMes,

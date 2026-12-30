@@ -5,6 +5,7 @@ import type {
   EstadoVisita,
   VoltaCriar,
   VoltaDetalhe,
+  VoltaReagendar,
   VisitaAgenda,
   FiltrosVisitasAgenda,
   ResumoVolta,
@@ -111,6 +112,7 @@ interface ParagemDetalheDTO {
 // Forma real (snake_case) do detalhe completo de uma volta: inclui as paragens com
 // as respetivas visitas e, opcionalmente, o resumo calculado (ResumoVoltaDTO).
 interface VoltaDetalheDTO extends VoltaDTO {
+  motivo_cancelamento?: string | null;
   distancia_estimada_km: number | null;
   distancia_real_km: number | null;
   paragens: ParagemDetalheDTO[];
@@ -165,6 +167,7 @@ function mapearResumo(dto?: ResumoVoltaDTO): ResumoVolta | undefined {
 function mapearVoltaDetalhe(dto: VoltaDetalheDTO): VoltaDetalhe {
   return {
     ...mapearVolta(dto),
+    motivoCancelamento: dto.motivo_cancelamento ?? null,
     distanciaEstimadaKm: dto.distancia_estimada_km,
     distanciaRealKm: dto.distancia_real_km,
     percurso: dto.percurso ?? null,
@@ -427,6 +430,30 @@ export async function confirmarVolta(voltaId: number): Promise<VoltaDetalhe> {
 // Marca a volta como concluída (transição final do ciclo de vida, após confirmada).
 export async function concluirVolta(voltaId: number): Promise<VoltaDetalhe> {
   const dto = await apiFetch<VoltaDetalheDTO>(`/voltas/${voltaId}/concluir`, { method: 'PUT' });
+  return mapearVoltaDetalhe(dto);
+}
+
+// Cancela a volta inteira; as visitas por fazer ficam canceladas também.
+export async function cancelarVolta(voltaId: number, motivo: string): Promise<VoltaDetalhe> {
+  const dto = await apiFetch<VoltaDetalheDTO>(`/voltas/${voltaId}/cancelar`, {
+    method: 'PUT',
+    body: JSON.stringify({ motivo }),
+  });
+  return mapearVoltaDetalhe(dto);
+}
+
+// Muda a data, a hora, a equipa ou a viatura de uma volta que ainda não começou.
+// As visitas deslocam-se todas o mesmo tempo.
+export async function reagendarVolta(voltaId: number, dados: VoltaReagendar): Promise<VoltaDetalhe> {
+  const dto = await apiFetch<VoltaDetalheDTO>(`/voltas/${voltaId}/reagendar`, {
+    method: 'PUT',
+    body: JSON.stringify({
+      data: dados.data,
+      hora_partida: dados.horaPartida,
+      equipa_id: dados.equipaId,
+      viatura_id: dados.viaturaId,
+    }),
+  });
   return mapearVoltaDetalhe(dto);
 }
 

@@ -87,6 +87,10 @@ class UtenteResumo(BaseModel):
     cuidador_principal_nome: Optional[str]
     situacao_clinica: Optional[str] = None
     notas: Optional[str] = None
+    # Percurso do utente na equipa (RF02): vêm da view vw_utente_ficha.
+    data_referenciacao: Optional[date] = None
+    data_triagem: Optional[date] = None
+    data_admissao: Optional[date] = None
     lat: Optional[float]
     lng: Optional[float]
 
@@ -464,6 +468,19 @@ class LocalCriar(BaseModel):
 class UtenteInativar(BaseModel):
     motivo: str
     data_transicao: Optional[date] = None
+    # Tem de vir a True se houver visitas marcadas (ver /visitas-marcadas).
+    cancelar_visitas: bool = False
+
+
+# Visita ainda por fazer de um utente. `unica_da_volta`: ao cancelá-la, a volta
+# fica sem visitas e é cancelada também.
+class VisitaMarcada(BaseModel):
+    visita_id: int
+    volta_id: int
+    data: date
+    inicio_previsto: Optional[datetime]
+    volta_estado: str
+    unica_da_volta: bool
 
 
 # Corpo para reativar um utente previamente inativado — mesma lógica que
@@ -478,6 +495,20 @@ class VisitaCancelar(BaseModel):
     motivo: str
 
 
+# Corpo para cancelar uma volta inteira.
+class VoltaCancelar(BaseModel):
+    motivo: str = Field(max_length=300)
+
+
+# Corpo para reagendar uma volta ainda por começar (RF19). As visitas mantêm a
+# ordem, a duração e os intervalos; muda só o início.
+class VoltaReagendar(BaseModel):
+    data: date
+    hora_partida: time
+    equipa_id: int
+    viatura_id: int
+
+
 # ocorrencia
 # Corpo para registar uma ocorrência — tem de estar associada a exatamente
 # um de volta_id/visita_id (nunca aos dois, nunca a nenhum; ver validação
@@ -487,5 +518,12 @@ class OcorrenciaCriar(BaseModel):
     visita_id: Optional[int] = None
     tipo_ocorrencia_id: int
     visibilidade: str
+    texto: str
+    minutos_atraso: Optional[int] = None
+
+
+# Corpo para corrigir uma ocorrência (RF45): cria uma versão nova e mantém a
+# anterior. O tipo, a visibilidade e a visita ou volta não mudam.
+class OcorrenciaCorrigir(BaseModel):
     texto: str
     minutos_atraso: Optional[int] = None

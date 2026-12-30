@@ -23,6 +23,7 @@
 | `migrations/0012_percurso_estimado_volta.sql` | Acrescenta `volta.percurso_estimado`, o percurso por estrada desenhado no mapa. |
 | `migrations/0013_rotas_por_estrada_sem_falhas.sql` | Deixa gravar a rota por estrada em voltas antigas, apaga estimativas em linha reta e impede que voltem a existir. |
 | `migrations/0014_base_hospital_beja.sql` | Põe a base no Hospital José Joaquim Fernandes e apaga as rotas que partiam do ponto antigo, para serem recalculadas. |
+| `migrations/0015_auditoria_consultas.sql` | Acrescenta `CONSULTA` às operações de `auditoria`, para registar quem abre a ficha de um utente. |
 | `migrate/Dockerfile` e `migrate/runner.py` | Serviço Docker `db-migrate` que aplica apenas as migrações pendentes e mantém o histórico de versões. |
 | `migrate/test_runner.py` | Testes do mecanismo de migrações. |
 | `tests/0001_verificacao_postgis.sql` | Verificação SQL do modelo e do PostGIS; reverte os dados temporários com `ROLLBACK`. |
@@ -53,7 +54,7 @@ docker compose up -d --build
 O Docker segue esta sequência:
 
 1. Inicia `db` (PostgreSQL/PostGIS) e aguarda que esteja disponível.
-2. Executa `db-migrate`, aplicando `0001` → ... → `0014`, ou apenas as versões pendentes.
+2. Executa `db-migrate`, aplicando `0001` → ... → `0015`, ou apenas as versões pendentes.
 3. Inicia o backend FastAPI após a conclusão bem-sucedida das migrações.
 4. Inicia o frontend.
 
@@ -80,7 +81,7 @@ FROM public.schema_migrations
 ORDER BY version;
 ```
 
-Numa instalação nova, devem existir as versões 1 a 10 com `origem = 'migrate'`. Para verificar os níveis de urgência:
+Numa instalação nova, devem existir as versões 1 a 15 com `origem = 'migrate'`. Para verificar os níveis de urgência:
 
 ```sql
 SELECT codigo, designacao, ordem, ativo

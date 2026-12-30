@@ -17,7 +17,7 @@ import time
 import psycopg
 from psycopg.rows import dict_row
 
-from app.services.voltas_comum import estimar_rota_volta, obter_fator_tempo_viagem, percurso_wkt
+from app.services.voltas_comum import estimar_rota_volta, gravar_rota, obter_fator_tempo_viagem, percurso_wkt
 
 logger = logging.getLogger(__name__)
 
@@ -49,23 +49,7 @@ def _gravar_rota(conn, volta_id: int, paragens: list[tuple[int, int]], rota: dic
         ).fetchone()
         if por_preencher is None or _paragens(conn, volta_id) != paragens:
             return False
-        # Substitui todos os valores: uma distância guardada sem percurso pode
-        # ser de outra sequência de paragens, e os dados têm de vir todos da
-        # mesma rota.
-        conn.execute(
-            """
-            UPDATE volta
-            SET distancia_estimada_km = %s, metodo_distancia = 'ENCAMINHAMENTO_EXTERNO',
-                tempo_deslocacao_estimado_min = %s, percurso_estimado = ST_GeogFromText(%s)
-            WHERE id = %s
-            """,
-            (rota["distancia_km"], tempo_min, percurso_wkt(rota), volta_id),
-        )
-        for (paragem_id, _), troco in zip(paragens, rota["trocos"]):
-            conn.execute(
-                "UPDATE paragem SET distancia_desde_anterior_km = %s WHERE id = %s",
-                (troco["distancia_km"], paragem_id),
-            )
+        gravar_rota(conn, volta_id, [paragem_id for paragem_id, _ in paragens], rota, tempo_min)
     return True
 
 

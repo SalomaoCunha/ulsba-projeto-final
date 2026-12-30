@@ -174,12 +174,10 @@ def test_retirar_refaz_horario_pela_rota_que_sobra(sem_obter, rota):
     assert conn.escritas("DELETE FROM paragem") == [(102,)]
     assert rota == [[1101, 1103]]  # Base -> 101 -> 103 -> Base
 
-    # 09:30 + 14 -> visita 1 09:44-10:14, + 14 -> visita 3 10:28-10:58, + 14 -> regresso 11:12.
-    assert conn.escritas("UPDATE visita SET inicio_previsto") == [
-        (h(9, 44), h(10, 14), 1),
-        (h(10, 28), h(10, 58), 3),
-    ]
-    assert conn.escritas("UPDATE volta SET regresso_previsto") == [(h(11, 12), 10)]
+    # A visita 1 é anterior à retirada e mantém a hora (09:30-10:00); a 3 passa
+    # para 14 min depois dela (10:14-10:44) e o regresso para 10:58.
+    assert conn.escritas("UPDATE visita SET inicio_previsto") == [(h(10, 14), h(10, 44), 3)]
+    assert conn.escritas("UPDATE volta SET regresso_previsto") == [(h(10, 58), 10)]
     assert conn.escritas("UPDATE volta SET distancia_estimada_km") == [(30.0, 42, None, 10)]  # geometria vazia
     assert conn.escritas("UPDATE paragem SET distancia_desde_anterior_km") == [(10.0, 101), (10.0, 103)]
     assert conn.commits == 1

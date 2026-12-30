@@ -26,6 +26,8 @@ const TIPOS_LOCAL: { codigo: TipoLocalCodigo; label: string }[] = [
   { codigo: 'BASE', label: 'Base' },
 ];
 
+const CODIGO_POSTAL = /^\d{4}-\d{3}$/;
+
 // Ponto de partida do mapa ao criar um novo local: Beja (sede da ULSBA),
 // usado só como centro inicial — tem de ser confirmado/ajustado pelo utilizador.
 const PONTO_INICIAL = { lat: 38.016, lng: -7.872 };
@@ -254,6 +256,9 @@ const NovoUtentePage: React.FC = () => {
   // trocadas ou fora da área de atuação da ULSBA).
   const validarLocal = (): string | null => {
     if (!dadosLocal.morada.trim()) return 'Indica a morada do local.';
+    if (dadosLocal.codigoPostal.trim() && !CODIGO_POSTAL.test(dadosLocal.codigoPostal.trim())) {
+      return 'Código postal inválido, use o formato 7800-123.';
+    }
     if (!dadosLocal.localidade.trim()) return 'Indica a localidade do local.';
     if (!dadosLocal.concelhoId) return 'Seleciona o concelho do local.';
     if (dadosLocal.tipo !== 'DOMICILIO' && !dadosLocal.nome.trim()) {
@@ -380,8 +385,9 @@ const NovoUtentePage: React.FC = () => {
 
           <div className="row g-4 mb-4" style={{ maxWidth: '800px' }}>
             <div className="col-12 col-md-4">
-              <label className="form-label text-muted small fw-medium">N.º de Utente *</label>
+              <label htmlFor="utente-numeroUtente" className="form-label text-muted small fw-medium">N.º de Utente *</label>
               <input
+                id="utente-numeroUtente"
                 type="text"
                 className="form-control bg-light"
                 name="numeroUtente"
@@ -392,8 +398,9 @@ const NovoUtentePage: React.FC = () => {
               />
             </div>
             <div className="col-12 col-md-8">
-              <label className="form-label text-muted small fw-medium">Nome Completo *</label>
+              <label htmlFor="utente-nome" className="form-label text-muted small fw-medium">Nome Completo *</label>
               <input
+                id="utente-nome"
                 type="text"
                 className="form-control bg-light"
                 name="nome"
@@ -405,8 +412,9 @@ const NovoUtentePage: React.FC = () => {
             </div>
 
             <div className="col-12 col-md-4">
-              <label className="form-label text-muted small fw-medium">Género *</label>
+              <label htmlFor="utente-genero" className="form-label text-muted small fw-medium">Género *</label>
               <select
+                id="utente-genero"
                 className="form-select bg-light"
                 name="genero"
                 value={formData.genero}
@@ -419,8 +427,9 @@ const NovoUtentePage: React.FC = () => {
               </select>
             </div>
             <div className="col-12 col-md-4">
-              <label className="form-label text-muted small fw-medium">Data de Nascimento *</label>
+              <label htmlFor="utente-dataNascimento" className="form-label text-muted small fw-medium">Data de Nascimento *</label>
               <input
+                id="utente-dataNascimento"
                 type="date"
                 className="form-control bg-light"
                 name="dataNascimento"
@@ -430,8 +439,9 @@ const NovoUtentePage: React.FC = () => {
               />
             </div>
             <div className="col-12 col-md-4">
-              <label className="form-label text-muted small fw-medium">Contacto Telefónico</label>
+              <label htmlFor="utente-contacto" className="form-label text-muted small fw-medium">Contacto Telefónico</label>
               <input
+                id="utente-contacto"
                 type="text"
                 className="form-control bg-light"
                 name="contacto"
@@ -515,6 +525,8 @@ const NovoUtentePage: React.FC = () => {
                         id="novo-local-codigo-postal"
                         className="form-control bg-light"
                         name="codigoPostal"
+                        placeholder="7800-123"
+                        maxLength={8}
                         value={dadosLocal.codigoPostal}
                         onChange={handleLocalChange}
                         autoComplete="postal-code"
@@ -675,8 +687,9 @@ const NovoUtentePage: React.FC = () => {
             </div>
 
             <div className="col-12">
-              <label className="form-label text-muted small fw-medium">Situação Clínica</label>
+              <label htmlFor="utente-situacaoClinica" className="form-label text-muted small fw-medium">Situação Clínica</label>
               <textarea
+                id="utente-situacaoClinica"
                 className="form-control bg-light"
                 name="situacaoClinica"
                 rows={3}
@@ -687,8 +700,9 @@ const NovoUtentePage: React.FC = () => {
             </div>
 
             <div className="col-12">
-              <label className="form-label text-muted small fw-medium">Notas</label>
+              <label htmlFor="utente-notas" className="form-label text-muted small fw-medium">Notas</label>
               <textarea
+                id="utente-notas"
                 className="form-control bg-light"
                 name="notas"
                 rows={2}

@@ -19,11 +19,20 @@ todas as equipas em vez de só às suas.
 > Nomes de campos e tabelas devem coincidir com o modelo de dados
 > (ver `docs/modelo-dados.md`).
 
+## Erros
+
+As respostas de erro trazem `detail` em português. As recusas da base de dados
+são traduzidas num só sítio (`app/services/erros_bd.py`) e os campos inválidos
+(422) em `app/services/erros_validacao.py`. O commit é feito antes de a resposta
+ser enviada (`Depends(get_conn, scope="function")`): um 200 quer dizer que ficou
+mesmo gravado.
+
 ## Autenticação
 
 | Método | Rota | Descrição | Perfis |
 |---|---|---|---|
-| POST | /auth/login | Login, devolve token JWT | público |
+| POST | /auth/login | Login, devolve token JWT (60 min). Ao fim de 5 falhas seguidas a conta fica bloqueada 5 min (429) | público |
+| POST | /auth/renovar | Troca um token ainda válido por outro com a duração completa | todos |
 | GET | /auth/me | Utilizador autenticado, perfil e `vista_geral` | todos |
 
 ## Utentes
@@ -31,18 +40,19 @@ todas as equipas em vez de só às suas.
 | Método | Rota | Descrição | Perfis |
 |---|---|---|---|
 | GET | /utentes | Lista com filtros opcionais `nome`, `numero`. Exclui utentes com `estado=INATIVO` por omissão (RF03/RF07) | todos |
-| GET | /utentes/{id} | Ficha completa do utente (inclui inativos, para consulta de histórico) | todos |
+| GET | /utentes/{id} | Ficha completa do utente (inclui inativos, para consulta de histórico). Fica registado em `auditoria` quem a abriu (RNF04) | todos |
 | POST | /utentes | Criar utente | coordenador, admin |
 | PUT | /utentes/{id} | Editar dados da ficha (nome, contacto, situação clínica, notas) | coordenador, admin |
-| PUT | /utentes/{id}/coordenadas | Corrigir manualmente lat/lng do utente (ex. a partir do ecrã de Mapa) | coordenador, admin |
+| PUT | /utentes/{id}/coordenadas | Corrigir manualmente lat/lng do utente (ex. a partir do ecrã de Mapa). Recalcula a rota das voltas por concluir que passam por esse local, sem mudar as horas das visitas | coordenador, admin |
 | POST | /utentes/{id}/prioridade | Registar nova avaliação de prioridade/urgência | coordenador, enfermeiro |
 | GET | /utentes/{id}/historico-prioridade | Histórico de avaliações de prioridade | todos |
 | POST | /utentes/{id}/complexidade | Registar nova avaliação de complexidade (IDC-Pal) | coordenador, enfermeiro |
 | GET | /utentes/{id}/historico-complexidade | Histórico de avaliações de complexidade | todos |
 | POST | /utentes/{id}/equipa | Atribuir equipa responsável (fecha o período anterior automaticamente) | coordenador |
 | GET | /utentes/{id}/historico-equipa | Histórico de equipas responsáveis | todos |
+| GET | /utentes/{id}/visitas-marcadas | Visitas por fazer do utente, de hoje em diante (aviso antes de inativar) | todos |
 | PUT | /utentes/{id}/ativar | Passar o utente de REFERENCIADO a ATIVO, com motivo e data | coordenador, admin |
-| PUT | /utentes/{id}/inativar | Marcar utente como inativo, com motivo e data (RF03, RF07). 400 se já estiver inativo | coordenador, admin |
+| PUT | /utentes/{id}/inativar | Marcar utente como inativo, com motivo e data (RF03, RF07). 400 se já estiver inativo. Com visitas marcadas devolve 409, a não ser que venha `cancelar_visitas: true`, que as cancela | coordenador, admin |
 
 ## Locais
 
@@ -115,9 +125,12 @@ sobreposição entre voltas continuam a ser impostas pela BD na confirmação.
 | GET | /voltas/{id} | Detalhe completo: dados da volta + paragens aninhadas, cada uma com a sua lista de visitas (horários previstos/reais, estado, prioridade do utente) + `percurso` por estrada gravado no planeamento (Base → paragens → Base, `[lat, lng]`, ou `null`) + resumo calculado (durações, distância, avisos de coerência) e flags de permissão por volta/visita | utilizadores com âmbito de leitura |
 | PUT | /voltas/{id}/confirmar | Confirma uma volta em RASCUNHO (grava `confirmada_por`/`confirmada_em`, exigidos pela BD para qualquer estado seguinte). Recusa (409) se a viatura/equipa já estiver confirmada noutra volta com horário sobreposto | coordenador |
 | PUT | /voltas/{id}/concluir | Conclui uma volta confirmada/em curso apenas se todas as visitas estiverem concluídas ou canceladas; não cria horários reais nem participantes | coordenador com âmbito de leitura, profissional escalado |
+| PUT | /voltas/{id}/reagendar | Muda `data`, `hora_partida`, `equipa_id` e `viatura_id` de uma volta que ainda não começou (RF19). As visitas deslocam-se todas o mesmo tempo. 409 com a volta em conflito; 400 depois da hora-limite de Beja | coordenador |
+| PUT | /voltas/{id}/cancelar | Cancela a volta, com motivo obrigatório, e as visitas por fazer. 409 se já houver visitas feitas ou a decorrer | coordenador |
 | PUT | /voltas/{id}/horarios-reais | Regista a saída e/ou o regresso reais da volta e audita o autor. Em dois passos (RF47), ver abaixo | profissional de saúde escalado |
 | PUT | /voltas/{id}/visitas/{visita_id}/horarios-reais | Regista o início e/ou fim reais da visita em execução, audita o autor e propaga atrasos para as visitas seguintes. Em dois passos (RF47), ver abaixo | profissional de saúde da execução |
 | PUT | /voltas/{id}/visitas/{visita_id}/cancelar | Cancela uma visita planeada/em curso, com motivo obrigatório (RF29). Não permite cancelar uma visita já concluída ou cancelada | coordenador |
+| POST | /voltas/{id}/visitas/{visita_id}/retirar | Retira uma visita por iniciar, que volta a pendente. As anteriores mantêm a hora e as seguintes são refeitas pela rota que sobra | coordenador |
 
 Os dois `horarios-reais` nunca gravam ao primeiro pedido. Sem `confirmar`, devolvem
 a proposta: `visitas_alteradas` (horário atual e novo), `regresso_previsto`, aviso da
@@ -125,9 +138,7 @@ hora-limite de Beja, `conflitos` (mesmo utente, viatura, equipa e profissionais)
 `token_previsao`. Para gravar, repete-se o pedido com `confirmar: true` e esse
 `token_previsao`. Devolvem 409 se a agenda tiver mudado entretanto ou se houver conflitos.
 
-Não existe ainda edição de uma volta já criada (mudar equipa/viatura,
-adicionar ou remover uma visita) — só é possível cancelar visitas
-individuais ou concluir/confirmar a volta toda.
+Ainda não é possível acrescentar uma visita a uma volta já criada.
 
 ## Ocorrências
 
@@ -135,7 +146,8 @@ individuais ou concluir/confirmar a volta toda.
 |---|---|---|---|
 | GET | /ocorrencias/tipos | Catálogo de tipos ativos, incluindo visibilidade padrão | autenticados |
 | POST | /ocorrencias | Cria uma ocorrência de uma volta OU de uma visita (exatamente uma). Valida tipo, texto, visibilidade e minutos de atraso; o servidor atribui `autor_id` e a BD o instante (RNF04) | profissional de saúde da execução/escala |
-| GET | /ocorrencias | Lista ocorrências, filtros opcionais `volta_id`, `visita_id`; aplica âmbito de leitura e exclui notas clínicas para administradores | utilizadores autorizados |
+| POST | /ocorrencias/{id}/corrigir | Corrige o texto (e os minutos de atraso) criando uma versão nova; a anterior nunca é alterada (RF45). 409 se já tiver sido corrigida | profissional de saúde da execução/escala |
+| GET | /ocorrencias | Lista ocorrências em vigor, cada uma com `versoes_anteriores`. Filtros opcionais `volta_id`, `visita_id`; `incluir_visitas=true` junta às da volta as das suas visitas; aplica âmbito de leitura e exclui notas clínicas para administradores | utilizadores autorizados |
 
 A autorização de escrita usa `profissional.utilizador_id`, `profissional.ativo`,
 `visita_participante` (quando existem participantes) ou `volta_profissional`
@@ -171,8 +183,7 @@ Ainda não implementado (gestão de contas/perfis por um admin).
 
 - Autorização por perfil nos endpoints (hoje qualquer utilizador autenticado acede a tudo).
 - Paginação em `GET /utentes` e `GET /voltas`.
-- Editar uma volta depois de criada (mudar equipa/viatura, adicionar visita); cálculo real de distância da volta (hoje fica a `NULL`).
+- Acrescentar uma visita a uma volta já criada.
 - Geocodificação automática a partir da morada ao criar um local (hoje as coordenadas são só marcadas manualmente no mapa).
-- Vista de calendário por dia/semana (hoje `GET /voltas` já suporta os filtros, falta só o componente de calendário no frontend).
 - Rotas (algoritmo) e gestão de utilizadores: por implementar.
-- Mensagens e notificações (menu "Mensagens" e sino do mockup): fazem parte desta fase?
+- Mensagens e notificações (menu "Mensagens"): fazem parte desta fase?

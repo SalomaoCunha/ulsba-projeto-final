@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { NIVEIS_PRIORIDADE, type NivelPrioridade } from '@/config/niveis';
 import { getNiveisUrgencia } from '../services/nivelService';
+import { tomClaro } from '../utils/corDoTexto';
 
 // Níveis de prioridade configurados na BD (RF11). Os da configuração local só
 // servem até a resposta chegar, ou se o pedido falhar.
@@ -17,8 +18,10 @@ export function useNiveisPrioridade(): NivelPrioridade[] {
           ordem: item.ordem,
           label: item.designacao,
           icone: item.designacao.toLowerCase().startsWith('urgente') ? 'bi-exclamation-triangle-fill' : 'bi-clock-fill',
-          corBg: item.cor_hex,
-          corTexto: NIVEIS_PRIORIDADE.find((nivel) => nivel.valor === item.designacao)?.corTexto ?? '#fff',
+          // Tom claro da cor da BD com texto escuro: sobre a cor viva, o texto
+          // não tinha contraste suficiente (RNF08).
+          corBg: tomClaro(item.cor_hex),
+          corTexto: '#212529',
           corDot: item.cor_hex,
         })));
       })

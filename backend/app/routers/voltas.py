@@ -1,7 +1,7 @@
 """Voltas: consulta (lista, agenda de visitas, ficha) e planeamento (criar, confirmar, concluir).
 
-O registo da execução (horários reais, cancelar e retirar visitas) está em
-voltas_execucao.py; as funções partilhadas em app/services/voltas_comum.py.
+Cancelar e reagendar uma volta está em voltas_alteracao.py e o registo da
+execução (horários reais, cancelar e retirar visitas) em voltas_execucao.py; as funções partilhadas em app/services/voltas_comum.py.
 """
 from datetime import date, datetime, time, timedelta
 from typing import Optional
@@ -25,6 +25,7 @@ from app.services.voltas_comum import (
     LISBOA,
     carregar_visitas_para_ajuste,
     commit_ou_erro,
+    exigir_utentes_livres,
     estimar_rota_volta,
     mensagem_conflito_confirmacao,
     obter_fator_tempo_viagem,
@@ -33,10 +34,18 @@ from app.services.voltas_comum import (
     percurso_de_geojson,
     minimos_horarios_reais,
     percurso_wkt,
+    tratar_erro_bd,
     validar_viatura_para_data,
 )
 
 router = APIRouter(prefix="/voltas", tags=["voltas"])
+
+
+def _mensagem_inativos(nomes: list[str]) -> str:
+    return (
+        f"{', '.join(nomes)}: utente(s) inativo(s), não podem ter visitas marcadas. "
+        "Retire-os da volta ou reative-os na lista de utentes."
+    )
 
 
 def _agrupar_utentes_por_local(utente_ids: list[int], conn) -> dict[int, list[int]]:
@@ -54,9 +63,13 @@ def _agrupar_utentes_por_local(utente_ids: list[int], conn) -> dict[int, list[in
         raise HTTPException(status_code=400, detail="A lista de utentes contém duplicados.")
 
     utentes = conn.execute(
-        "SELECT id, local_id FROM utente WHERE id = ANY(%s)",
+        "SELECT id, nome, estado::text AS estado, local_id FROM utente WHERE id = ANY(%s)",
         (utente_ids,),
     ).fetchall()
+    # RF07: um utente inativo sai do planeamento.
+    inativos = [utente["nome"] for utente in utentes if utente.get("estado") == "INATIVO"]
+    if inativos:
+        raise HTTPException(status_code=409, detail=_mensagem_inativos(inativos))
     local_por_utente = {utente["id"]: utente["local_id"] for utente in utentes}
     agrupado: dict[int, list[int]] = {}
 
@@ -170,7 +183,7 @@ def _validar_horarios_personalizados(
 )
 def prever_horarios(
     dados: VoltaHorariosPrever,
-    conn=Depends(get_conn),
+    conn=Depends(get_conn, scope="function"),
 ):
     agrupado = _agrupar_utentes_por_local(dados.utente_ids, conn)
     # Sem rota por estrada (ORS em baixo, sem quota, local sem coordenadas),
@@ -218,7 +231,7 @@ def listar(
     viatura_id: Optional[int] = None,
     profissional_id: Optional[int] = None,
     estado: Optional[str] = None,
-    conn=Depends(get_conn),
+    conn=Depends(get_conn, scope="function"),
     utilizador: dict = Depends(get_current_user),
 ):
     # Lista voltas no intervalo [data_inicio, data_fim], com filtros
@@ -227,7 +240,7 @@ def listar(
     # por isso traduz-se para "a equipa da volta tem este profissional como
     # membro em vigor" via subquery a equipa_membro.
     base = """
-        SELECT v.id, v.data, v.designacao, v.estado,
+        SELECT v.id, v.data, v.designacao, v.estado, v.motivo_cancelamento,
                v.equipa_id, e.codigo AS equipa_codigo,
                v.viatura_id, vi.matricula AS viatura_matricula,
                v.partida_prevista, v.regresso_previsto
@@ -279,7 +292,7 @@ def listar_visitas(
     viatura_id: Optional[int] = None,
     profissional_id: Optional[int] = None,
     estado: Optional[str] = None,
-    conn=Depends(get_conn),
+    conn=Depends(get_conn, scope="function"),
     utilizador: dict = Depends(get_current_user),
 ):
     # Agenda de visitas (não de voltas): uma linha por visita individual,
@@ -362,7 +375,7 @@ def listar_visitas(
 
 
 @router.post("", status_code=201)
-def criar(dados: VoltaCriar, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def criar(dados: VoltaCriar, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     # A viatura é escolhida autonomamente para esta volta, sem associação
     # permanente à equipa. Validar também no backend (não só no React).
     validar_viatura_para_data(dados.viatura_id, dados.data, conn)
@@ -447,13 +460,19 @@ def criar(dados: VoltaCriar, conn=Depends(get_conn), utilizador: dict = Depends(
             ),
         )
 
+    exigir_utentes_livres(conn, [
+        (utente_id, inicio, fim)
+        for indice, utente_ids in enumerate(agrupado.values())
+        for utente_id, (inicio, fim) in zip(utente_ids, horarios[indice])
+    ])
+
     # distancia_estimada_km e metodo_distancia têm de ir juntos (constraint
     # ck_volta_distancia_estimada), tal como ficam ambos nulos sem rota.
     distancia_estimada_km = rota["distancia_km"] if rota is not None else None
     metodo_distancia = "ENCAMINHAMENTO_EXTERNO" if rota is not None else None
     tempo_deslocacao_min = sum(tempos_viagem_min) if tempos_viagem_min is not None else None
 
-    try:
+    with tratar_erro_bd(conn):
         volta_id = conn.execute(
             """
             INSERT INTO volta (data, equipa_id, viatura_id, partida_prevista, regresso_previsto, criada_por,
@@ -465,9 +484,6 @@ def criar(dados: VoltaCriar, conn=Depends(get_conn), utilizador: dict = Depends(
             (dados.data, dados.equipa_id, dados.viatura_id, partida, regresso_previsto, utilizador["id"],
              distancia_estimada_km, metodo_distancia, tempo_deslocacao_min, percurso_wkt(rota)),
         ).fetchone()["id"]
-    except psycopg.Error as erro:
-        conn.rollback()
-        raise HTTPException(status_code=400, detail=str(erro).split("\n", 1)[0]) from erro
 
     # Escala por omissão: a composição atual da equipa (ajustável depois).
     # Sem isto, volta_profissional fica sempre vazia e uma visita nunca
@@ -533,7 +549,7 @@ def criar(dados: VoltaCriar, conn=Depends(get_conn), utilizador: dict = Depends(
 
 
 @router.put("/{volta_id}/confirmar")
-def confirmar(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def confirmar(volta_id: int, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     # ck_volta_confirmada_completa (migração 0001) exige confirmada_por e
     # confirmada_em preenchidos para qualquer estado que não seja
     # RASCUNHO/CANCELADA — sem este passo, nunca é possível avançar uma
@@ -554,6 +570,19 @@ def confirmar(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(
     if detalhes and detalhes["viatura_id"] is not None:
         validar_viatura_para_data(detalhes["viatura_id"], detalhes["data"], conn)
 
+    inativos = conn.execute(
+        """
+        SELECT DISTINCT u.nome FROM visita vis
+        JOIN paragem p ON p.id = vis.paragem_id
+        JOIN utente u ON u.id = vis.utente_id
+        WHERE p.volta_id = %s AND vis.estado <> 'CANCELADA' AND u.estado = 'INATIVO'
+        ORDER BY u.nome
+        """,
+        (volta_id,),
+    ).fetchall()
+    if inativos:
+        raise HTTPException(status_code=409, detail=_mensagem_inativos([i["nome"] for i in inativos]))
+
     try:
         conn.execute(
             """
@@ -573,7 +602,7 @@ def confirmar(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(
 
 
 @router.put("/{volta_id}/concluir")
-def concluir(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def concluir(volta_id: int, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     # Concluir é uma operação administrativa/da tripulação, mas nunca fabrica
     # horários reais nem participantes. Cada visita é registada antes de fechar.
     if utilizador["perfil"] != "COORDENADOR":
@@ -599,7 +628,7 @@ def concluir(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(g
 
 
 @router.get("/{volta_id}")
-def obter(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_current_user)):
+def obter(volta_id: int, conn=Depends(get_conn, scope="function"), utilizador: dict = Depends(get_current_user)):
     # Ficha completa de uma volta: dados da volta + todas as paragens (com
     # coordenadas para o mapa) + todas as visitas de cada paragem + um
     # resumo calculado (durações, distâncias, alertas de coerência,
@@ -614,7 +643,7 @@ def obter(volta_id: int, conn=Depends(get_conn), utilizador: dict = Depends(get_
         parametros.extend([utilizador["id"], utilizador["id"]])
     volta = conn.execute(
         f"""
-        SELECT v.id, v.data, v.designacao, v.estado,
+        SELECT v.id, v.data, v.designacao, v.estado, v.motivo_cancelamento,
                v.equipa_id, e.codigo AS equipa_codigo,
                v.viatura_id, vi.matricula AS viatura_matricula,
                v.partida_prevista, v.regresso_previsto,

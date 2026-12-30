@@ -1,5 +1,6 @@
-import { addDays, endOfDay, format, isSameDay, isToday, startOfDay, startOfWeek } from 'date-fns';
+import { addDays, endOfDay, endOfMonth, format, isSameDay, isToday, startOfDay, startOfMonth } from 'date-fns';
 import { pt } from 'date-fns/locale';
+import { inicioDaSemana } from '../../utils/semana';
 import { LABEL_ESTADO_VOLTA } from '../../config/estadoVolta';
 import { LABEL_ESTADO_VISITA, type EventoAgenda, type VistaCalendario } from './tiposAgenda';
 
@@ -16,7 +17,7 @@ interface Props {
 const descreverPeriodo = (dataAtual: Date, vistaCalendario: VistaCalendario) => {
   if (vistaCalendario === 'day') return `de ${format(dataAtual, 'd MMMM yyyy', { locale: pt })}`;
   if (vistaCalendario === 'week') {
-    return `da semana de ${format(startOfWeek(dataAtual, { locale: pt }), 'd MMM', { locale: pt })}`;
+    return `da semana de ${format(inicioDaSemana(dataAtual), 'd MMM', { locale: pt })}`;
   }
   return `de ${format(dataAtual, 'MMMM yyyy', { locale: pt })}`;
 };
@@ -71,9 +72,12 @@ const LinhaEvento = ({ evento, onAbrir }: { evento: EventoAgenda; onAbrir: (even
 // grelha; na semana substitui-a (7 colunas não cabem num telemóvel), com os
 // eventos separados por dia.
 function ListaEventosMobile({ eventos, dataAtual, vistaCalendario, onAbrirEvento, onAgendar }: Props) {
-  // Os bloqueios de viatura vêm sempre do mês inteiro: no dia mostram-se só os desse dia.
-  const eventosVisiveis = vistaCalendario === 'day' ? eventosNoDia(eventos, dataAtual) : eventos;
-  const primeiroDia = startOfWeek(dataAtual, { locale: pt });
+  // Os eventos vêm da grelha do mês inteiro, com os dias dos meses vizinhos: a
+  // lista mostra só os do dia ou do mês indicado no título.
+  const eventosVisiveis = vistaCalendario === 'day'
+    ? eventosNoDia(eventos, dataAtual)
+    : eventos.filter((evento) => evento.start <= endOfMonth(dataAtual) && evento.end >= startOfMonth(dataAtual));
+  const primeiroDia = inicioDaSemana(dataAtual);
 
   return (
     <section className={`agenda-lista-mobile agenda-lista-${vistaCalendario} d-md-none`} aria-labelledby="agenda-eventos-mobile-titulo">

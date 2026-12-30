@@ -7,10 +7,25 @@ import VerUtenteModal from '../components/VerUtenteModal';
 import EditarUtenteModal from '../components/EditarUtenteModal';
 import FiltrosUtentesPainel from '../components/FiltrosUtentesPainel';
 import EcraCarregamento from '../components/EcraCarregamento';
+import ErroCarregamento from '../components/ErroCarregamento';
+import { mensagemErro } from '../utils/mensagemErro';
 import { useSituacaoVisitas } from '../hooks/useSituacaoVisitas';
 import { comAtrasoMinimo } from '../utils/comAtrasoMinimo';
 import { filtrarUtentes, filtrosVazios, type FiltrosUtentes } from '../utils/filtrosUtentes';
 import { formatarData } from '../utils/formatarData';
+import { ordenarUtentes, type CampoOrdenacao, type Ordenacao } from '../utils/ordenarUtentes';
+
+// Colunas da tabela (RF08: clicar no título ordena).
+const COLUNAS: { campo: CampoOrdenacao | null; label: string }[] = [
+  { campo: 'numeroUtente', label: 'N.º Utente' },
+  { campo: 'nome', label: 'Nome' },
+  { campo: 'equipaResponsavel', label: 'Equipa Responsável' },
+  { campo: null, label: 'Contacto' }, // sem ordenação
+  { campo: 'ultimaVisita', label: 'Última Visita' },
+  { campo: 'prioridade', label: 'Prioridade' },
+  { campo: 'complexidade', label: 'Complexidade' },
+  { campo: 'estado', label: 'Estado' },
+];
 
 // Lista de utentes com pesquisa por nome/número, filtros avançados, paginação
 // e modais para ver/editar um utente sem saír desta página.
@@ -27,6 +42,10 @@ const UtentesPage: React.FC = () => {
   const [modalVerAberto, setModalVerAberto] = useState(false);
   const [modalEditarAberto, setModalEditarAberto] = useState(false);
   const [carregando, setCarregando] = useState(true);
+  const [erroCarga, setErroCarga] = useState<string | null>(null);
+  // Muda para repetir o pedido (botão "Tentar novamente").
+  const [tentativa, setTentativa] = useState(0);
+  const [ordenacao, setOrdenacao] = useState<Ordenacao>({ campo: 'nome', descendente: false });
   const [paginaAtual, setPaginaAtual] = useState(1);
   const ITENS_POR_PAGINA = 10;
 
@@ -38,9 +57,21 @@ const UtentesPage: React.FC = () => {
   useEffect(() => {
     comAtrasoMinimo(getUtentes({ incluirInativos: true }))
       .then(setUtentes)
-      .catch(() => setUtentes([]))
+      .catch((erro) => setErroCarga(mensagemErro(erro, 'Tente novamente dentro de momentos.')))
       .finally(() => setCarregando(false));
-  }, []);
+  }, [tentativa]);
+
+  const tentarNovamente = () => {
+    setCarregando(true);
+    setErroCarga(null);
+    setTentativa((atual) => atual + 1);
+  };
+
+  // Primeiro clique ordena de forma ascendente; o segundo, no mesmo título, inverte.
+  const ordenarPor = (campo: CampoOrdenacao) => {
+    setOrdenacao((atual) => ({ campo, descendente: atual.campo === campo && !atual.descendente }));
+    setPaginaAtual(1);
+  };
 
   useEffect(() => {
     const utenteId = (location.state as { utenteId?: string | number } | null)?.utenteId;
@@ -78,7 +109,7 @@ const UtentesPage: React.FC = () => {
       return <span className="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 px-2 py-1 rounded-pill">Ativo</span>;
     }
     if (estado === 'Referenciado') {
-      return <span className="badge bg-warning bg-opacity-10 text-warning border border-warning border-opacity-25 px-2 py-1 rounded-pill">Referenciado</span>;
+      return <span className="badge bg-warning bg-opacity-10 text-warning-emphasis border border-warning border-opacity-25 px-2 py-1 rounded-pill">Referenciado</span>;
     }
     return <span className="badge bg-secondary bg-opacity-10 text-secondary border border-secondary border-opacity-25 px-2 py-1 rounded-pill">Inativo</span>;
   };
@@ -99,11 +130,11 @@ const UtentesPage: React.FC = () => {
   // Aplica primeiro os filtros avançados (painel de filtros) e depois a
   // pesquisa livre por nome, número de utente ou localidade, só no texto já filtrado.
   const termo = termoPesquisa.trim().toLowerCase();
-  const utentesFiltrados = filtrarUtentes(utentes, filtros, situacaoVisitas.porUtente).filter((u) =>
+  const utentesFiltrados = ordenarUtentes(filtrarUtentes(utentes, filtros, situacaoVisitas.porUtente).filter((u) =>
     // Os inativos só aparecem quando se pedem explicitamente (RF03).
     (u.estado !== 'Inativo' || filtros.estado === 'Inativo') &&
     (!termo || u.nome.toLowerCase().includes(termo) || u.numeroUtente.toLowerCase().includes(termo) || u.localidade.toLowerCase().includes(termo)),
-  );
+  ), ordenacao);
 
   // Paginação client-side sobre a lista já filtrada. paginaValida garante que,
   // se um filtro reduzir o número de páginas, a página atual nunca fica
@@ -115,15 +146,30 @@ const UtentesPage: React.FC = () => {
     paginaValida * ITENS_POR_PAGINA,
   );
 
+  // Regista a abertura da ficha (RNF04) sem mexer no formulário já aberto.
+  const registarAbertura = (utente: Utente) => {
+    getUtenteById(String(utente.id)).catch(() => undefined);
+  };
+
+  // Mostra logo os dados da lista e pede a ficha ao servidor: traz os dados
+  // mais recentes e deixa registado quem a abriu (RNF04).
+  const abrirFicha = (utente: Utente) => {
+    setUtenteEmFoco(utente);
+    getUtenteById(String(utente.id))
+      .then((ficha) => setUtenteEmFoco((atual) => (atual?.id === ficha.id ? ficha : atual)))
+      .catch(() => undefined);
+  };
+
   // Abre o modal de visualização (só leitura) para o utente selecionado.
   const abrirVisualizacao = (utente: Utente) => {
-    setUtenteEmFoco(utente);
+    abrirFicha(utente);
     setModalVerAberto(true);
   };
 
   // Abre diretamente o modal de edição para o utente selecionado.
   const abrirEdicao = (utente: Utente) => {
     setUtenteEmFoco(utente);
+    registarAbertura(utente);
     setModalEditarAberto(true);
   };
 
@@ -147,6 +193,10 @@ const UtentesPage: React.FC = () => {
     return (
       <EcraCarregamento mensagem="A ligar ao servidor. Na primeira vez pode demorar um pouco mais (o servidor estava a dormir)." />
     );
+  }
+
+  if (erroCarga) {
+    return <ErroCarregamento titulo="Não foi possível carregar os utentes." detalhe={erroCarga} onTentarNovamente={tentarNovamente} />;
   }
 
   return (
@@ -180,6 +230,7 @@ const UtentesPage: React.FC = () => {
               type="text"
               className="form-control utentes-search-input border-start-0"
               placeholder="Pesquisar por nome, número ou localidade..."
+              aria-label="Pesquisar utentes"
               value={termoPesquisa}
               onChange={(e) => {
                 setTermoPesquisa(e.target.value);
@@ -188,7 +239,29 @@ const UtentesPage: React.FC = () => {
             />
           </div>
 
-          <div className="d-flex gap-2">
+          <div className="d-flex gap-2 mw-100">
+            {/* No telemóvel não há títulos de colunas para clicar. */}
+            <select
+              className="form-select d-md-none"
+              style={{ minWidth: 0 }}
+              aria-label="Ordenar utentes"
+              value={`${ordenacao.campo}${ordenacao.descendente ? '-desc' : ''}`}
+              onChange={(e) => {
+                const [campo, sentido] = e.target.value.split('-');
+                setOrdenacao({ campo: campo as CampoOrdenacao, descendente: sentido === 'desc' });
+                setPaginaAtual(1);
+              }}
+            >
+              <option value="nome">Nome (A a Z)</option>
+              <option value="nome-desc">Nome (Z a A)</option>
+              <option value="prioridade">Mais urgentes primeiro</option>
+              <option value="ultimaVisita">Há mais tempo sem visita</option>
+              <option value="ultimaVisita-desc">Visitados há menos tempo</option>
+              <option value="complexidade">Mais complexos primeiro</option>
+              <option value="equipaResponsavel">Equipa</option>
+              <option value="numeroUtente">N.º de utente</option>
+              <option value="estado">Estado</option>
+            </select>
             <button className={`btn utentes-filter-button d-flex align-items-center gap-2 ${filtrosAbertos ? 'is-open' : ''}`} onClick={() => setFiltrosAbertos(!filtrosAbertos)}>
               <i className="bi bi-funnel-fill"></i> Filtros
             </button>
@@ -253,23 +326,34 @@ const UtentesPage: React.FC = () => {
           <table className="table table-hover align-middle mb-0 utentes-table">
             <thead className="table-light text-muted small">
               <tr>
-                <th className="fw-medium border-bottom-0 ps-4 py-3">N.º Utente</th>
-                <th className="fw-medium border-bottom-0 py-3">Nome</th>
-                <th className="fw-medium border-bottom-0 py-3">Equipa Responsável</th>
-                <th className="fw-medium border-bottom-0 py-3">Contacto</th>
-                <th className="fw-medium border-bottom-0 py-3">Última Visita</th>
-                <th className="fw-medium border-bottom-0 py-3">Prioridade</th>
-                <th className="fw-medium border-bottom-0 py-3">Complexidade</th>
-                <th className="fw-medium border-bottom-0 py-3">Estado</th>
-                <th className="fw-medium border-bottom-0 pe-4 py-3 text-end">Ações</th>
+                {COLUNAS.map(({ campo, label }) => {
+                  if (campo === null) return <th key={label} className="fw-medium border-bottom-0 py-3">{label}</th>;
+                  const ativa = ordenacao.campo === campo;
+                  return (
+                    <th
+                      key={campo}
+                      aria-sort={ativa ? (ordenacao.descendente ? 'descending' : 'ascending') : undefined}
+                      className={`fw-medium border-bottom-0 py-3 ${campo === 'numeroUtente' ? 'ps-3' : ''}`}
+                    >
+                      <button type="button" className="utentes-ordenar" title={`Ordenar por ${label}`} onClick={() => ordenarPor(campo)}>
+                        {label}
+                        <i
+                          className={`bi ${ativa ? (ordenacao.descendente ? 'bi-arrow-down' : 'bi-arrow-up') : 'bi-arrow-down-up'}`}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    </th>
+                  );
+                })}
+                <th className="fw-medium border-bottom-0 pe-3 py-3 text-end">Ações</th>
               </tr>
             </thead>
             <tbody className="border-top-0">
               {utentesDaPagina.map((utente) => (
                 <tr key={utente.id}>
-                  <td className="ps-4 py-3 text-muted">{utente.numeroUtente}</td>
+                  <td className="ps-3 py-3 text-muted">{utente.numeroUtente}</td>
                   <td className="py-3 fw-medium text-dark text-nowrap">
-                    <div className="d-flex align-items-center gap-3">
+                    <div className="d-flex align-items-center gap-2">
                       <div className="bg-primary bg-opacity-10 text-primary rounded-circle d-flex align-items-center justify-content-center flex-shrink-0" style={{ width: '32px', height: '32px' }}>
                         <i className="bi bi-person-fill"></i>
                       </div>
@@ -277,14 +361,14 @@ const UtentesPage: React.FC = () => {
                     </div>
                   </td>
                   <td className="py-3 text-muted">{utente.equipaResponsavel || '—'}</td>
-                  <td className="py-3 text-muted">{utente.telefone || '—'}</td>
+                  <td className="py-3 text-muted text-nowrap">{utente.telefone || '—'}</td>
                   <td className="py-3 text-muted">{formatarData(utente.ultimaVisita)}</td>
                   <td className="py-3">{getBadgePrioridade(utente.prioridade)}</td>
                   <td className="py-3">{getBadgeComplexidade(utente.complexidade)}</td>
                   <td className="py-3">{getBadgeEstado(utente.estado)}</td>
-                  <td className="pe-4 py-3 text-end">
+                  <td className="pe-3 py-3 text-end text-nowrap">
                     <button
-                      className="btn btn-sm btn-light text-primary me-2 shadow-sm border"
+                      className="btn btn-sm btn-light text-primary me-1 shadow-sm border"
                       onClick={() => abrirVisualizacao(utente)}
                       title="Ver"
                     >
@@ -342,13 +426,16 @@ const UtentesPage: React.FC = () => {
         onEditar={passarDeVerParaEditar}
       />
 
-      <EditarUtenteModal
-        key={utenteEmFoco?.id}
-        utente={utenteEmFoco}
-        show={modalEditarAberto}
-        onHide={() => setModalEditarAberto(false)}
-        onGuardar={guardarEdicao}
-      />
+      {/* Só existe enquanto está aberto: ao fechar, o formulário é descartado
+          e "Cancelar" não deixa alterações por guardar para a vez seguinte. */}
+      {modalEditarAberto && (
+        <EditarUtenteModal
+          utente={utenteEmFoco}
+          show
+          onHide={() => setModalEditarAberto(false)}
+          onGuardar={guardarEdicao}
+        />
+      )}
     </div>
   );
 };

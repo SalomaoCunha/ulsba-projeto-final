@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import MainLayout from '@/layouts/MainLayout';
 import DashboardPage from '@/pages/DashboardPage';
 import UtentesPage from '@/pages/UtentesPage';
@@ -14,6 +14,7 @@ import MensagensPage from './pages/MensagensPage';
 import ConfiguracoesPage from './pages/ConfiguracoesPage';
 import LoginPage from './pages/LoginPage';
 import VoltaDetalhePage from './pages/VoltaDetalhePage';
+import NaoEncontradaPage from './pages/NaoEncontradaPage';
 import ProtectedRoute from './components/ProtectedRoute';
 
 // Componente raiz da aplicação: define todas as rotas da SPA.
@@ -42,11 +43,9 @@ export default function App() {
             <Route path="/relatorios" element={<RelatoriosPage />} />
             <Route path="/mensagens" element={<MensagensPage />} />
             <Route path="/configuracoes" element={<ConfiguracoesPage />} />
+            <Route path="*" element={<NaoEncontradaPage />} />
           </Route>
         </Route>
-
-        {/* Redirecionar qualquer URL inválido para a raiz */}
-        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>
   );

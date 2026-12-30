@@ -19,3 +19,20 @@ export function logout() {
   localStorage.removeItem('token');
   window.location.href = '/login';
 }
+
+// Hora a que o token guardado expira (ms), ou null se não for um JWT legível.
+export function expiracaoDaSessao(): number | null {
+  try {
+    const conteudo = localStorage.getItem('token')?.split('.')[1] ?? '';
+    const { exp } = JSON.parse(atob(conteudo.replace(/-/g, '+').replace(/_/g, '/')));
+    return typeof exp === 'number' ? exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+// Troca o token atual por um novo, com a duração completa.
+export async function renovarSessao(): Promise<void> {
+  const { access_token } = await apiFetch<{ access_token: string }>('/auth/renovar', { method: 'POST' });
+  localStorage.setItem('token', access_token);
+}

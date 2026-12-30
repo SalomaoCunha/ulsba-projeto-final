@@ -54,7 +54,7 @@ class ConnFicticia:
             return Cursor({"estado": "OPERACIONAL"})
         if texto.startswith("SELECT 1 FROM VIATURA_BLOQUEIO"):
             return Cursor(None)
-        if texto.startswith("SELECT ID, LOCAL_ID FROM UTENTE"):
+        if texto.startswith("SELECT ID, NOME, ESTADO::TEXT AS ESTADO, LOCAL_ID FROM UTENTE"):
             return Cursor(self.utentes)
         if texto.startswith("SELECT VALOR FROM PARAMETRO_SISTEMA"):
             return Cursor(None)

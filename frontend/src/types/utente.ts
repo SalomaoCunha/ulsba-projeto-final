@@ -10,6 +10,8 @@ export interface Utente {
   id: string | number;
   numeroUtente: string;
   nome: string;
+  genero: string;
+  idade: number | null;
   dataNascimento: string;
   ultimaVisita: string;
   telefone: string;
@@ -30,6 +32,19 @@ export interface Utente {
   complexidade: ComplexidadeValor;
   historicoComplexidade: AlteracaoComplexidade[];
   estado: 'Ativo' | 'Referenciado' | 'Inativo';
+  dataReferenciacao: string | null;
+  dataTriagem: string | null;
+  dataAdmissao: string | null;
+}
+
+// Visita ainda por fazer, para o aviso antes de desativar um utente.
+export interface VisitaMarcada {
+  visita_id: number;
+  volta_id: number;
+  data: string;
+  inicio_previsto: string | null;
+  // A volta só tem esta visita: cancelá-la cancela também a volta.
+  unica_da_volta: boolean;
 }
 
 // Registo de uma mudança de nível de prioridade de um utente (para fins de auditoria/histórico).

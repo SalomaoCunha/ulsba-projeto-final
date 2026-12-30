@@ -1,4 +1,5 @@
 import type { ToolbarProps } from 'react-big-calendar';
+import { capitalizar } from '../../utils/capitalizar';
 import type { EventoAgenda } from './tiposAgenda';
 
 // Barra de navegação customizada do calendário (substitui a toolbar padrão do
@@ -24,7 +25,7 @@ function BarraCalendario({ label, onNavigate, view, onView }: ToolbarProps<Event
         >
           <i className="bi bi-chevron-left"></i>
         </button>
-        <span className="fw-medium text-capitalize">{label}</span>
+        <span className="fw-medium">{capitalizar(label)}</span>
         <button
           type="button"
           className="btn btn-sm btn-outline-secondary"

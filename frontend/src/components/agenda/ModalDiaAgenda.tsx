@@ -56,7 +56,7 @@ function ModalDiaAgenda({
   return (
     <Modal show={dia !== null} onHide={onFechar} centered size="lg">
       <Modal.Header closeButton>
-        <Modal.Title className="text-capitalize fs-6">
+        <Modal.Title className="fs-6">
           {dia && format(dia, "d 'de' MMMM", { locale: pt })}
           {sufixoTitulo}
         </Modal.Title>

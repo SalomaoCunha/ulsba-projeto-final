@@ -14,6 +14,20 @@ interface Props {
 const formatarMorada = (utente: Utente) =>
   `${utente.ruaNumero}, ${utente.codigoPostal} ${utente.localidade} (${utente.concelho})`;
 
+// "3/11", ou "3/11/2025" se não for do ano corrente.
+const diaMes = (data: string) => {
+  const [ano, mes, dia] = data.split('-').map(Number);
+  return ano === new Date().getFullYear() ? `${dia}/${mes}` : `${dia}/${mes}/${ano}`;
+};
+
+// Percurso do utente na equipa, numa só linha (RF02).
+const descreverPercurso = (utente: Utente) =>
+  [
+    utente.dataReferenciacao && `Referenciado a ${diaMes(utente.dataReferenciacao)}`,
+    utente.dataTriagem && `Triado a ${diaMes(utente.dataTriagem)}`,
+    utente.dataAdmissao && `Admitido a ${diaMes(utente.dataAdmissao)}`,
+  ].filter(Boolean).join(' · ');
+
 // Cartão com a ficha detalhada de um utente (dados pessoais, morada, situação
 // clínica, notas, etc.). É reutilizado tanto no Dashboard como dentro do
 // VerUtenteModal — por isso não sabe nada sobre modais, só mostra dados e
@@ -29,6 +43,7 @@ const FichaUtenteCard: React.FC<Props> = ({ utente, onEditar }) => {
   }
 
   const nivelComplexidade = getNivelComplexidade(utente.complexidade);
+  const percurso = descreverPercurso(utente);
 
   return (
     <div className="card shadow-sm border-0 h-100 d-flex flex-column" style={{ minHeight: 0, maxHeight: '100%' }}>
@@ -47,15 +62,15 @@ const FichaUtenteCard: React.FC<Props> = ({ utente, onEditar }) => {
           <span className="badge bg-success-subtle text-success border border-success-subtle px-3 py-2 rounded-pill">
             {utente.estado}
           </span>
-          <button className="btn btn-sm btn-outline-secondary" onClick={onEditar} title="Editar">
-            <i className="bi bi-pencil"></i>
+          <button className="btn btn-sm btn-outline-secondary" onClick={onEditar} title="Editar" aria-label="Editar utente">
+            <i className="bi bi-pencil" aria-hidden="true"></i>
           </button>
         </div>
       </div>
 
       <div className="card-body p-3" style={{ overflowY: 'auto', minHeight: 0, maxHeight: '100%' }}>
         {/* Identificação Base */}
-        <div className="d-flex align-items-center gap-3 mb-2 pb-1 border-bottom border-light">
+        <div className="d-flex align-items-center gap-3 mb-2 pb-1">
           <div className="bg-info bg-opacity-10 text-info rounded-circle d-flex align-items-center justify-content-center flex-shrink-0" style={{ width: '44px', height: '44px' }}>
             <i className="bi bi-person-fill" style={{ fontSize: '1.4rem' }}></i>
           </div>
@@ -65,11 +80,14 @@ const FichaUtenteCard: React.FC<Props> = ({ utente, onEditar }) => {
           </div>
         </div>
 
+        {percurso && <p className="text-muted border-bottom border-light pb-2 mb-2" style={{ fontSize: '0.7rem' }}>{percurso}</p>}
+
         {/* Grelha de Dados (2 Colunas) */}
         <div className="row g-2">
           {/* Coluna Esquerda */}
           <div className="col-12 col-md-6 d-flex flex-column gap-1">
-            <DetailItem icon="bi-calendar3" label="Data de Nascimento:" value={formatarData(utente.dataNascimento)} />
+            <DetailItem icon="bi-calendar3" label="Data de Nascimento:" value={`${formatarData(utente.dataNascimento)}${utente.idade !== null ? ` (${utente.idade} anos)` : ''}`} />
+            <DetailItem icon="bi-person" label="Género:" value={utente.genero} />
             <DetailItem icon="bi-telephone" label="Telefone:" value={utente.telefone} />
             <DetailItem icon="bi-person-heart" label="Cuidador Principal:" value={utente.cuidadorPrincipal} />
             <DetailItem icon="bi-signpost" label="Tipo de Local:" value={utente.tipoLocal} />

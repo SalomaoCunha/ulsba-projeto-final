@@ -189,6 +189,12 @@ h1, h2, h3, h4, h5, h6 {
   display: block;
 }
 
+.brand-lockup .brand-aviso {
+  color: #8aa398;
+  margin-top: 3px;
+  font-size: 10px;
+}
+
 .side-section-label {
   letter-spacing: 1.5px;
   color: #829c92;
@@ -698,18 +704,103 @@ h1, h2, h3, h4, h5, h6 {
   border-bottom: 2px solid #9ed5b2;
 }
 
+.utentes-ordenar {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-weight: inherit;
+  text-align: left;
+}
+
+.utentes-ordenar .bi {
+  font-size: 0.75em;
+}
+
+.utentes-ordenar .bi-arrow-down-up {
+  opacity: 0.45;
+}
+
 .utentes-table tbody tr:hover > * {
   --bs-table-accent-bg: #f0faf4;
 }
 
-/* ===== Impressão do relatório da volta ===== */
-/* Esconde o menu lateral e a barra do topo ao imprimir; os controlos
-   específicos da página (botões, mapa interativo) usam a classe utilitária
-   do Bootstrap "d-print-none" diretamente no JSX. */
-@media print {
-  .side-panel,
-  .ulsba-topbar {
+/* ===== Mapas ===== */
+/* Esbate o fundo do OpenStreetMap, para se verem primeiro o percurso e as paragens. */
+.mapa-suave {
+  filter: saturate(0.45) brightness(1.05) contrast(0.95);
+}
+
+.mapa-legenda {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  z-index: 1000;
+  width: 185px;
+  padding: 1rem;
+  opacity: 0.95;
+}
+
+.mapa-legenda-itens {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+/* No telemóvel a legenda é uma faixa em cima do mapa, só com as cores e os nomes. */
+@media (max-width: 575.98px) {
+  .mapa-legenda {
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    width: auto;
+    padding: 0.4rem 0.6rem;
+    font-size: 0.75rem;
+  }
+
+  .mapa-legenda h6,
+  .mapa-legenda .bi,
+  .mapa-legenda button {
     display: none !important;
+  }
+
+  .mapa-legenda-itens {
+    flex-flow: row wrap;
+    gap: 0.2rem 0.75rem;
+  }
+}
+
+/* ===== Impressão do relatório da volta ===== */
+/* Só sai a folha da volta (FolhaVolta); o resto da página usa a classe
+   "d-print-none" do Bootstrap. O menu e a barra do topo precisam do elemento no
+   seletor para ganhar ao "d-flex", que também é !important. Sem altura fixa nem
+   overflow, uma volta comprida continua na página seguinte. */
+@media print {
+  aside.side-panel,
+  header.ulsba-topbar {
+    display: none !important;
+  }
+
+  body .vh-100,
+  body main,
+  body main > div {
+    display: block !important;
+    height: auto !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+
+  .ulsba-folha tr,
+  .ulsba-folha section {
+    break-inside: avoid;
+  }
+
+  @page {
+    margin: 14mm;
   }
 }
 

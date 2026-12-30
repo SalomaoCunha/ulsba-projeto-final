@@ -568,6 +568,8 @@ erDiagram
         timestamptz regresso_real
         numeric distancia_estimada_km
         metodo_distancia metodo_distancia
+        numeric tempo_deslocacao_estimado_min
+        geography percurso_estimado
         numeric distancia_real_km
         fonte_distancia_real fonte_distancia_real
         origem_plano origem_plano
@@ -1098,7 +1100,7 @@ erDiagram
 ```
 
 
-**Regra:** uma ocorrência tem **um único alvo**, visita ou volta; o registo de auditoria representa alterações críticas, não a própria consulta clínica.
+**Regra:** uma ocorrência tem **um único alvo**, visita ou volta; o registo de auditoria representa alterações críticas e a abertura de fichas, não o conteúdo da consulta clínica.
 
 ## 4. Catálogo de entidades e relações principais
 
@@ -1684,6 +1686,8 @@ Agenda identificada de uma equipa num dia: viatura, partida e regresso previstos
 | `regresso_real` | `timestamptz` | NULL permitido | Instante real de regresso. Pode não existir. |
 | `distancia_estimada_km` | `numeric(7,1)` | NULL permitido | Distância estimada da volta, em km. Só preenchida quando calculada (RF17, RF32). |
 | `metodo_distancia` | `metodo_distancia` | NULL permitido | Método da estimativa; obrigatório se houver distância estimada. |
+| `tempo_deslocacao_estimado_min` | `numeric(6,1)` | NULL permitido | Tempo total de deslocação por estrada, em minutos. |
+| `percurso_estimado` | `geography(LineString, 4326)` | NULL permitido | Percurso por estrada (base, paragens, base). Exige distância estimada. |
 | `distancia_real_km` | `numeric(7,1)` | NULL permitido | Distância realmente medida, em km. Só com leitura de odómetro ou GPS (RF32). |
 | `fonte_distancia_real` | `fonte_distancia_real` | NULL permitido | Origem da medição; obrigatória se houver distância real. |
 | `origem_plano` | `origem_plano` | NN, DEF `'MANUAL'` | Como foi ordenada a volta: manualmente, por referência simples ou por algoritmo. |
@@ -1872,7 +1876,7 @@ Trilho de auditoria só de acrescentar: quem fez o quê, quando, a que entidade 
 | `id` | `bigint` | PK, NN, IDENTITY | Identificador técnico do evento. |
 | `entidade` | `varchar(60)` | NN | Nome da tabela/entidade afetada. |
 | `entidade_id` | `varchar(40)` | NN | Identificador do registo afetado (texto, para suportar chaves compostas). |
-| `operacao` | `operacao_auditoria` | NN | Operação: INSERT, UPDATE ou DELETE. |
+| `operacao` | `operacao_auditoria` | NN | Operação: INSERT, UPDATE, DELETE ou CONSULTA (abertura de uma ficha, sem valores). |
 | `utilizador_id` | `integer` | FK → `utilizador` | Autor autenticado. Nulo para operações do sistema. |
 | `instante` | `timestamptz` | NN, DEF `now()` | Instante da operação. |
 | `valores_anteriores` | `jsonb` | NULL permitido | Estado do registo antes da alteração. |
@@ -1949,7 +1953,7 @@ Os valores seguintes foram propostos para tipar dados e evitar variantes livres.
 | `metodo_distancia` | `LINHA_RETA`, `ENCAMINHAMENTO_EXTERNO`, `MOTOR_PROPRIO` | Método usado para estimar a distância (RF32). Fonte por decidir (ponto em aberto 5). |
 | `fonte_distancia_real` | `ODOMETRO`, `GPS` | Origem de uma distância realmente medida (RF32). |
 | `origem_plano` | `MANUAL`, `VIZINHO_MAIS_PROXIMO`, `ALGORITMO` | Origem da ordenação das paragens (RF27, RF28). |
-| `operacao_auditoria` | `INSERT`, `UPDATE`, `DELETE` | Operação registada no trilho de auditoria (RNF04). |
+| `operacao_auditoria` | `INSERT`, `UPDATE`, `DELETE`, `CONSULTA` | Operação registada no trilho de auditoria (RNF04). |
 | `tipo_valor_parametro` | `TEXTO`, `INTEIRO`, `DECIMAL`, `HORA`, `BOOLEANO` | Tipo do valor guardado em parametro_sistema. |
 
 ## 8. Rastreabilidade: RF e RNF → persistência / camada responsável
