@@ -31,7 +31,7 @@ import { formatarHora } from '../utils/formatarHora';
 import { erroLimite, maisCedo, maisTarde, type LimiteHora } from '../utils/limitesHorariosReais';
 import { formatarLocal } from '@/utils/formatarLocal';
 import { capitalizar } from '../utils/capitalizar';
-import { corDoTexto, tomClaro } from '../utils/corDoTexto';
+import { corDoTexto } from '../utils/corDoTexto';
 import { mensagemErro as mensagemErroDe } from '../utils/mensagemErro';
 
 // Uma visita da volta "achatada" (deixa de estar agrupada por paragem) e
@@ -810,7 +810,7 @@ const VoltaDetalhePage = () => {
                     {visitaSelecionada.urgenciaDesignacao && (
                       <span
                         className="ulsba-pill"
-                        style={{ backgroundColor: tomClaro(visitaSelecionada.urgenciaCor ?? '#6c757d'), color: '#212529' }}
+                        style={{ backgroundColor: visitaSelecionada.urgenciaCor ?? '#6c757d', color: corDoTexto(visitaSelecionada.urgenciaCor ?? '#6c757d') }}
                       >
                         {visitaSelecionada.urgenciaDesignacao}
                       </span>

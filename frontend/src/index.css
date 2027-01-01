@@ -24,25 +24,25 @@
   --ulsba-card-padding: 1.25rem;
 
   /* Prioridade — do mais urgente ao menos urgente */
-  --prioridade-1-bg: #f7b8b2;
-  --prioridade-1-texto: #7f1d1d;
-  --prioridade-1-dot: #dc2626;
+  --prioridade-1-bg: #e0392b;
+  --prioridade-1-texto: #ffffff;
+  --prioridade-1-dot: #e0392b;
 
-  --prioridade-2-bg: #ffd09b;
-  --prioridade-2-texto: #7c2d12;
-  --prioridade-2-dot: #ea580c;
+  --prioridade-2-bg: #ef8a1c;
+  --prioridade-2-texto: #212529;
+  --prioridade-2-dot: #ef8a1c;
 
-  --prioridade-3-bg: #ffe58a;
-  --prioridade-3-texto: #674d00;
-  --prioridade-3-dot: #ca8a04;
+  --prioridade-3-bg: #eec11d;
+  --prioridade-3-texto: #212529;
+  --prioridade-3-dot: #eec11d;
 
-  --prioridade-4-bg: #ffeb91;
-  --prioridade-4-texto: #62520b;
-  --prioridade-4-dot: #b89400;
+  --prioridade-4-bg: #e8d968;
+  --prioridade-4-texto: #212529;
+  --prioridade-4-dot: #e8d968;
 
-  --prioridade-5-bg: #a6e5d5;
-  --prioridade-5-texto: #075e50;
-  --prioridade-5-dot: #0f9f7a;
+  --prioridade-5-bg: #38b89a;
+  --prioridade-5-texto: #212529;
+  --prioridade-5-dot: #38b89a;
 
   /* Complexidade */
   --complexidade-alta-bg: #fde8d2;

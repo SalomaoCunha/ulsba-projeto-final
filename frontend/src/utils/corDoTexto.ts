@@ -18,6 +18,3 @@ export function corDoTexto(fundo: string): string {
   const l = luminancia(fundo);
   return l !== null && 1.05 / (l + 0.05) < 4 ? ESCURO : BRANCO;
 }
-
-// Tom claro de uma cor, para etiquetas com texto escuro por cima.
-export const tomClaro = (cor: string) => `color-mix(in srgb, ${cor} 30%, white)`;
