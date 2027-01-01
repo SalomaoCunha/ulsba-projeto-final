@@ -406,6 +406,7 @@ def test_renovar_a_sessao_devolve_um_token_que_funciona(api):
 def execucao(monkeypatch):
     # Como em produção: os perfis ainda não restringem quem regista horas.
     monkeypatch.setattr(voltas_execucao, "exigir_execucao_visita", lambda conn, _u, visita_id, **k: _exigir_estado(conn, visita_id))
+    monkeypatch.setattr(voltas_execucao, "exigir_execucao_volta", lambda *_a, **_k: None)
 
 
 def _exigir_estado(conn, visita_id):
@@ -468,3 +469,83 @@ def test_corrigir_horas_de_uma_visita_concluida(api, conn, utentes, execucao):
         api.put(f"voltas/{volta_id}/visitas/{visita}/cancelar", json={"motivo": "Teste"})
     assert api.put(f"voltas/{volta_id}/concluir").status_code == 200
     assert api.put(url, json={"fim_real": _iso("10:10")}).status_code == 409
+
+
+def _cancelar(api, volta_id, visita_id):
+    resposta = api.put(f"voltas/{volta_id}/visitas/{visita_id}/cancelar", json={"motivo": "Teste"})
+    assert resposta.status_code == 200, resposta.text
+    return resposta.json()
+
+
+def _regresso(ficha):
+    return datetime.fromisoformat(ficha["regresso_previsto"]).astimezone(LISBOA).strftime("%H:%M")
+
+
+def test_cancelar_visita_refaz_as_seguintes_o_regresso_e_a_rota(api, utentes):
+    volta_id = _criar(api, utentes)  # 14 min por troço, 30 min por visita
+    ficha = _confirmar(api, volta_id)
+    ids = [v["visita_id"] for v in _visitas(ficha)]
+    assert (_horas(ficha), _regresso(ficha), ficha["distancia_estimada_km"]) == (["09:44", "10:28", "11:12"], "11:56", 40)
+
+    ficha = _cancelar(api, volta_id, ids[1])
+    assert (_horas(ficha), _regresso(ficha)) == (["09:44", "10:28"], "11:12")
+    assert (ficha["distancia_estimada_km"], ficha["tempo_deslocacao_estimado_min"]) == (30, 42)
+    # A visita cancelada continua na ficha, mas a paragem já não conta na rota.
+    assert _visitas(ficha)[1]["visita_estado"] == "CANCELADA"
+    assert ficha["paragens"][1]["distancia_desde_anterior_km"] is None
+
+
+def test_cancelar_o_que_falta_deixa_o_regresso_a_seguir_a_visita_feita(api, utentes, execucao):
+    volta_id = _criar(api, utentes)
+    ids = [v["visita_id"] for v in _visitas(_confirmar(api, volta_id))]
+    url = f"voltas/{volta_id}/visitas/{ids[0]}/horarios-reais"
+    _registar(api, url, inicio_real=_iso("09:44"), fim_real=_iso("10:44"))
+    _cancelar(api, volta_id, ids[1])
+    assert _regresso(_cancelar(api, volta_id, ids[2])) == "10:58"
+
+
+def test_cancelar_visita_ja_comecada_nao_mexe_nos_horarios(api, utentes, execucao):
+    volta_id = _criar(api, utentes)
+    ficha = _confirmar(api, volta_id)
+    ids = [v["visita_id"] for v in _visitas(ficha)]
+    _registar(api, f"voltas/{volta_id}/visitas/{ids[0]}/horarios-reais", inicio_real=_iso("09:44"))
+    depois = _cancelar(api, volta_id, ids[0])
+    assert (_horas(depois), _regresso(depois)) == (_horas(ficha)[1:], _regresso(ficha))
+    assert depois["distancia_estimada_km"] == ficha["distancia_estimada_km"]
+
+
+def test_cancelar_sem_ors_avanca_a_duracao_da_visita(api, utentes, monkeypatch):
+    volta_id = _criar(api, utentes)
+    ids = [v["visita_id"] for v in _visitas(_confirmar(api, volta_id))]
+
+    def falhar(_pontos):
+        raise voltas_comum.RotaIndisponivel("teste")
+
+    monkeypatch.setattr(voltas_comum, "calcular_rota", falhar)
+    ficha = _cancelar(api, volta_id, ids[1])
+    assert (_horas(ficha), _regresso(ficha)) == (["09:44", "10:42"], "11:26")
+
+
+def test_cancelar_todas_num_rascunho_continua_a_ser_possivel(api, utentes):
+    volta_id = _criar(api, utentes[:1])
+    visita = _visitas(api.get(f"voltas/{volta_id}").json())[0]["visita_id"]
+    assert _visitas(_cancelar(api, volta_id, visita))[0]["visita_estado"] == "CANCELADA"
+
+
+def test_horas_reais_contam_com_a_viagem_nos_dois_sentidos(api, utentes, execucao):
+    # Viagem estimada de 14 min, mínimo aceite 9.
+    volta_id = _criar(api, utentes)
+    ids = [v["visita_id"] for v in _visitas(_confirmar(api, volta_id))]
+    primeira = f"voltas/{volta_id}/visitas/{ids[0]}/horarios-reais"
+    _registar(api, primeira, inicio_real=_iso("09:46"), fim_real=_iso("10:16"))
+    ficha = _registar(api, f"voltas/{volta_id}/visitas/{ids[1]}/horarios-reais", inicio_real=_iso("10:33")).json()
+    hora = lambda iso: datetime.fromisoformat(iso).astimezone(LISBOA).strftime("%H:%M")  # noqa: E731
+    assert hora(_visitas(ficha)[0]["fim_real_maximo"]) == "10:24"
+    assert hora(ficha["partida_real_maxima"]) == "09:37"
+
+    recusa = api.put(primeira, json={"fim_real": _iso("10:30")})
+    assert recusa.status_code == 400 and "10:24" in recusa.json()["detail"]
+    assert _registar(api, primeira, fim_real=_iso("10:20")).status_code == 200
+    saida = f"voltas/{volta_id}/horarios-reais"
+    assert api.put(saida, json={"partida_real": _iso("09:45")}).status_code == 400
+    assert _registar(api, saida, partida_real=_iso("09:30")).status_code == 200

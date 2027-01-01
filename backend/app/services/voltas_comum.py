@@ -173,6 +173,26 @@ def percurso_de_geojson(texto: Optional[str]) -> Optional[list[list[float]]]:
     return [[lat, lng] for lng, lat in json.loads(texto)["coordinates"]]
 
 
+# Paragens por onde a equipa passa (alias p): uma paragem só com visitas
+# canceladas antes de começarem deixa de fazer parte da rota.
+PARAGEM_NA_ROTA_SQL = """EXISTS (
+    SELECT 1 FROM visita vr
+    WHERE vr.paragem_id = p.id AND (vr.estado <> 'CANCELADA' OR vr.inicio_real IS NOT NULL)
+)"""
+
+
+def paragens_na_rota(conn, volta_id: int) -> list[dict]:
+    """Paragens (id, ordem, local_id) da rota. Se todas as visitas foram canceladas, as planeadas."""
+    linhas = conn.execute(
+        f"""
+        SELECT p.id, p.ordem, p.local_id, {PARAGEM_NA_ROTA_SQL} AS na_rota
+        FROM paragem p WHERE p.volta_id = %s ORDER BY p.ordem
+        """,
+        (volta_id,),
+    ).fetchall()
+    return [l for l in linhas if l["na_rota"]] or linhas
+
+
 def estimar_rota_volta(conn, local_ids: list[int]) -> Optional[dict]:
     # Rota por estrada Base -> locais (pela ordem das paragens) -> Base.
     # Devolve None (sem bloquear a criação da volta) se faltar a base ou as
@@ -217,6 +237,10 @@ def gravar_rota(conn, volta_id: int, paragem_ids: list[int], rota: dict, tempo_m
         WHERE id = %s
         """,
         (rota["distancia_km"], tempo_min, percurso_wkt(rota), volta_id),
+    )
+    conn.execute(
+        "UPDATE paragem SET distancia_desde_anterior_km = NULL WHERE volta_id = %s AND NOT (id = ANY(%s))",
+        (volta_id, paragem_ids),
     )
     for paragem_id, troco in zip(paragem_ids, rota["trocos"]):
         conn.execute(
@@ -339,10 +363,7 @@ class _Deslocacoes:
 
     def __init__(self, conn, volta_id: int):
         self.conn = conn
-        self.paragens = conn.execute(
-            "SELECT ordem, local_id FROM paragem WHERE volta_id = %s ORDER BY ordem",
-            (volta_id,),
-        ).fetchall()
+        self.paragens = paragens_na_rota(conn, volta_id)
         self.posicao = {p["ordem"]: i for i, p in enumerate(self.paragens)}
         self._rota = self._POR_PEDIR
 
@@ -358,9 +379,13 @@ class _Deslocacoes:
         return estimada, obter_margem_deslocacao_real(self.conn)
 
 
-def _minimo_com_margem(referencia: datetime, troco: tuple[float, int]) -> datetime:
+def _deslocacao_minima(troco: tuple[float, int]) -> timedelta:
     estimada, margem = troco
-    return referencia + timedelta(minutes=int(estimada * (100 - margem) / 100))
+    return timedelta(minutes=int(estimada * (100 - margem) / 100))
+
+
+def _minimo_com_margem(referencia: datetime, troco: tuple[float, int]) -> datetime:
+    return referencia + _deslocacao_minima(troco)
 
 
 def _limite_inicio_real(
@@ -401,6 +426,48 @@ def _limite_inicio_real(
         f"{descricao} foi às {hora_lisboa(referencia)} e a deslocação estimada até este local "
         f"é de {round(estimada)} min (aceita-se até {margem}% menos)"
     )
+
+
+def _maximo_antes_de(desl: _Deslocacoes, seguinte: VisitaAgendaItem, pos_origem: Optional[int]) -> tuple[datetime, str]:
+    # Última hora a que se podia sair da paragem `pos_origem` (-1 = Base) e
+    # ainda chegar à visita `seguinte`, já começada. Sem um troço direto ou
+    # sem rota, conta só a hora de início dessa visita.
+    inicio = _garantir_tz(seguinte.inicio_real)
+    motivo = f"a visita seguinte começou às {hora_lisboa(inicio)}"
+    pos = desl.posicao.get(seguinte.paragem_ordem)
+    if pos is None or pos_origem is None or pos != pos_origem + 1:
+        return inicio, motivo
+    troco = desl.troco(pos)
+    if troco is None:
+        return inicio, motivo
+    return inicio - _deslocacao_minima(troco), (
+        f"{motivo} e a deslocação estimada até lá é de {round(troco[0])} min (aceita-se até {troco[1]}% menos)"
+    )
+
+
+def _limite_fim_real(
+    desl: _Deslocacoes, visitas: list[VisitaAgendaItem], indice: int
+) -> Optional[tuple[datetime, str]]:
+    # Ao corrigir o fim de uma visita, a seguinte pode já ter começado: o fim
+    # tem de deixar tempo para a deslocação até ela (a mesma margem do início).
+    seguintes = [v for v in visitas[indice + 1:] if v.estado != "CANCELADA"]
+    comecadas = [v for v in seguintes if v.inicio_real is not None]
+    if not comecadas:
+        return None
+    primeira = min(comecadas, key=lambda v: _garantir_tz(v.inicio_real))
+    # Com uma visita por fazer pelo meio, não há um troço direto a comparar.
+    origem = desl.posicao.get(visitas[indice].paragem_ordem) if primeira is seguintes[0] else None
+    return _maximo_antes_de(desl, primeira, origem)
+
+
+def _limite_partida_real(desl: _Deslocacoes, visitas: list[VisitaAgendaItem]) -> Optional[tuple[datetime, str]]:
+    ativas = [v for v in visitas if v.estado != "CANCELADA"]
+    comecadas = [v for v in ativas if v.inicio_real is not None]
+    if not comecadas:
+        return None
+    primeira = min(comecadas, key=lambda v: _garantir_tz(v.inicio_real))
+    maximo, motivo = _maximo_antes_de(desl, primeira, -1 if primeira is ativas[0] else None)
+    return maximo, motivo.replace("a visita seguinte", "a primeira visita")
 
 
 def _limite_regresso_real(desl: _Deslocacoes, visitas: list[VisitaAgendaItem]) -> Optional[tuple[datetime, str]]:
@@ -463,21 +530,58 @@ def validar_regresso_real_apos_deslocacao(
     )
 
 
-def minimos_horarios_reais(
+def validar_fim_real_antes_da_seguinte(
+    conn, *, volta_id: int, visitas: list[VisitaAgendaItem], visita_id: int, novo_fim_real: datetime
+) -> None:
+    indice = next((i for i, v in enumerate(visitas) if v.visita_id == visita_id), None)
+    # Um fim já gravado e que não muda não se volta a julgar.
+    if indice is None or _garantir_tz(novo_fim_real) == _garantir_tz(visitas[indice].fim_real):
+        return
+    limite = _limite_fim_real(_Deslocacoes(conn, volta_id), visitas, indice)
+    if limite is not None and _garantir_tz(novo_fim_real) > limite[0]:
+        raise HTTPException(
+            status_code=400,
+            detail=f"O fim desta visita não pode ser depois das {hora_lisboa(limite[0])}: {limite[1]}.",
+        )
+
+
+def validar_partida_real_antes_da_primeira(
+    conn, *, volta_id: int, visitas: list[VisitaAgendaItem], nova_partida_real: datetime
+) -> None:
+    limite = _limite_partida_real(_Deslocacoes(conn, volta_id), visitas)
+    if limite is not None and _garantir_tz(nova_partida_real) > limite[0]:
+        raise HTTPException(
+            status_code=400,
+            detail=f"A saída real não pode ser depois das {hora_lisboa(limite[0])}: {limite[1]}.",
+        )
+
+
+def limites_horarios_reais(
     conn, *, volta_id: int, partida_real: Optional[datetime], visitas: list[VisitaAgendaItem]
-) -> tuple[dict[int, datetime], Optional[datetime]]:
-    # Os mesmos limites das validações acima, para o frontend os usar nos
-    # campos de hora: {visita_id: início real mínimo} e o regresso real mínimo.
+) -> dict:
+    """Os mesmos limites das validações acima, para o frontend os usar nos campos de hora.
+
+    inicio_minimo e fim_maximo são {visita_id: hora}; só têm as visitas com limite.
+    """
     desl = _Deslocacoes(conn, volta_id)
-    inicios = {}
+    inicios, fins = {}, {}
     for indice, visita in enumerate(visitas):
         if visita.estado == "CANCELADA":
             continue
-        limite = _limite_inicio_real(desl, partida_real, visitas, indice)
-        if limite is not None:
-            inicios[visita.visita_id] = limite[0]
+        inicio = _limite_inicio_real(desl, partida_real, visitas, indice)
+        if inicio is not None:
+            inicios[visita.visita_id] = inicio[0]
+        fim = _limite_fim_real(desl, visitas, indice)
+        if fim is not None:
+            fins[visita.visita_id] = fim[0]
     regresso = _limite_regresso_real(desl, visitas)
-    return inicios, regresso[0] if regresso is not None else None
+    partida = _limite_partida_real(desl, visitas)
+    return {
+        "inicio_minimo": inicios,
+        "fim_maximo": fins,
+        "partida_maxima": partida[0] if partida is not None else None,
+        "regresso_minimo": regresso[0] if regresso is not None else None,
+    }
 
 
 def carregar_visitas_para_ajuste(volta_id: int, conn) -> list[VisitaAgendaItem]:

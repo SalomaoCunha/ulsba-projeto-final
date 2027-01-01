@@ -2,6 +2,7 @@
 from fastapi import HTTPException
 
 from app.services.auditoria import auditar
+from app.services.replaneamento import carregar_linhas, replanear_sem_visita
 
 
 def _motivo(motivo: str) -> str:
@@ -85,10 +86,19 @@ def cancelar_visitas_marcadas(conn, marcadas: list[dict], motivo: str, utilizado
             conn.execute("SELECT 1 FROM volta WHERE id = %s FOR UPDATE", (marcada["volta_id"],))
             cancelar_volta(conn, marcada["volta_id"], motivo, utilizador_id)
             continue
+        volta = conn.execute(
+            """
+            SELECT v.id, v.estado, v.partida_prevista, v.partida_real, v.regresso_previsto
+            FROM volta v WHERE v.id = %s FOR UPDATE
+            """,
+            (marcada["volta_id"],),
+        ).fetchone()
+        linhas = carregar_linhas(conn, marcada["volta_id"])
         conn.execute(
             "UPDATE visita SET estado = 'CANCELADA', motivo_cancelamento = %s WHERE id = %s",
             (_motivo(motivo), marcada["visita_id"]),
         )
+        replanear_sem_visita(conn, volta, linhas, marcada["visita_id"])
         auditar(
             conn, entidade="visita", entidade_id=marcada["visita_id"], operacao="UPDATE", utilizador_id=utilizador_id,
             antes={"estado": visita["estado"]}, depois={"estado": "CANCELADA"}, motivo=motivo,

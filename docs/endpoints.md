@@ -129,7 +129,7 @@ sobreposição entre voltas continuam a ser impostas pela BD na confirmação.
 | PUT | /voltas/{id}/cancelar | Cancela a volta, com motivo obrigatório, e as visitas por fazer. 409 se já houver visitas feitas ou a decorrer | coordenador |
 | PUT | /voltas/{id}/horarios-reais | Regista a saída e/ou o regresso reais da volta e audita o autor. Em dois passos (RF47), ver abaixo | profissional de saúde escalado |
 | PUT | /voltas/{id}/visitas/{visita_id}/horarios-reais | Regista o início e/ou fim reais da visita (ou corrige os de uma visita concluída, enquanto a volta não estiver concluída), audita o autor e propaga atrasos para as visitas seguintes. O primeiro registo põe a volta em curso. Em dois passos (RF47), ver abaixo | profissional de saúde da execução |
-| PUT | /voltas/{id}/visitas/{visita_id}/cancelar | Cancela uma visita planeada/em curso, com motivo obrigatório (RF29). Não permite cancelar uma visita já concluída ou cancelada | coordenador |
+| PUT | /voltas/{id}/visitas/{visita_id}/cancelar | Cancela uma visita planeada/em curso, com motivo obrigatório (RF29). Se ainda não tinha começado, refaz os horários das seguintes por começar, o regresso previsto e a rota sem essa paragem. Não permite cancelar uma visita já concluída ou cancelada | coordenador |
 | POST | /voltas/{id}/visitas/{visita_id}/retirar | Retira uma visita por iniciar, que volta a pendente. As anteriores mantêm a hora e as seguintes são refeitas pela rota que sobra | coordenador |
 
 Os dois `horarios-reais` nunca gravam ao primeiro pedido. Sem `confirmar`, devolvem

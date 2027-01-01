@@ -5,7 +5,7 @@ from datetime import timedelta
 import psycopg
 
 from app.services.voltas_comum import (
-    estimar_rota_volta, gravar_rota, limpar_rota, obter_fator_tempo_viagem,
+    estimar_rota_volta, gravar_rota, limpar_rota, obter_fator_tempo_viagem, paragens_na_rota,
 )
 
 # Com o ORS sem responder, cada pedido espera até ao limite de tempo. Ao fim
@@ -45,9 +45,7 @@ def recalcular_rotas_do_local(conn, local_id: int) -> list[int]:
     fator = obter_fator_tempo_viagem(conn)
     limite = time.monotonic() + ESPERA_MAXIMA_S
     for volta in voltas:
-        paragens = conn.execute(
-            "SELECT id, local_id FROM paragem WHERE volta_id = %s ORDER BY ordem", (volta["id"],)
-        ).fetchall()
+        paragens = paragens_na_rota(conn, volta["id"])
         rota = estimar_rota_volta(conn, [p["local_id"] for p in paragens]) if time.monotonic() < limite else None
         if rota is None:
             # rotas_em_falta.py volta a tentar quando a API arrancar.

@@ -32,7 +32,7 @@ from app.services.voltas_comum import (
     obter_hora_limite_beja,
     obter_limites_duracao_visita,
     percurso_de_geojson,
-    minimos_horarios_reais,
+    limites_horarios_reais,
     percurso_wkt,
     tratar_erro_bd,
     validar_viatura_para_data,
@@ -744,12 +744,12 @@ def obter(volta_id: int, conn=Depends(get_conn, scope="function"), utilizador: d
 
     lista_paragens = list(paragens.values())
 
-    # Horas mínimas aceites para o início real de cada visita e para o regresso
-    # real (as mesmas regras de deslocação que o registo valida), para o
-    # frontend limitar os campos de hora. Só nas voltas onde se registam horas.
-    inicios_minimos, regresso_minimo = {}, None
+    # Horas aceites para o início e o fim reais de cada visita, para a saída e
+    # para o regresso (as mesmas regras de deslocação que o registo valida),
+    # para o frontend limitar os campos. Só nas voltas onde se registam horas.
+    limites = {"inicio_minimo": {}, "fim_maximo": {}, "partida_maxima": None, "regresso_minimo": None}
     if volta["estado"] in ("CONFIRMADA", "EM_CURSO"):
-        inicios_minimos, regresso_minimo = minimos_horarios_reais(
+        limites = limites_horarios_reais(
             conn,
             volta_id=volta_id,
             partida_real=volta.get("partida_real"),
@@ -757,8 +757,10 @@ def obter(volta_id: int, conn=Depends(get_conn, scope="function"), utilizador: d
         )
     for paragem in lista_paragens:
         for visita in paragem["visitas"]:
-            visita["inicio_real_minimo"] = inicios_minimos.get(visita["visita_id"])
-    volta["regresso_real_minimo"] = regresso_minimo
+            visita["inicio_real_minimo"] = limites["inicio_minimo"].get(visita["visita_id"])
+            visita["fim_real_maximo"] = limites["fim_maximo"].get(visita["visita_id"])
+    volta["partida_real_maxima"] = limites["partida_maxima"]
+    volta["regresso_real_minimo"] = limites["regresso_minimo"]
     volta["pode_concluir"] = volta["estado"] in ("CONFIRMADA", "EM_CURSO") and (
         utilizador["perfil"] == "COORDENADOR" or volta["pode_registar_horarios"]
     )

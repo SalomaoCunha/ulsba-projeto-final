@@ -747,7 +747,7 @@ class _ConnParagens:
     """Paragens 1, 2, 3 (locais 101, 102, 103); sem parâmetros configurados."""
 
     def __init__(self, paragens=((1, 101), (2, 102), (3, 103))):
-        self.paragens = [{"ordem": o, "local_id": l} for o, l in paragens]
+        self.paragens = [{"id": o, "ordem": o, "local_id": l, "na_rota": True} for o, l in paragens]
 
     def execute(self, query, params=None):
         class _C:
@@ -901,11 +901,68 @@ def test_minimos_para_o_frontend_seguem_as_mesmas_regras(rota_fixa):
     # Saída 09:45: visita 1 (P1) a partir das 09:54; visita 3 (P3) não tem
     # mínimo (a anterior não cancelada está na P1, não há troço direto);
     # regresso: fim 12:00 + mínimo 14 min -> 12:14. Rota pedida uma só vez.
-    inicios, regresso = voltas_comum.minimos_horarios_reais(
+    limites = voltas_comum.limites_horarios_reais(
         _ConnParagens(), volta_id=53, partida_real=_dt(9, 45), visitas=_visitas_ate_p3(),
     )
-    assert inicios == {1: _dt(9, 54)}
-    assert regresso == _dt(12, 14)
+    assert limites["inicio_minimo"] == {1: _dt(9, 54)}
+    assert limites["regresso_minimo"] == _dt(12, 14)
+    assert len(rota_fixa) == 1
+
+
+def _segunda_ja_comecada(inicio=_dt(11, 0)):
+    visitas = _visitas_reais()
+    visitas[1].estado, visitas[1].inicio_real = "EM_CURSO", inicio
+    return visitas
+
+
+def _validar_fim(visitas, fim, visita_id=1):
+    voltas_comum.validar_fim_real_antes_da_seguinte(
+        _ConnParagens(), volta_id=53, visitas=visitas, visita_id=visita_id, novo_fim_real=fim,
+    )
+
+
+def test_fim_real_deixa_tempo_para_a_viagem_ate_a_visita_seguinte(rota_fixa):
+    # A 2.ª começou às 11:00 e a viagem mínima é de 19 min -> fim até às 10:41.
+    with pytest.raises(HTTPException) as exc:
+        _validar_fim(_segunda_ja_comecada(), _dt(10, 50))
+    assert exc.value.status_code == 400
+    assert all(t in exc.value.detail for t in ("10:41", "11:00", "28 min"))
+    _validar_fim(_segunda_ja_comecada(), _dt(10, 41))
+
+
+def test_fim_real_sem_troco_direto_so_nao_passa_do_inicio_seguinte(monkeypatch, rota_fixa):
+    visitas = _segunda_ja_comecada()
+    visitas[1].paragem_ordem = 3
+    _validar_fim(visitas, _dt(11, 0))
+    with pytest.raises(HTTPException, match="11:00"):
+        _validar_fim(visitas, _dt(11, 1))
+
+    monkeypatch.setattr(voltas_comum, "estimar_rota_volta", lambda conn, ids: None)
+    _validar_fim(_segunda_ja_comecada(), _dt(11, 0))
+
+
+def test_fim_real_que_nao_muda_ou_sem_visita_seguinte_nao_bloqueia(rota_fixa):
+    visitas = _segunda_ja_comecada(_dt(10, 33))  # já gravado fora do limite
+    _validar_fim(visitas, _dt(10, 30))
+    _validar_fim(_visitas_reais(), _dt(12, 0))
+    assert rota_fixa == []
+
+
+def test_saida_real_deixa_tempo_para_chegar_a_primeira_visita(rota_fixa):
+    # 1.ª visita às 10:00 e viagem mínima de 9 min -> saída até às 09:51.
+    validar = lambda hora: voltas_comum.validar_partida_real_antes_da_primeira(  # noqa: E731
+        _ConnParagens(), volta_id=53, visitas=_visitas_reais(), nova_partida_real=hora)
+    with pytest.raises(HTTPException, match="09:51.*primeira visita"):
+        validar(_dt(9, 55))
+    validar(_dt(9, 51))
+
+
+def test_limites_para_o_frontend_incluem_fim_e_saida(rota_fixa):
+    limites = voltas_comum.limites_horarios_reais(
+        _ConnParagens(), volta_id=53, partida_real=None, visitas=_segunda_ja_comecada(),
+    )
+    assert limites["fim_maximo"] == {1: _dt(10, 41)}
+    assert limites["partida_maxima"] == _dt(9, 51)
     assert len(rota_fixa) == 1
 
 
