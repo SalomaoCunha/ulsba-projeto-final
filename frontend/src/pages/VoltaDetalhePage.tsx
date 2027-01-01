@@ -124,6 +124,7 @@ const VoltaDetalhePage = () => {
   const [motivoVolta, setMotivoVolta] = useState('');
   const [aCancelarVolta, setACancelarVolta] = useState(false);
   const [reagendarAberto, setReagendarAberto] = useState(false);
+  const [concluirAberto, setConcluirAberto] = useState(false);
 
   // Ocorrências da volta e das visitas, para a folha impressa.
   const [ocorrenciasFolha, setOcorrenciasFolha] = useState<Ocorrencia[]>([]);
@@ -231,9 +232,11 @@ const VoltaDetalhePage = () => {
     min: maisTarde(partidaGuardada, extrairHoraInput(visitaSelecionada?.inicioRealMinimo)),
     max: regressoGuardado,
   };
+  // Ao corrigir uma visita já concluída, a seguinte pode já ter começado.
+  const visitasDepois = visitasAtivas.slice(visitasAtivas.findIndex((v) => v.visitaId === visitaSelecionadaId) + 1);
   const limiteFimVisita: LimiteHora = {
     min: maisTarde(limiteInicioVisita.min, visitaInicioRealHora),
-    max: regressoGuardado,
+    max: maisCedo(regressoGuardado, ...visitasDepois.map((v) => extrairHoraInput(v.inicioReal))),
   };
   const erroPartida = erroLimite(partidaRealHora, limitePartida);
   const erroRegresso = erroLimite(regressoRealHora, limiteRegresso);
@@ -360,6 +363,7 @@ const VoltaDetalhePage = () => {
       setMensagemErro(erro instanceof Error ? erro.message : 'Não foi possível concluir a volta.');
     } finally {
       setAAtualizarEstado(false);
+      setConcluirAberto(false);
     }
   };
 
@@ -446,6 +450,10 @@ const VoltaDetalhePage = () => {
 
   const resumo = volta.resumo;
   const temVisitasIniciadas = visitasAtivas.some((v) => v.visitaEstado === 'EM_CURSO' || v.visitaEstado === 'CONCLUIDA');
+  // O que falta registar antes de fechar. Visitas por fazer impedem o fecho; a
+  // saída e o regresso só avisam, mas depois já não se podem registar.
+  const visitasPorFechar = visitasAtivas.filter((v) => v.visitaEstado !== 'CONCLUIDA');
+  const horasEmFalta = [!volta.partidaReal && 'a saída real', !volta.regressoReal && 'o regresso real'].filter(Boolean).join(' e ');
   const podeReagendar = ['RASCUNHO', 'CONFIRMADA'].includes(volta.estado) && !volta.partidaReal && !temVisitasIniciadas;
   const podeCancelar = ['RASCUNHO', 'CONFIRMADA', 'EM_CURSO'].includes(volta.estado) && !temVisitasIniciadas;
   // Mostra a distância mais fiável disponível, por ordem de preferência:
@@ -489,7 +497,7 @@ const VoltaDetalhePage = () => {
                 <button
                   className="btn btn-sm btn-success"
                   aria-label="Marcar volta como feita"
-                  onClick={handleConcluirVolta}
+                  onClick={() => setConcluirAberto(true)}
                   disabled={aAtualizarEstado}
                   title="Conclui a volta apenas depois de registar os horários reais das visitas ou cancelar as não realizadas"
                 >
@@ -872,7 +880,7 @@ const VoltaDetalhePage = () => {
                               disabled={aGuardarVisita || aGuardarVolta || !!erroInicioVisita || !!erroFimVisita}
                             >
                               <i className="bi bi-check2-circle me-1"></i>
-                              {aGuardarVisita ? 'A atualizar...' : 'Guardar horários reais da visita'}
+                              {aGuardarVisita ? 'A atualizar...' : visitaSelecionada.visitaEstado === 'CONCLUIDA' ? 'Corrigir horários da visita' : 'Guardar horários reais da visita'}
                             </button>
                           </div>
                         </div>
@@ -1028,6 +1036,29 @@ const VoltaDetalhePage = () => {
           onChange={(e) => setMotivoVolta(e.target.value)}
         />
       </ModalConfirmacao>
+
+      <ModalConfirmacao
+        aberto={concluirAberto}
+        titulo="Marcar a volta como feita?"
+        mensagem={visitasPorFechar.length > 0 ? (
+          <>
+            <p className="mb-2">Ainda não pode fechar a volta. Registe o início e o fim destas visitas ou cancele as que não se realizaram:</p>
+            <ul className="mb-0">{visitasPorFechar.map((v) => <li key={v.visitaId}>{v.utenteNome}</li>)}</ul>
+          </>
+        ) : (
+          <>
+            {horasEmFalta && <div className="alert alert-warning py-2 px-3 mb-2">Falta registar {horasEmFalta}.</div>}
+            <p className="mb-0">Depois de fechada, as horas da volta e das visitas já não se podem registar nem corrigir.</p>
+          </>
+        )}
+        textoConfirmar={horasEmFalta ? 'Fechar mesmo assim' : 'Marcar como feita'}
+        textoAProcessar="A concluir..."
+        textoCancelar="Voltar"
+        aProcessar={aAtualizarEstado}
+        confirmarDesabilitado={visitasPorFechar.length > 0}
+        onConfirmar={handleConcluirVolta}
+        onCancelar={() => setConcluirAberto(false)}
+      />
 
       {reagendarAberto && (
         <ModalReagendarVolta

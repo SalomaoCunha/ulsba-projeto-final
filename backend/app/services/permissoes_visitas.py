@@ -63,9 +63,10 @@ LEITURA_VOLTA_SQL = f"""({_MEMBRO_VOLTA_SQL} OR EXISTS (
 ))"""
 
 # Ocorrências podem ser acrescentadas também após conclusão, mas não numa
-# visita cancelada nem numa volta em rascunho. Horários só durante execução.
+# visita cancelada nem numa volta em rascunho. Horários só durante execução; os
+# de uma visita concluída podem ser corrigidos até a volta ser concluída.
 ESTADO_OCORRENCIA_SQL = "vis.estado IN ('PLANEADA','EM_CURSO','CONCLUIDA') AND v.estado IN ('CONFIRMADA','EM_CURSO','CONCLUIDA')"
-ESTADO_HORARIOS_SQL = "vis.estado IN ('PLANEADA','EM_CURSO') AND v.estado IN ('CONFIRMADA','EM_CURSO')"
+ESTADO_HORARIOS_SQL = "vis.estado IN ('PLANEADA','EM_CURSO','CONCLUIDA') AND v.estado IN ('CONFIRMADA','EM_CURSO')"
 
 
 def parametros_permissao(utilizador):

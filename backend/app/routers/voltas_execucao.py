@@ -361,6 +361,18 @@ def registar_horarios_reais_volta(
     return obter(volta_id, conn, utilizador)
 
 
+def _validar_fim_antes_da_visita_seguinte(visitas: list[VisitaAgendaItem], visita_id: int, fim_real) -> None:
+    # Ao corrigir o fim de uma visita, a seguinte pode já ter começado.
+    indice = next((i for i, v in enumerate(visitas) if v.visita_id == visita_id), None)
+    if indice is None:
+        return
+    inicios = [v.inicio_real for v in visitas[indice + 1:] if v.inicio_real is not None and v.estado != "CANCELADA"]
+    if inicios and normalizar_dt(fim_real) > min(inicios):
+        raise HTTPException(
+            400, f"A visita seguinte começou às {hora_lisboa(min(inicios))}: o fim desta não pode ser depois dessa hora."
+        )
+
+
 @router.put("/{volta_id}/visitas/{visita_id}/horarios-reais")
 def registar_horarios_reais_visita(
     volta_id: int,
@@ -432,6 +444,9 @@ def registar_horarios_reais_visita(
             visita_id=visita_id,
             novo_inicio_real=dados.inicio_real,
         )
+
+    if dados.fim_real is not None:
+        _validar_fim_antes_da_visita_seguinte(visitas, visita_id, dados.fim_real)
 
     hora_limite_beja = obter_hora_limite_beja(conn)
 
@@ -528,6 +543,11 @@ def registar_horarios_reais_visita(
             """,
             (novo_inicio_real, novo_fim_real, novo_estado, visita_id),
         )
+
+        # Começar uma visita também é o arranque da volta, mesmo sem a saída
+        # real registada (como em registar_horarios_reais_volta).
+        if volta["estado"] == "CONFIRMADA":
+            conn.execute("UPDATE volta SET estado = 'EM_CURSO' WHERE id = %s", (volta_id,))
 
         # Propaga o novo regresso previsto da volta só se o atraso desta visita
         # efetivamente o alterou (atraso zero deixa o regresso previsto intacto).
