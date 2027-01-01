@@ -300,11 +300,19 @@ def ajustar_por_atraso_visita(
     # para a anterior, como no registo da saída: corrigir para mais cedo dá um
     # delta negativo e as visitas seguintes recuam, sem nunca ficarem antes do
     # que estava planeado.
+    #
+    # Se a visita seguinte já começou, o horário do resto da volta já foi
+    # acertado por essa hora real: corrigir esta visita não mexe em mais nada.
+    seguinte_ja_comecou = any(
+        v.inicio_real is not None and v.estado != "CANCELADA" for v in visitas_ordenadas[indice_alvo + 1 :]
+    )
+
     def diferenca(novo: datetime, anterior: Optional[datetime], previsto: datetime) -> timedelta:
         return max(novo, previsto) - (max(anterior, previsto) if anterior is not None else previsto)
 
     if fim_real is not None and fim_prev_alvo is not None:
-        delta = diferenca(fim_real, fim_real_anterior, fim_prev_alvo)
+        if not seguinte_ja_comecou:
+            delta = diferenca(fim_real, fim_real_anterior, fim_prev_alvo)
     elif ini_real is not None and ini_prev_alvo is not None and fim_prev_alvo is not None:
         delta = diferenca(ini_real, ini_real_anterior, ini_prev_alvo)
         if delta != timedelta(0):

@@ -128,7 +128,7 @@ sobreposição entre voltas continuam a ser impostas pela BD na confirmação.
 | PUT | /voltas/{id}/reagendar | Muda `data`, `hora_partida`, `equipa_id` e `viatura_id` de uma volta que ainda não começou (RF19). As visitas deslocam-se todas o mesmo tempo. 409 com a volta em conflito; 400 depois da hora-limite de Beja | coordenador |
 | PUT | /voltas/{id}/cancelar | Cancela a volta, com motivo obrigatório, e as visitas por fazer. 409 se já houver visitas feitas ou a decorrer | coordenador |
 | PUT | /voltas/{id}/horarios-reais | Regista a saída e/ou o regresso reais da volta e audita o autor. Em dois passos (RF47), ver abaixo | profissional de saúde escalado |
-| PUT | /voltas/{id}/visitas/{visita_id}/horarios-reais | Regista o início e/ou fim reais da visita em execução, audita o autor e propaga atrasos para as visitas seguintes. Em dois passos (RF47), ver abaixo | profissional de saúde da execução |
+| PUT | /voltas/{id}/visitas/{visita_id}/horarios-reais | Regista o início e/ou fim reais da visita (ou corrige os de uma visita concluída, enquanto a volta não estiver concluída), audita o autor e propaga atrasos para as visitas seguintes. O primeiro registo põe a volta em curso. Em dois passos (RF47), ver abaixo | profissional de saúde da execução |
 | PUT | /voltas/{id}/visitas/{visita_id}/cancelar | Cancela uma visita planeada/em curso, com motivo obrigatório (RF29). Não permite cancelar uma visita já concluída ou cancelada | coordenador |
 | POST | /voltas/{id}/visitas/{visita_id}/retirar | Retira uma visita por iniciar, que volta a pendente. As anteriores mantêm a hora e as seguintes são refeitas pela rota que sobra | coordenador |
 

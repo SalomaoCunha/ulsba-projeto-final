@@ -10,12 +10,13 @@ from zoneinfo import ZoneInfo
 
 import bcrypt
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app import db
 from app.main import app
-from app.routers import auth, ocorrencias
-from app.services import voltas_comum
+from app.routers import auth, ocorrencias, voltas_execucao
+from app.services import permissoes_visitas, voltas_comum
 
 LISBOA = ZoneInfo("Europe/Lisbon")
 DIA = date.today() + timedelta(days=60)
@@ -399,3 +400,71 @@ def test_renovar_a_sessao_devolve_um_token_que_funciona(api):
     novo = api.post("auth/renovar").json()["access_token"]
     assert api.get("auth/me", headers={"Authorization": f"Bearer {novo}"}).json()["nome"] == "Coordenação de Teste"
     assert api.post("auth/renovar", headers={"Authorization": "Bearer invalido"}).status_code == 401
+
+
+@pytest.fixture
+def execucao(monkeypatch):
+    # Como em produção: os perfis ainda não restringem quem regista horas.
+    monkeypatch.setattr(voltas_execucao, "exigir_execucao_visita", lambda conn, _u, visita_id, **k: _exigir_estado(conn, visita_id))
+
+
+def _exigir_estado(conn, visita_id):
+    permite = conn.execute(
+        f"""SELECT ({permissoes_visitas.ESTADO_HORARIOS_SQL}) AS sim FROM visita vis
+            JOIN paragem pa ON pa.id = vis.paragem_id JOIN volta v ON v.id = pa.volta_id WHERE vis.id = %s""",
+        (visita_id,),
+    ).fetchone()["sim"]
+    if not permite:
+        raise HTTPException(409, "O estado da visita ou da volta não permite este registo.")
+
+
+def _registar(api, url, **horas):
+    previsao = api.put(url, json=horas)
+    assert previsao.status_code == 200, previsao.text
+    return api.put(url, json={**horas, "confirmar": True, "token_previsao": previsao.json()["token_previsao"]})
+
+
+def _iso(hora, dia=DIA):
+    return datetime.combine(dia, datetime.strptime(hora, "%H:%M").time(), tzinfo=LISBOA).isoformat()
+
+
+def test_comecar_a_primeira_visita_poe_a_volta_em_curso(api, utentes, execucao):
+    volta_id = _criar(api, utentes)
+    ficha = _confirmar(api, volta_id)
+    assert ficha["estado"] == "CONFIRMADA"
+    visita = _visitas(ficha)[0]["visita_id"]
+
+    ficha = _registar(api, f"voltas/{volta_id}/visitas/{visita}/horarios-reais", inicio_real=_iso("09:50")).json()
+    assert (ficha["estado"], ficha["partida_real"]) == ("EM_CURSO", None)
+    assert _visitas(ficha)[0]["visita_estado"] == "EM_CURSO"
+
+
+def test_corrigir_horas_de_uma_visita_concluida(api, conn, utentes, execucao):
+    volta_id = _criar(api, utentes)
+    ficha = _confirmar(api, volta_id)
+    ids = [v["visita_id"] for v in _visitas(ficha)]
+    previsto = _horas(ficha)
+    url = f"voltas/{volta_id}/visitas/{ids[0]}/horarios-reais"
+
+    # Fim enganado, 1 h depois: as seguintes atrasam. Ao corrigir, voltam ao plano.
+    _registar(api, url, inicio_real=_iso("09:44"), fim_real=_iso("11:14"))
+    assert _horas(api.get(f"voltas/{volta_id}").json()) != previsto
+    resposta = _registar(api, url, inicio_real=_iso("09:44"), fim_real=_iso("10:14"))
+    assert resposta.status_code == 200, resposta.text
+    assert _horas(resposta.json()) == previsto
+    assert _visitas(resposta.json())[0]["visita_estado"] == "CONCLUIDA"
+    assert len(_auditoria(conn, "visita", ids[0])) == 2
+
+    # Com a visita seguinte já começada, o fim não a pode ultrapassar e os
+    # horários seguintes ficam como estão.
+    _registar(api, f"voltas/{volta_id}/visitas/{ids[1]}/horarios-reais", inicio_real=_iso("10:40"))
+    antes = _horas(api.get(f"voltas/{volta_id}").json())
+    recusa = api.put(url, json={"fim_real": _iso("10:45")})
+    assert recusa.status_code == 400 and "10:40" in recusa.json()["detail"]
+    assert _horas(_registar(api, url, fim_real=_iso("10:20")).json()) == antes
+
+    # Depois de a volta fechar, já não se corrige.
+    for visita in ids[1:]:
+        api.put(f"voltas/{volta_id}/visitas/{visita}/cancelar", json={"motivo": "Teste"})
+    assert api.put(f"voltas/{volta_id}/concluir").status_code == 200
+    assert api.put(url, json={"fim_real": _iso("10:10")}).status_code == 409

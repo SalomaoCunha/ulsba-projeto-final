@@ -135,3 +135,31 @@ test('nova volta: a hora escrita no teclado só é aplicada ao sair do campo e a
   await page.getByRole('button', { name: 'Criar volta' }).click();
   await expect(page).toHaveURL(/\/agenda\/voltas\/7$/);
 });
+
+test('marcar como feita avisa do que falta registar e só depois fecha', async ({ page }) => {
+  const concluida = { ...visita, visita_estado: 'CONCLUIDA', inicio_real: '2026-11-13T09:44:00Z', fim_real: '2026-11-13T10:14:00Z', pode_registar_horarios: true };
+  await abrir(page, { ...volta, estado: 'EM_CURSO', pode_concluir: true, paragens: [{ ...volta.paragens[0], visitas: [concluida] }] });
+  const pedidos: string[] = [];
+  await page.route('**/api/v1/voltas/7/concluir', (rota) => {
+    pedidos.push(rota.request().method());
+    return rota.fulfill({ json: { ...volta, estado: 'CONCLUIDA' } });
+  });
+  await expect(page.getByRole('button', { name: 'Corrigir horários da visita' })).toBeVisible();
+  await page.getByRole('button', { name: 'Marcar volta como feita' }).click();
+  const modal = page.getByRole('dialog');
+  await expect(modal.getByText('Falta registar a saída real e o regresso real.')).toBeVisible();
+  await modal.getByRole('button', { name: 'Voltar' }).click();
+  expect(pedidos).toHaveLength(0);
+  await page.getByRole('button', { name: 'Marcar volta como feita' }).click();
+  await modal.getByRole('button', { name: 'Fechar mesmo assim' }).click();
+  await expect(page.getByText('Volta marcada como concluída.')).toBeVisible();
+  expect(pedidos).toEqual(['PUT']);
+});
+
+test('marcar como feita não deixa fechar com visitas por fazer', async ({ page }) => {
+  await abrir(page, { ...volta, estado: 'CONFIRMADA', pode_concluir: true });
+  await page.getByRole('button', { name: 'Marcar volta como feita' }).click();
+  const modal = page.getByRole('dialog');
+  await expect(modal.getByRole('listitem')).toHaveText('Maria Santos');
+  await expect(modal.getByRole('button', { name: 'Fechar mesmo assim' })).toBeDisabled();
+});
