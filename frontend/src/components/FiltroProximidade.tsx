@@ -25,15 +25,21 @@ export default function FiltroProximidade({ id, filtros, onChange, onEscolherNoM
         {[5, 10, 20, 50].map((km) => <option key={km} value={km}>Até {km} km</option>)}
       </select>
       <small className="text-muted d-block">Referência: <strong>{referencia.nome}</strong> (linha reta)</small>
-      {onEscolherNoMapa && (
-        <button type="button" className="btn btn-link btn-sm p-0 me-3" aria-pressed={aEscolherNoMapa} onClick={onEscolherNoMapa}>
-          {aEscolherNoMapa ? 'Cancelar escolha' : 'Escolher no mapa'}
-        </button>
-      )}
-      {filtros.referencia && (
-        <button type="button" className="btn btn-link btn-sm p-0" onClick={() => onChange({ ...filtros, referencia: null })}>
-          Usar a Base
-        </button>
+      {(onEscolherNoMapa || filtros.referencia) && (
+        <div className="d-flex flex-wrap gap-2 mt-2">
+          {onEscolherNoMapa && (
+            <button type="button" className="btn btn-outline-secondary btn-sm" aria-pressed={aEscolherNoMapa} onClick={onEscolherNoMapa}>
+              <i className={`bi ${aEscolherNoMapa ? 'bi-x-lg' : 'bi-geo-alt'} me-1`} aria-hidden="true"></i>
+              {aEscolherNoMapa ? 'Cancelar escolha' : 'Escolher no mapa'}
+            </button>
+          )}
+          {filtros.referencia && (
+            <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => onChange({ ...filtros, referencia: null })}>
+              <i className="bi bi-hospital me-1" aria-hidden="true"></i>
+              Usar a Base
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

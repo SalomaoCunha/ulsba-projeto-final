@@ -3,6 +3,9 @@ export interface HorarioEditavel {
   paragemOrdem: number;
   inicio: string;
   fim: string;
+  // Hora de início que esta visita teria se não tivesse sido empurrada pelas
+  // anteriores (a sugerida ou a escrita). Ausente quando é igual a `inicio`.
+  inicioPretendido?: string;
 }
 
 function minutos(hora: string): number | null {
@@ -68,32 +71,38 @@ export function ajustarHorarioVolta(
     // Mudar o início mantém a duração da visita.
     const novoFim = formatarHora(fimAtual + (novoMinuto - inicioAtual));
     if (novoFim === null) return null;
-    ajustados[indice] = { ...ajustados[indice], inicio: novoValor, fim: novoFim };
+    ajustados[indice] = { ...ajustados[indice], inicio: novoValor, fim: novoFim, inicioPretendido: undefined };
   } else {
     if (novoMinuto <= inicioAtual) return null;
     const duracao = novoMinuto - inicioAtual;
     if (limitesDuracao && (duracao < limitesDuracao.min || duracao > limitesDuracao.max)) return null;
-    ajustados[indice] = { ...ajustados[indice], fim: novoValor };
+    // Escrever o fim também fixa o início que está à vista.
+    ajustados[indice] = { ...ajustados[indice], fim: novoValor, inicioPretendido: undefined };
   }
 
-  // Só se empurram as visitas seguintes que deixariam de caber (início antes
-  // do fim da anterior + deslocação); as que já têm folga ficam onde estão,
-  // porque podem ter sido marcadas de propósito para aquela hora.
+  // Cada visita seguinte fica na hora pretendida, ou mais tarde se a anterior
+  // e a viagem não derem tempo. Assim, as empurradas voltam atrás quando a
+  // alteração se desfaz, e as marcadas de propósito com folga não se mexem.
   for (let seguinte = indice + 1; seguinte < ajustados.length; seguinte++) {
-    const inicio = minutos(ajustados[seguinte].inicio);
-    const fim = minutos(ajustados[seguinte].fim);
+    const atual = ajustados[seguinte];
+    const pretendido = atual.inicioPretendido ?? atual.inicio;
+    const inicio = minutos(atual.inicio);
+    const fim = minutos(atual.fim);
+    const inicioPretendido = minutos(pretendido);
     const fimAnterior = minutos(ajustados[seguinte - 1].fim);
     const deslocacao = deslocacaoAte(seguinte);
-    if (inicio === null || fim === null || fimAnterior === null || deslocacao === undefined) return null;
+    if (inicio === null || fim === null || inicioPretendido === null || fimAnterior === null || deslocacao === undefined) return null;
 
-    const inicioMinimo = fimAnterior + deslocacao;
-    if (inicio >= inicioMinimo) break;
-
-    const atraso = inicioMinimo - inicio;
-    const novoInicio = formatarHora(inicio + atraso);
-    const novoFim = formatarHora(fim + atraso);
+    const novoMinutoInicio = Math.max(inicioPretendido, fimAnterior + deslocacao);
+    const novoInicio = formatarHora(novoMinutoInicio);
+    const novoFim = formatarHora(novoMinutoInicio + (fim - inicio));
     if (novoInicio === null || novoFim === null) return null;
-    ajustados[seguinte] = { ...ajustados[seguinte], inicio: novoInicio, fim: novoFim };
+    ajustados[seguinte] = {
+      ...atual,
+      inicio: novoInicio,
+      fim: novoFim,
+      inicioPretendido: novoInicio === pretendido ? undefined : pretendido,
+    };
   }
 
   return ajustados;

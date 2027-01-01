@@ -14,10 +14,11 @@ export async function getUtilizadorAtual(): Promise<UtilizadorAtual> {
   return apiFetch<UtilizadorAtual>('/auth/me');
 }
 
-// Termina a sessão: remove o token local e redireciona para a página de login.
+// Termina a sessão: remove o token local e vai para o login. Com replace, a
+// página onde se estava não fica no histórico do browser.
 export function logout() {
   localStorage.removeItem('token');
-  window.location.href = '/login';
+  window.location.replace('/login');
 }
 
 // Hora a que o token guardado expira (ms), ou null se não for um JWT legível.
@@ -33,6 +34,8 @@ export function expiracaoDaSessao(): number | null {
 
 // Troca o token atual por um novo, com a duração completa.
 export async function renovarSessao(): Promise<void> {
+  const anterior = localStorage.getItem('token');
   const { access_token } = await apiFetch<{ access_token: string }>('/auth/renovar', { method: 'POST' });
-  localStorage.setItem('token', access_token);
+  // Se entretanto se carregou em "Sair", não se volta a abrir a sessão.
+  if (localStorage.getItem('token') === anterior) localStorage.setItem('token', access_token);
 }

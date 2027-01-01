@@ -395,7 +395,7 @@ const PainelConstrucaoRota = ({
   }, [utentesSelecionados]);
 
   // Coordenadas da rota em pré-visualização: Base Beja -> utentes selecionados -> Base Beja
-  // A ordem dos pontos segue a ordem de seleção dos utentes (não é
+  // A ordem dos pontos segue a ordem das paragens escolhida (não é
   // reotimizada geograficamente) — é uma pré-visualização simples da
   // sequência escolhida, não um cálculo de rota ótima.
   const coordenadasRota = useMemo<[number, number][]>(() => {
@@ -440,6 +440,17 @@ const PainelConstrucaoRota = ({
     }
     return [...porLocal.values()];
   }, [utentesSelecionados, niveis]);
+
+  // Troca a paragem com a anterior (-1) ou a seguinte (+1). A ordem da volta é a
+  // de `selecionados`; quem está no mesmo local muda junto. Como as viagens
+  // passam a ser outras, os horários são todos recalculados (ver chaveRota).
+  const moverParagem = (indice: number, sentido: -1 | 1) => {
+    const ordem = [...paragensPrevia];
+    [ordem[indice], ordem[indice + sentido]] = [ordem[indice + sentido], ordem[indice]];
+    setErroAgendamento(null);
+    setErroHorario(null);
+    setSelecionados(ordem.flatMap((paragem) => paragem.visitas.map((visita) => visita.utenteId)));
+  };
 
   // Utentes selecionados que não entram na pré-visualização por não terem
   // coordenadas válidas — mostrados como aviso para o utilizador saber que
@@ -837,10 +848,43 @@ const PainelConstrucaoRota = ({
                 ))}
               </div>
 
-              <div className="small text-muted mb-2" style={{ fontSize: '0.72rem' }}>
-                Sequência: <strong>{BASE_BEJA.nome}</strong> →{' '}
-                {utentesSelecionados.map((u) => `${u.nome} (${u.localidade || '—'})`).join(' → ')} →{' '}
-                <strong>{BASE_BEJA.nome}</strong>
+              <div className="mb-2">
+                <div className="small fw-semibold mb-1" id="ordem-paragens">Ordem das paragens</div>
+                <ol className="list-group list-group-flush border rounded mb-1" aria-labelledby="ordem-paragens">
+                  {paragensPrevia.map((paragem, indice) => {
+                    const nomes = paragem.visitas.map((visita) => visita.utenteNome).join(', ');
+                    return (
+                      <li key={paragem.visitas[0].utenteId} className="list-group-item d-flex align-items-center gap-2 px-2 py-1 small">
+                        <span className="flex-grow-1" style={{ minWidth: 0 }}>
+                          {indice + 1}. {nomes} <span className="text-muted">({paragem.localLocalidade || '—'})</span>
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-outline-secondary btn-sm"
+                          aria-label={`Subir ${nomes}`}
+                          title="Subir"
+                          disabled={indice === 0 || aEnviar}
+                          onClick={() => moverParagem(indice, -1)}
+                        >
+                          <i className="bi bi-arrow-up" aria-hidden="true"></i>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-outline-secondary btn-sm"
+                          aria-label={`Descer ${nomes}`}
+                          title="Descer"
+                          disabled={indice === paragensPrevia.length - 1 || aEnviar}
+                          onClick={() => moverParagem(indice, 1)}
+                        >
+                          <i className="bi bi-arrow-down" aria-hidden="true"></i>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ol>
+                <div className="small text-muted">
+                  A volta segue esta ordem. Saída e regresso: {BASE_BEJA.nome}. Trocar a ordem recalcula todos os horários.
+                </div>
               </div>
               <Form.Group className="mb-2" controlId="hora-partida-volta">
                 <Form.Label className="small mb-1">Hora de saída da Base</Form.Label>
@@ -883,7 +927,7 @@ const PainelConstrucaoRota = ({
                 <div className="mb-2">
                   <div className="small fw-semibold mb-1">Horários das visitas (editáveis)</div>
                   <div className="small text-muted mb-1">
-                    Ao alterar um horário, só as visitas seguintes que deixariam de ter tempo para a deslocação são empurradas; as que têm folga mantêm a hora.
+                    Ao alterar um horário, as visitas seguintes só mudam se deixarem de ter tempo para a deslocação. Se desfizer a alteração, voltam à hora que tinham; as horas que escreveu ficam.
                   </div>
                   <div className="small text-muted mb-1">
                     Deslocação da Base até à primeira paragem: {temposViagemMin[0]} min.

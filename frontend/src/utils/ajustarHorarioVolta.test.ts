@@ -18,14 +18,14 @@ describe('ajustarHorarioVolta', () => {
   it('propaga a alteração mantendo duração e deslocação entre paragens', () => {
     expect(ajustarHorarioVolta(horarios, 0, 'fim', '10:03', '09:00', [23, 28, 35])).toEqual([
       { ...horarios[0], fim: '10:03' },
-      { ...horarios[1], inicio: '10:31', fim: '11:01' },
+      { ...horarios[1], inicio: '10:31', fim: '11:01', inicioPretendido: '10:21' },
     ]);
   });
 
   it('ao alterar o início mantém a duração da visita e desloca as seguintes', () => {
     expect(ajustarHorarioVolta(horarios, 0, 'inicio', '09:30', '09:00', [23, 28, 35])).toEqual([
       { ...horarios[0], inicio: '09:30', fim: '10:00' },
-      { ...horarios[1], inicio: '10:28', fim: '10:58' },
+      { ...horarios[1], inicio: '10:28', fim: '10:58', inicioPretendido: '10:21' },
     ]);
   });
 
@@ -54,7 +54,7 @@ describe('ajustarHorarioVolta', () => {
     ];
     expect(ajustarHorarioVolta(tres, 0, 'fim', '10:15', '09:00', [30, 20, 40])).toEqual([
       { ...tres[0], fim: '10:15' },
-      { ...tres[1], inicio: '10:15', fim: '10:45' }, // mesmo local: sem deslocação
+      { ...tres[1], inicio: '10:15', fim: '10:45', inicioPretendido: '10:00' }, // mesmo local: sem deslocação
       tres[2],
     ]);
   });
@@ -72,5 +72,40 @@ describe('ajustarHorarioVolta', () => {
       { ...horarios[0], fim: '09:43' },
       horarios[1],
     ]);
+  });
+
+  describe('desfazer uma alteração', () => {
+    const plano: HorarioEditavel[] = [
+      { utenteId: 1, paragemOrdem: 1, inicio: '11:46', fim: '12:16' },
+      { utenteId: 2, paragemOrdem: 2, inicio: '12:33', fim: '13:03' },
+      { utenteId: 3, paragemOrdem: 3, inicio: '13:54', fim: '14:24' },
+    ];
+    const viagens = [16, 17, 51, 44];
+    const mudar = (horarios: HorarioEditavel[], indice: number, campo: 'inicio' | 'fim', valor: string) =>
+      ajustarHorarioVolta(horarios, indice, campo, valor, '11:30', viagens)!;
+    const inicios = (horarios: HorarioEditavel[]) => horarios.map((h) => h.inicio);
+
+    it('as visitas empurradas voltam à hora que tinham', () => {
+      const empurradas = mudar(plano, 0, 'inicio', '11:56');
+      expect(inicios(empurradas)).toEqual(['11:56', '12:43', '14:04']);
+      const repostas = mudar(empurradas, 0, 'inicio', '11:46');
+      expect(repostas).toEqual(plano);
+      expect(calcularRegressoPrevisto(repostas, viagens)).toBe('15:08');
+    });
+
+    it('uma hora escrita à mão é a que fica', () => {
+      const comEscrita = mudar(plano, 2, 'inicio', '14:00');
+      const empurradas = mudar(comEscrita, 0, 'inicio', '12:16');
+      expect(inicios(empurradas)).toEqual(['12:16', '13:03', '14:24']);
+      expect(inicios(mudar(empurradas, 0, 'inicio', '11:46'))).toEqual(['11:46', '12:33', '14:00']);
+    });
+
+    it('uma visita empurrada e depois alterada já não volta à sugestão', () => {
+      const empurradas = mudar(plano, 0, 'inicio', '11:56');
+      const alterada = mudar(empurradas, 1, 'fim', '13:20'); // 12:43–13:20
+      const repostas = mudar(alterada, 0, 'inicio', '11:46');
+      expect(repostas[1]).toMatchObject({ inicio: '12:43', fim: '13:20' });
+      expect(repostas[2].inicio).toBe('14:11');
+    });
   });
 });

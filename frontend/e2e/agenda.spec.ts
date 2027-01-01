@@ -63,3 +63,22 @@ test('breakpoint 767/768: lista mobile alterna com a grelha', async ({ page }) =
   await expect(page.locator('.agenda-lista-mobile')).toBeHidden();
   await expect(page.locator('.rbc-month-view')).toBeVisible();
 });
+
+test('mês: um dia com várias voltas mostra-as todas, com a equipa legível', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const volta = (id: number, inicio: number) => ({
+    id, data: '2026-11-10', designacao: null, estado: 'CONFIRMADA', equipa_id: 1, equipa_codigo: 'A', viatura_id: 1, viatura_matricula: 'AA-12-BB',
+    partida_prevista: `2026-11-10T${inicio}:00:00`, regresso_previsto: `2026-11-10T${inicio + 1}:00:00`,
+  });
+  await page.route('**/api/v1/viaturas/bloqueios*', (rota) => rota.fulfill({ json: [] }));
+  await page.route('**/api/v1/voltas?*', (rota) => rota.fulfill({ json: [volta(1, 10), volta(2, 12), volta(3, 14), volta(4, 16)] }));
+  await page.goto('/agenda');
+  const eventos = page.locator('.rbc-month-view .rbc-event');
+  await expect(eventos).toHaveCount(4);
+  const semana = (await page.locator('.rbc-month-row').filter({ has: page.locator('.rbc-event') }).boundingBox())!;
+  for (const evento of await eventos.all()) {
+    const caixa = (await evento.boundingBox())!;
+    expect(caixa.y + caixa.height).toBeLessThanOrEqual(semana.y + semana.height);
+  }
+  await expect(eventos.first().locator('.agenda-evento .small')).toHaveCSS('color', 'rgb(255, 255, 255)');
+});

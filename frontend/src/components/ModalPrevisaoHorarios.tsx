@@ -5,17 +5,20 @@ interface Props {
   aberto: boolean;
   titulo?: string;
   proposta: PrevisaoRecalculoHorarios | null;
+  // Chamada de atenção que não impede de gravar.
+  aviso?: string | null;
   aProcessar?: boolean;
   onConfirmar: () => void;
   onCancelar: () => void;
 }
 
-export default function ModalPrevisaoHorarios({ aberto, titulo = 'Confirmar recálculo de horários', proposta, aProcessar = false, onConfirmar, onCancelar }: Props) {
+export default function ModalPrevisaoHorarios({ aberto, titulo = 'Confirmar recálculo de horários', proposta, aviso = null, aProcessar = false, onConfirmar, onCancelar }: Props) {
   const dataHora = (valor: string | null) => valor ? new Date(valor).toLocaleString('pt-PT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
   return <Modal show={aberto} onHide={aProcessar ? undefined : onCancelar} centered size="lg">
     <Modal.Header closeButton><Modal.Title className="h5 fw-bold">{titulo}</Modal.Title></Modal.Header>
     <Modal.Body>
       <p className="text-muted small">Reveja as previsões antes de gravar. Se cancelar, os horários atuais ficam intactos.</p>
+      {aviso && <div className="alert alert-warning py-2 small" role="status">{aviso}</div>}
       {proposta?.visitas_alteradas.length ? <Table responsive size="sm" bordered className="align-middle">
         <thead className="table-light"><tr><th>Utente / visita</th><th>Horário atual</th><th>Novo horário</th></tr></thead>
         <tbody>{proposta.visitas_alteradas.map((item) => {

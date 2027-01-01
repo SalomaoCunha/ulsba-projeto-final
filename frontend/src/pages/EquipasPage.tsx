@@ -378,7 +378,7 @@ const EquipasPage: React.FC = () => {
                         {!gestao.modoCriarProfissional && (
                           <button
                             type="button"
-                            className="btn btn-link btn-sm px-0"
+                            className="btn btn-outline-success btn-sm"
                             onClick={() => gestao.setModoCriarProfissional(true)}
                             disabled={aGuardar}
                           >

@@ -135,6 +135,7 @@ export interface VisitaDetalhe {
   // Hora mínima aceite para o início real (fim da visita anterior ou saída
   // real + deslocação estimada, com margem); null = sem limite conhecido.
   inicioRealMinimo?: string | null;
+  fimRealMaximo?: string | null;
   duracaoRealMin?: number | null;
   urgenciaDesignacao: string | null;
   urgenciaCor: string | null;
@@ -186,5 +187,6 @@ export interface VoltaDetalhe extends Volta {
   // Hora mínima aceite para o regresso real (fim da última visita +
   // deslocação até Beja, com margem); null = sem limite conhecido.
   regressoRealMinimo?: string | null;
+  partidaRealMaxima?: string | null;
   resumo?: ResumoVolta;
 }
