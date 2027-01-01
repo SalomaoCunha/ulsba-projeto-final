@@ -212,11 +212,11 @@ const VoltaDetalhePage = () => {
   const visitasAtivas = visitas.filter((v) => v.visitaEstado !== 'CANCELADA');
   const partidaGuardada = extrairHoraInput(volta?.partidaReal);
   const regressoGuardado = extrairHoraInput(volta?.regressoReal);
-  // A saída não pode ser depois de uma visita já começada; o regresso não pode
+  // A saída tem de dar tempo para chegar à primeira visita já começada; o regresso não pode
   // ser antes do fim de uma visita nem da deslocação desde a última até Beja.
   const limitePartida: LimiteHora = {
     min: '',
-    max: maisCedo(...visitasAtivas.map((v) => extrairHoraInput(v.inicioReal))),
+    max: maisCedo(extrairHoraInput(volta?.partidaRealMaxima), ...visitasAtivas.map((v) => extrairHoraInput(v.inicioReal))),
   };
   const limiteRegresso: LimiteHora = {
     min: maisTarde(
@@ -232,16 +232,26 @@ const VoltaDetalhePage = () => {
     min: maisTarde(partidaGuardada, extrairHoraInput(visitaSelecionada?.inicioRealMinimo)),
     max: regressoGuardado,
   };
-  // Ao corrigir uma visita já concluída, a seguinte pode já ter começado.
+  // Ao corrigir uma visita já concluída, a seguinte pode já ter começado: o fim
+  // tem de deixar tempo para a viagem até lá.
   const visitasDepois = visitasAtivas.slice(visitasAtivas.findIndex((v) => v.visitaId === visitaSelecionadaId) + 1);
   const limiteFimVisita: LimiteHora = {
     min: maisTarde(limiteInicioVisita.min, visitaInicioRealHora),
-    max: maisCedo(regressoGuardado, ...visitasDepois.map((v) => extrairHoraInput(v.inicioReal))),
+    max: maisCedo(regressoGuardado, extrairHoraInput(visitaSelecionada?.fimRealMaximo), ...visitasDepois.map((v) => extrairHoraInput(v.inicioReal))),
   };
-  const erroPartida = erroLimite(partidaRealHora, limitePartida);
+  // Uma hora já gravada que não muda não se volta a julgar (o servidor faz o mesmo).
+  const erroPartida = partidaRealHora === partidaGuardada ? null : erroLimite(partidaRealHora, limitePartida);
   const erroRegresso = erroLimite(regressoRealHora, limiteRegresso);
   const erroInicioVisita = erroLimite(visitaInicioRealHora, limiteInicioVisita);
-  const erroFimVisita = erroLimite(visitaFimRealHora, limiteFimVisita);
+  const erroFimVisita = visitaFimRealHora === extrairHoraInput(visitaSelecionada?.fimReal) && visitaFimRealHora > visitaInicioRealHora
+    ? null
+    : erroLimite(visitaFimRealHora, limiteFimVisita);
+  // Sem a saída real registada, começar antes da saída prevista pode ser
+  // engano ou a equipa ter saído mais cedo: avisa, mas deixa gravar.
+  const partidaPrevistaHora = extrairHoraInput(volta?.partidaPrevista);
+  const avisoInicioCedo = !partidaGuardada && visitaInicioRealHora && partidaPrevistaHora && visitaInicioRealHora < partidaPrevistaHora
+    ? `A saída da Base estava prevista para as ${partidaPrevistaHora}. Confirme a hora de início ou registe a saída real.`
+    : null;
 
   // Regista a hora real de saída e/ou de regresso da volta. Pelo menos uma
   // das duas tem de estar preenchida. O backend recalcula automaticamente os
@@ -859,6 +869,9 @@ const VoltaDetalhePage = () => {
                               onChange={(e) => setVisitaInicioRealHora(e.target.value)}
                             />
                             <AjudaLimite erro={erroInicioVisita} limite={limiteInicioVisita} />
+                            {avisoInicioCedo && !erroInicioVisita && (
+                              <div className="alert alert-warning small py-1 px-2 mt-1 mb-0" role="status">{avisoInicioCedo}</div>
+                            )}
                           </div>
                           <div className="col-6">
                             <label htmlFor="fim-real" className="form-label mb-1 text-muted" style={{ fontSize: '0.72rem' }}>Fim real</label>
@@ -969,6 +982,7 @@ const VoltaDetalhePage = () => {
         aberto={recalculoPendente !== null}
         titulo={recalculoPendente?.dados.tipo === 'visita' ? `Confirmar recálculo — ${recalculoPendente.dados.utenteNome}` : 'Confirmar recálculo da volta'}
         proposta={recalculoPendente?.proposta ?? null}
+        aviso={recalculoPendente?.dados.tipo === 'visita' ? avisoInicioCedo : null}
         aProcessar={aConfirmarRecalculo}
         onConfirmar={confirmarRecalculoHorarios}
         onCancelar={() => setRecalculoPendente(null)}
@@ -981,6 +995,11 @@ const VoltaDetalhePage = () => {
             <>
               Cancelar a visita de <strong>{visitaParaCancelar.utenteNome}</strong>? Indica o motivo
               (obrigatório).
+              {!visitaParaCancelar.inicioReal && visitasAtivas.length > 1 && (
+                <span className="d-block text-muted small mt-2">
+                  As visitas seguintes que ainda não começaram e o regresso são recalculados sem esta paragem.
+                </span>
+              )}
             </>
           )
         }

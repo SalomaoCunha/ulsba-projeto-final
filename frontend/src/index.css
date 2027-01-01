@@ -507,8 +507,39 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 .agenda-calendar-scroll .rbc-month-row {
+  flex: 1 0 auto;
+  height: auto;
   min-height: 110px;
   overflow: visible;
+}
+
+/* O react-big-calendar põe as voltas de cada semana numa zona com scroll
+   escondido: um dia com várias aparecia cortado, sem sinal de haver mais. */
+.agenda-calendar-scroll .rbc-month-view .rbc-row-content-scrollable,
+.agenda-calendar-scroll .rbc-month-view .rbc-row-content-scroll-container {
+  height: auto;
+  overflow: visible;
+}
+
+/* Espaço por baixo da última volta, para continuar a dar para clicar no dia. */
+.agenda-calendar-scroll .rbc-month-view .rbc-row-content {
+  padding-bottom: 14px;
+}
+
+/* Total de utentes no mesmo pino do mapa (MarcadoresUtentes). */
+.mapa-pino-total {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border: 2px solid #fff;
+  border-radius: 9px;
+  background: #212529;
+  color: #fff;
+  font: 700 11px/14px system-ui, sans-serif;
+  text-align: center;
 }
 
 .agenda-calendar-scroll .rbc-row-content {

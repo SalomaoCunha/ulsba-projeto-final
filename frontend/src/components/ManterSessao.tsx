@@ -55,10 +55,17 @@ export default function ManterSessao() {
     const intervalo = window.setInterval(verificar, VERIFICAR_A_CADA);
     // Ao voltar a um separador esquecido, os temporizadores podem estar atrasados.
     document.addEventListener('visibilitychange', verificar);
+    // Ao retroceder, o browser pode repor uma cópia da página tal como estava,
+    // com dados, mesmo depois de a sessão ter terminado.
+    const aoReporPagina = (evento: PageTransitionEvent) => {
+      if (evento.persisted && !localStorage.getItem('token')) window.location.replace('/login');
+    };
+    window.addEventListener('pageshow', aoReporPagina);
     return () => {
       eventos.forEach((evento) => window.removeEventListener(evento, registarAtividade));
       window.clearInterval(intervalo);
       document.removeEventListener('visibilitychange', verificar);
+      window.removeEventListener('pageshow', aoReporPagina);
     };
   }, [renovar]);
 

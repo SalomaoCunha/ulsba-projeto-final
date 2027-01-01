@@ -12,6 +12,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.routers import voltas_execucao
+from app.services import replaneamento
 from app.services.horarios_volta import (
     VisitaAgendaItem,
     ajustar_por_retirada_visita,
@@ -157,7 +158,7 @@ def rota(monkeypatch):
         return {"distancia_km": 10.0 * n, "duracao_min": 20.0 * n, "geometria": [],
                 "trocos": [{"distancia_km": 10.0, "duracao_min": 20.0}] * n}
 
-    monkeypatch.setattr(voltas_execucao, "estimar_rota_volta", estimar)
+    monkeypatch.setattr(replaneamento, "estimar_rota_volta", estimar)
     return pedidos
 
 
@@ -179,7 +180,8 @@ def test_retirar_refaz_horario_pela_rota_que_sobra(sem_obter, rota):
     assert conn.escritas("UPDATE visita SET inicio_previsto") == [(h(10, 14), h(10, 44), 3)]
     assert conn.escritas("UPDATE volta SET regresso_previsto") == [(h(10, 58), 10)]
     assert conn.escritas("UPDATE volta SET distancia_estimada_km") == [(30.0, 42, None, 10)]  # geometria vazia
-    assert conn.escritas("UPDATE paragem SET distancia_desde_anterior_km") == [(10.0, 101), (10.0, 103)]
+    assert conn.escritas("UPDATE paragem SET distancia_desde_anterior_km") == [
+        (10, [101, 103]), (10.0, 101), (10.0, 103)]
     assert conn.commits == 1
 
 
@@ -208,7 +210,7 @@ def test_paragem_com_outra_visita_continua_na_rota(sem_obter, rota):
 
 
 def test_sem_rota_as_seguintes_avancam_so_a_duracao(sem_obter, monkeypatch):
-    monkeypatch.setattr(voltas_execucao, "estimar_rota_volta", lambda conn, local_ids: None)
+    monkeypatch.setattr(replaneamento, "estimar_rota_volta", lambda conn, local_ids: None)
     conn = Conn([_linha(1, 101, h(10), h(10, 30)), _linha(2, 102, h(10, 30), h(11))])
     voltas_execucao.retirar_visita(10, 1, conn=conn, utilizador=UTILIZADOR)
     assert conn.escritas("UPDATE visita SET inicio_previsto") == [(h(10), h(10, 30), 2)]

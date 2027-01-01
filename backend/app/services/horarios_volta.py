@@ -451,7 +451,9 @@ def replanear_com_deslocacoes(
             fim = _garantir_tz(v.fim_previsto)
             duracao = fim - ini if ini is not None and fim is not None else timedelta(minutes=duracao_padrao_min)
             if v.estado in ("CANCELADA", "PENDENTE"):
-                continue  # não acontece: não ocupa tempo
+                # Não ocupa tempo; se chegou a começar, a equipa esteve lá a essa hora.
+                instante = max(instante, _garantir_tz(v.inicio_real) or instante)
+                continue
             if v.estado == "CONCLUIDA" or v.inicio_real is not None or v.fim_real is not None:
                 # O fim previsto de uma visita a decorrer já inclui o atraso
                 # com que começou: somar-lhe a duração contava-o a dobrar.

@@ -201,9 +201,13 @@ const MapaPercursoVolta: React.FC<Props> = ({
 }) => {
   // O número é a posição na volta (o mesmo da lista de visitas), contando
   // também as paragens sem coordenadas, que não se podem desenhar.
+  // Uma paragem só com visitas canceladas deixa de fazer parte do percurso (a
+  // menos que a volta toda tenha sido cancelada, que mostra o que estava planeado).
+  const naRota = (p: ParagemDetalhe) => p.visitas.some((v) => v.visitaEstado !== 'CANCELADA' || v.inicioReal !== null);
+  const algumaNaRota = paragens.some(naRota);
   const paragensComCoordenadas = paragens
     .map((p, i) => ({ ...p, numero: i + 1 }))
-    .filter((p): p is ParagemNoMapa => p.lat !== null && p.lng !== null);
+    .filter((p): p is ParagemNoMapa => p.lat !== null && p.lng !== null && (!algumaNaRota || naRota(p)));
   const pontos: [number, number][] = paragensComCoordenadas.map((p) => [p.lat, p.lng]);
   const temPercurso = percurso !== null && percurso !== undefined && percurso.length > 1;
 

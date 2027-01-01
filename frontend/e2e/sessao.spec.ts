@@ -61,3 +61,49 @@ test('um endereço errado mostra a página não encontrada', async ({ page }) =>
   await page.getByRole('link', { name: 'Voltar ao início' }).click();
   await expect(page).toHaveURL(/\/$/);
 });
+
+test('depois de sair, retroceder não mostra a página guardada pelo browser', async ({ page }) => {
+  await prepararPagina(page);
+  await page.goto('/equipas');
+  await expect(page.getByRole('heading', { name: 'Equipas' })).toBeVisible();
+  const repor = () => page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await repor();
+  await expect(page.getByRole('heading', { name: 'Equipas' })).toBeVisible(); // com sessão, fica onde estava
+  await page.evaluate(() => window.localStorage.removeItem('token'));
+  await repor();
+  await expect(page).toHaveURL(/\/login$/);
+});
+
+test('uma renovação a meio não volta a abrir a sessão de quem saiu', async ({ page }) => {
+  await entrarComToken(page, 30);
+  await page.route('**/api/v1/auth/renovar', async (rota) => {
+    await page.evaluate(() => window.localStorage.removeItem('token'));
+    await rota.fulfill({ json: { access_token: token(120), token_type: 'bearer' } });
+  });
+  await page.goto('/equipas');
+  await page.getByRole('heading', { name: 'Equipas' }).click();
+  const resposta = page.waitForResponse('**/auth/renovar');
+  await page.clock.fastForward('00:30');
+  await resposta;
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => window.localStorage.getItem('token'))).toBeNull();
+});
+
+test('parado, o aviso aparece ao voltar a um separador esquecido e no máximo 65 minutos depois', async ({ page }) => {
+  await prepararPagina(page);
+  // Como no servidor: cada renovação dá 60 minutos a partir desse momento.
+  let agora = 0;
+  await page.addInitScript((valor) => window.localStorage.setItem('token', valor), token(60));
+  await page.route('**/api/v1/auth/renovar', (rota) => rota.fulfill({ json: { access_token: token(agora + 60), token_type: 'bearer' } }));
+  const aviso = page.getByText('A sua sessão está a terminar');
+  const avancar = async (minutos: number) => { agora += minutos; await page.clock.fastForward(minutos * 60_000); };
+  await page.goto('/equipas');
+  await page.getByRole('heading', { name: 'Equipas' }).click(); // último clique
+  await avancar(11); // renova-se ainda por causa desse clique
+  await expect.poll(() => page.evaluate(() => window.localStorage.getItem('token'))).toBe(token(71));
+  await avancar(49);
+  await expect(aviso).toBeHidden(); // 60 min depois do clique
+  await avancar(7);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(aviso).toBeVisible();
+});

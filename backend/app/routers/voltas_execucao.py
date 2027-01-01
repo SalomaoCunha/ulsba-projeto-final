@@ -19,25 +19,22 @@ from app.services.horarios_volta import (
     VisitaAgendaItem,
     ajustar_por_atraso_saida,
     ajustar_por_atraso_visita,
-    ajustar_por_retirada_visita,
-    replanear_com_deslocacoes,
 )
 from app.services.permissoes_visitas import LEITURA_VOLTA_SQL, exigir_execucao_visita, exigir_execucao_volta
+from app.services.replaneamento import carregar_linhas, replanear_sem_visita
 from app.services.voltas_comum import (
     LISBOA,
     auditar_horarios_reais,
     carregar_visitas_para_ajuste,
     commit_ou_erro,
-    estimar_rota_volta,
-    gravar_rota,
     hora_lisboa,
-    limpar_rota,
     normalizar_dt,
-    obter_fator_tempo_viagem,
     obter_hora_limite_beja,
     tratar_erro_bd,
+    validar_fim_real_antes_da_seguinte,
     validar_horarios_reais_coerentes,
     validar_inicio_real_apos_deslocacao,
+    validar_partida_real_antes_da_primeira,
     validar_regresso_real_apos_deslocacao,
 )
 
@@ -269,6 +266,11 @@ def registar_horarios_reais_volta(
         regresso_real=novo_regresso_real,
         visitas=visitas_volta,
     )
+    # A saída tem de dar tempo para chegar à primeira visita já começada.
+    if dados.partida_real is not None and nova_partida_real != volta["partida_real"]:
+        validar_partida_real_antes_da_primeira(
+            conn, volta_id=volta_id, visitas=visitas_volta, nova_partida_real=nova_partida_real
+        )
     # O regresso tem de dar tempo para a deslocação da última visita até Beja.
     if dados.regresso_real is not None:
         validar_regresso_real_apos_deslocacao(
@@ -361,18 +363,6 @@ def registar_horarios_reais_volta(
     return obter(volta_id, conn, utilizador)
 
 
-def _validar_fim_antes_da_visita_seguinte(visitas: list[VisitaAgendaItem], visita_id: int, fim_real) -> None:
-    # Ao corrigir o fim de uma visita, a seguinte pode já ter começado.
-    indice = next((i for i, v in enumerate(visitas) if v.visita_id == visita_id), None)
-    if indice is None:
-        return
-    inicios = [v.inicio_real for v in visitas[indice + 1:] if v.inicio_real is not None and v.estado != "CANCELADA"]
-    if inicios and normalizar_dt(fim_real) > min(inicios):
-        raise HTTPException(
-            400, f"A visita seguinte começou às {hora_lisboa(min(inicios))}: o fim desta não pode ser depois dessa hora."
-        )
-
-
 @router.put("/{volta_id}/visitas/{visita_id}/horarios-reais")
 def registar_horarios_reais_visita(
     volta_id: int,
@@ -446,7 +436,9 @@ def registar_horarios_reais_visita(
         )
 
     if dados.fim_real is not None:
-        _validar_fim_antes_da_visita_seguinte(visitas, visita_id, dados.fim_real)
+        validar_fim_real_antes_da_seguinte(
+            conn, volta_id=volta_id, visitas=visitas, visita_id=visita_id, novo_fim_real=dados.fim_real
+        )
 
     hora_limite_beja = obter_hora_limite_beja(conn)
 
@@ -573,24 +565,24 @@ def cancelar_visita(
     utilizador: dict = Depends(get_current_user),
 ):
     # Cancela uma visita individual (não a volta toda) com motivo
-    # obrigatório — não ajusta horários de outras visitas: uma visita
-    # cancelada simplesmente deixa de contar para os cálculos do resumo
-    # (ver calcular_resumo_volta, que ignora visitas CANCELADA).
+    # obrigatório. A visita continua na ficha, mas a equipa deixa de lá ir:
+    # as seguintes por começar, o regresso e a rota são refeitos sem ela. Se
+    # já tinha começado, a equipa foi ao local e os horários ficam como estão.
     ambito = "" if utilizador["vista_geral"] else f" AND {LEITURA_VOLTA_SQL}"
     parametros = [volta_id]
     if not utilizador["vista_geral"]:
         parametros.extend([utilizador["id"], utilizador["id"]])
-    if conn.execute(f"SELECT id FROM volta v WHERE v.id = %s {ambito} FOR UPDATE OF v", parametros).fetchone() is None:
-        raise HTTPException(404, "Volta não encontrada.")
-    visita = conn.execute(
-        """
-        SELECT vis.id, vis.estado
-        FROM visita vis
-        JOIN paragem p ON p.id = vis.paragem_id
-        WHERE p.volta_id = %s AND vis.id = %s
+    volta = conn.execute(
+        f"""
+        SELECT v.id, v.estado, v.partida_prevista, v.partida_real, v.regresso_previsto
+        FROM volta v WHERE v.id = %s {ambito} FOR UPDATE OF v
         """,
-        (volta_id, visita_id),
+        parametros,
     ).fetchone()
+    if volta is None:
+        raise HTTPException(404, "Volta não encontrada.")
+    linhas = carregar_linhas(conn, volta_id)
+    visita = next((l for l in linhas if l["id"] == visita_id), None)
     if visita is None:
         raise HTTPException(status_code=404, detail="Visita não encontrada nesta volta")
     if visita["estado"] in ("CONCLUIDA", "CANCELADA"):
@@ -601,10 +593,13 @@ def cancelar_visita(
     if not dados.motivo.strip():
         raise HTTPException(status_code=400, detail="Indica o motivo do cancelamento")
 
-    conn.execute(
-        "UPDATE visita SET estado = 'CANCELADA', motivo_cancelamento = %s WHERE id = %s",
-        (dados.motivo.strip(), visita_id),
-    )
+    with tratar_erro_bd(conn):
+        conn.execute(
+            "UPDATE visita SET estado = 'CANCELADA', motivo_cancelamento = %s WHERE id = %s",
+            (dados.motivo.strip(), visita_id),
+        )
+        if visita["inicio_real"] is None:
+            replanear_sem_visita(conn, volta, linhas, visita_id)
     # fn_validar_volta_atual (trigger DEFERRABLE, migração 0003) exige pelo
     # menos uma visita não cancelada numa volta CONFIRMADA/EM_CURSO/CONCLUIDA
     # — cancelar a última visita ativa dessas volta só é detetado aqui, no
@@ -643,18 +638,7 @@ def retirar_visita(
     if volta["estado"] not in ("RASCUNHO", "CONFIRMADA", "EM_CURSO"):
         raise HTTPException(409, "Só é possível retirar visitas de uma volta ainda não concluída nem cancelada.")
 
-    linhas = conn.execute(
-        """
-        SELECT vis.id, vis.estado, vis.inicio_previsto, vis.fim_previsto,
-               vis.inicio_real, vis.fim_real, vis.paragem_id,
-               p.ordem, p.local_id
-        FROM visita vis
-        JOIN paragem p ON p.id = vis.paragem_id
-        WHERE p.volta_id = %s
-        ORDER BY p.ordem, vis.inicio_previsto, vis.id
-        """,
-        (volta_id,),
-    ).fetchall()
+    linhas = carregar_linhas(conn, volta_id)
     alvo = next((l for l in linhas if l["id"] == visita_id), None)
     if alvo is None:
         raise HTTPException(404, "Visita não encontrada nesta volta.")
@@ -663,37 +647,6 @@ def retirar_visita(
     ativas = [l for l in linhas if l["estado"] != "CANCELADA"]
     if len(ativas) <= 1:
         raise HTTPException(409, "É a única visita da volta: cancele a volta em vez de retirar a visita.")
-
-    visitas = [
-        VisitaAgendaItem(
-            visita_id=l["id"], paragem_ordem=l["ordem"], estado=l["estado"],
-            inicio_previsto=l["inicio_previsto"], fim_previsto=l["fim_previsto"],
-            inicio_real=l["inicio_real"], fim_real=l["fim_real"],
-        )
-        for l in linhas
-    ]
-
-    # Paragens que continuam a ser visitadas, pela ordem (sem a visita retirada).
-    grupos: dict[int, list[VisitaAgendaItem]] = {}
-    locais: dict[int, int] = {}
-    for l, v in zip(linhas, visitas):
-        if l["id"] != visita_id and l["estado"] != "CANCELADA":
-            grupos.setdefault(l["paragem_id"], []).append(v)
-            locais[l["paragem_id"]] = l["local_id"]
-
-    partida = volta["partida_real"] or volta["partida_prevista"]
-    rota = estimar_rota_volta(conn, [locais[pid] for pid in grupos]) if partida else None
-    tempos_viagem_min: Optional[list[int]] = None
-    if rota is not None:
-        fator = obter_fator_tempo_viagem(conn)
-        tempos_viagem_min = [round(t["duracao_min"] * fator) for t in rota["trocos"]]
-        ajustadas, regresso = replanear_com_deslocacoes(
-            partida=partida, paragens=list(grupos.values()), tempos_viagem_min=tempos_viagem_min,
-            manter={l["id"] for l in linhas[:linhas.index(alvo)]},
-        )
-    else:
-        ajustadas, libertado = ajustar_por_retirada_visita(visitas=visitas, visita_id=visita_id)
-        regresso = volta["regresso_previsto"] - libertado if volta["regresso_previsto"] else None
 
     with tratar_erro_bd(conn):
         conn.execute(
@@ -721,18 +674,7 @@ def retirar_visita(
         if not any(l["paragem_id"] == alvo["paragem_id"] and l["id"] != visita_id for l in linhas):
             # Paragem sem nenhuma visita (nem cancelada): deixa de existir.
             conn.execute("DELETE FROM paragem WHERE id = %s", (alvo["paragem_id"],))
-        for v in ajustadas:
-            conn.execute(
-                "UPDATE visita SET inicio_previsto = %s, fim_previsto = %s WHERE id = %s",
-                (v.inicio_previsto, v.fim_previsto, v.visita_id),
-            )
-        if regresso is not None:
-            conn.execute("UPDATE volta SET regresso_previsto = %s WHERE id = %s", (regresso, volta_id))
-        if rota is not None:
-            # A volta passa a ter a distância, a deslocação e o percurso da rota que sobra.
-            gravar_rota(conn, volta_id, list(grupos), rota, sum(tempos_viagem_min))
-        else:
-            limpar_rota(conn, volta_id)
+        replanear_sem_visita(conn, volta, linhas, visita_id)
         commit_ou_erro(conn)
 
     return obter(volta_id, conn, utilizador)

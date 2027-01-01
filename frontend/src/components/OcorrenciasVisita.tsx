@@ -42,7 +42,7 @@ function NotaOcorrencia({ ocorrencia: o, podeCorrigir, onCorrigida }: { ocorrenc
       <div className="d-flex gap-2 flex-wrap align-items-center small fw-semibold mb-1">
         {o.tipoDesignacao}<span className="text-muted fw-normal">· {o.visibilidade === 'CLINICA' ? 'Clínica' : 'Operacional'}</span>
         {podeCorrigir && !aCorrigir && (
-          <button type="button" className="btn btn-link btn-sm p-0 ms-auto text-secondary" onClick={() => setACorrigir(true)}>Corrigir</button>
+          <button type="button" className="btn btn-outline-secondary btn-sm ms-auto" onClick={() => setACorrigir(true)}>Corrigir</button>
         )}
       </div>
       {aCorrigir ? (

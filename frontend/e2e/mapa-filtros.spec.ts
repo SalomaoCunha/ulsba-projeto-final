@@ -59,9 +59,13 @@ test('dashboard: utentes do mesmo lar partilham um pino com a lista', async ({ p
   await page.goto('/');
   await page.getByLabel('Tipo de local').selectOption('Lar');
   await expect(page.locator('.leaflet-marker-icon')).toHaveCount(1);
-  await page.locator('.leaflet-marker-icon[title="Maria Santos, João Pereira"]').click();
+  const pino = page.locator('.leaflet-marker-icon[title="Maria Santos, João Pereira"]');
+  await expect(pino.locator('.mapa-pino-total')).toHaveText('2');
+  await pino.click();
   await expect(page.locator('.leaflet-popup')).toContainText('Maria Santos');
   await expect(page.locator('.leaflet-popup')).toContainText('João Pereira');
+  await expect(page.getByRole('img', { name: 'Prioridade: Urgente 0 dias' })).toHaveCSS('background-color', 'rgb(224, 57, 43)');
+  await expect(page.getByRole('img', { name: 'Prioridade: Urgente 1 dia' })).toHaveCSS('background-color', 'rgb(239, 138, 28)');
 });
 
 test('mapa: estado das visitas, várias prioridades e ponto de referência', async ({ page }) => {

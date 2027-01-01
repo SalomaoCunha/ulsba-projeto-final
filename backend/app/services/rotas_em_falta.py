@@ -17,7 +17,9 @@ import time
 import psycopg
 from psycopg.rows import dict_row
 
-from app.services.voltas_comum import estimar_rota_volta, gravar_rota, obter_fator_tempo_viagem, percurso_wkt
+from app.services.voltas_comum import (
+    estimar_rota_volta, gravar_rota, obter_fator_tempo_viagem, paragens_na_rota, percurso_wkt,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -34,10 +36,7 @@ def ligar(url: str):
 
 
 def _paragens(conn, volta_id: int) -> list[tuple[int, int]]:
-    linhas = conn.execute(
-        "SELECT id, local_id FROM paragem WHERE volta_id = %s ORDER BY ordem", (volta_id,)
-    ).fetchall()
-    return [(l["id"], l["local_id"]) for l in linhas]
+    return [(l["id"], l["local_id"]) for l in paragens_na_rota(conn, volta_id)]
 
 
 def _gravar_rota(conn, volta_id: int, paragens: list[tuple[int, int]], rota: dict, tempo_min: int) -> bool:

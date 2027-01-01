@@ -27,6 +27,21 @@ const TIPOS_LOCAL: { codigo: TipoLocalCodigo; label: string }[] = [
 ];
 
 const CODIGO_POSTAL = /^\d{4}-\d{3}$/;
+const ERRO_CODIGO_POSTAL = 'Código postal inválido, use o formato 7800-123.';
+// O campo é opcional: vazio é válido.
+const codigoPostalInvalido = (valor: string) => valor.trim() !== '' && !CODIGO_POSTAL.test(valor.trim());
+
+// Campos do local novo que podem ter erro, com o id do elemento no ecrã.
+const ID_CAMPO_LOCAL = {
+  nome: 'novo-local-nome',
+  morada: 'novo-local-morada',
+  codigoPostal: 'novo-local-codigo-postal',
+  localidade: 'novo-local-localidade',
+  concelhoId: 'novo-local-concelho',
+  mapa: 'novo-local-mapa',
+};
+type CampoLocal = keyof typeof ID_CAMPO_LOCAL;
+interface ErroLocal { campo: CampoLocal; mensagem: string }
 
 // Ponto de partida do mapa ao criar um novo local: Beja (sede da ULSBA),
 // usado só como centro inicial — tem de ser confirmado/ajustado pelo utilizador.
@@ -55,7 +70,8 @@ const NovoUtentePage: React.FC = () => {
   const [carregandoReferencias, setCarregandoReferencias] = useState(true);
   const [aGuardar, setAGuardar] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
-  const [erroLocal, setErroLocal] = useState<string | null>(null);
+  // Erro do local novo e o campo a que pertence, para aparecer junto dele.
+  const [erroLocal, setErroLocal] = useState<ErroLocal | null>(null);
   // Alterna entre "escolher local existente" (false) e "criar novo local
   // nesta ficha" (true) — true por omissão se ainda não existir nenhum local.
   const [modoCriarLocal, setModoCriarLocal] = useState(false);
@@ -144,7 +160,8 @@ const NovoUtentePage: React.FC = () => {
       ...atual,
       [name]: name === 'tipo' ? (value as TipoLocalCodigo) : value,
     }));
-    setErroLocal(null);
+    // O erro de outro campo continua à vista; o do mapa depende da morada.
+    setErroLocal((atual) => (atual?.campo === name || atual?.campo === 'mapa' ? null : atual));
     if (['morada', 'codigoPostal', 'localidade', 'concelhoId'].includes(name)) {
       setPontoLocalConfirmado(false);
       setSugestaoAproximada(false);
@@ -211,12 +228,34 @@ const NovoUtentePage: React.FC = () => {
       });
   };
 
+  // Mostra o erro e leva o ecrã e o cursor até ao campo.
+  const mostrarErroLocal = (erroDoLocal: ErroLocal) => {
+    setErroLocal(erroDoLocal);
+    const elemento = document.getElementById(ID_CAMPO_LOCAL[erroDoLocal.campo]);
+    elemento?.scrollIntoView({ block: 'center' });
+    elemento?.focus({ preventScroll: true });
+  };
+
+  // Avisa logo ao sair do campo, sem esperar que se tente guardar.
+  const validarCodigoPostalAoSair = () => {
+    if (codigoPostalInvalido(dadosLocal.codigoPostal)) setErroLocal({ campo: 'codigoPostal', mensagem: ERRO_CODIGO_POSTAL });
+  };
+
+  const classeCampo = (campo: CampoLocal, base = 'form-control') => `${base} bg-light${erroLocal?.campo === campo ? ' is-invalid' : ''}`;
+  const acessibilidadeErro = (campo: CampoLocal) =>
+    erroLocal?.campo === campo ? { 'aria-invalid': true, 'aria-describedby': `erro-local-${campo}` } : {};
+  const mensagemDoCampo = (campo: CampoLocal) =>
+    erroLocal?.campo === campo && <div id={`erro-local-${campo}`} className="invalid-feedback" role="alert">{erroLocal.mensagem}</div>;
+
   // Botão explícito "Procurar morada": pede a sugestão imediatamente, sem
   // esperar pelo debounce — mais intuitivo do que confiar só na escrita.
   const procurarMoradaManualmente = () => {
     const consultas = construirConsultasGeocoding();
     if (!consultas) {
-      setErroLocal('Preenche pelo menos a morada e a localidade antes de procurar.');
+      mostrarErroLocal({
+        campo: dadosLocal.morada.trim() ? 'localidade' : 'morada',
+        mensagem: 'Preenche a morada e a localidade antes de procurar.',
+      });
       return;
     }
     setErroLocal(null);
@@ -254,21 +293,17 @@ const NovoUtentePage: React.FC = () => {
   // campos obrigatórios e garante que a localização no mapa foi confirmada
   // e cai dentro de Portugal continental (evita locais com coordenadas
   // trocadas ou fora da área de atuação da ULSBA).
-  const validarLocal = (): string | null => {
-    if (!dadosLocal.morada.trim()) return 'Indica a morada do local.';
-    if (dadosLocal.codigoPostal.trim() && !CODIGO_POSTAL.test(dadosLocal.codigoPostal.trim())) {
-      return 'Código postal inválido, use o formato 7800-123.';
-    }
-    if (!dadosLocal.localidade.trim()) return 'Indica a localidade do local.';
-    if (!dadosLocal.concelhoId) return 'Seleciona o concelho do local.';
-    if (dadosLocal.tipo !== 'DOMICILIO' && !dadosLocal.nome.trim()) {
-      return 'Indica o nome do local.';
-    }
+  const validarLocal = (): ErroLocal | null => {
+    if (dadosLocal.tipo !== 'DOMICILIO' && !dadosLocal.nome.trim()) return { campo: 'nome', mensagem: 'Indica o nome do local.' };
+    if (!dadosLocal.morada.trim()) return { campo: 'morada', mensagem: 'Indica a morada do local.' };
+    if (codigoPostalInvalido(dadosLocal.codigoPostal)) return { campo: 'codigoPostal', mensagem: ERRO_CODIGO_POSTAL };
+    if (!dadosLocal.localidade.trim()) return { campo: 'localidade', mensagem: 'Indica a localidade do local.' };
+    if (!dadosLocal.concelhoId) return { campo: 'concelhoId', mensagem: 'Seleciona o concelho do local.' };
     if (!pontoLocalConfirmado) {
-      return 'Confirma ou ajusta a localização no mapa antes de continuar.';
+      return { campo: 'mapa', mensagem: 'Confirma ou ajusta a localização no mapa antes de continuar.' };
     }
     if (!coordenadasEmPortugalContinental(pontoLocal.lat, pontoLocal.lng)) {
-      return 'A localização tem de estar dentro de Portugal continental.';
+      return { campo: 'mapa', mensagem: 'A localização tem de estar dentro de Portugal continental.' };
     }
     return null;
   };
@@ -291,7 +326,7 @@ const NovoUtentePage: React.FC = () => {
     if (modoCriarLocal) {
       const erroValidacaoLocal = validarLocal();
       if (erroValidacaoLocal) {
-        setErroLocal(erroValidacaoLocal);
+        mostrarErroLocal(erroValidacaoLocal);
         return;
       }
     }
@@ -495,13 +530,15 @@ const NovoUtentePage: React.FC = () => {
                       </label>
                       <input
                         id="novo-local-nome"
-                        className="form-control bg-light"
+                        className={classeCampo('nome')}
+                        {...acessibilidadeErro('nome')}
                         name="nome"
                         value={dadosLocal.nome}
                         onChange={handleLocalChange}
                         required={dadosLocal.tipo !== 'DOMICILIO'}
                         placeholder="Ex.: nome da instituição"
                       />
+                      {mensagemDoCampo('nome')}
                     </div>
                     <div className="col-12">
                       <label htmlFor="novo-local-morada" className="form-label text-muted small fw-medium">
@@ -509,13 +546,15 @@ const NovoUtentePage: React.FC = () => {
                       </label>
                       <input
                         id="novo-local-morada"
-                        className="form-control bg-light"
+                        className={classeCampo('morada')}
+                        {...acessibilidadeErro('morada')}
                         name="morada"
                         value={dadosLocal.morada}
                         onChange={handleLocalChange}
                         required
                         autoComplete="street-address"
                       />
+                      {mensagemDoCampo('morada')}
                     </div>
                     <div className="col-12 col-md-4">
                       <label htmlFor="novo-local-codigo-postal" className="form-label text-muted small fw-medium">
@@ -523,7 +562,9 @@ const NovoUtentePage: React.FC = () => {
                       </label>
                       <input
                         id="novo-local-codigo-postal"
-                        className="form-control bg-light"
+                        className={classeCampo('codigoPostal')}
+                        {...acessibilidadeErro('codigoPostal')}
+                        onBlur={validarCodigoPostalAoSair}
                         name="codigoPostal"
                         placeholder="7800-123"
                         maxLength={8}
@@ -531,6 +572,7 @@ const NovoUtentePage: React.FC = () => {
                         onChange={handleLocalChange}
                         autoComplete="postal-code"
                       />
+                      {mensagemDoCampo('codigoPostal')}
                     </div>
                     <div className="col-12 col-md-4">
                       <label htmlFor="novo-local-localidade" className="form-label text-muted small fw-medium">
@@ -538,13 +580,15 @@ const NovoUtentePage: React.FC = () => {
                       </label>
                       <input
                         id="novo-local-localidade"
-                        className="form-control bg-light"
+                        className={classeCampo('localidade')}
+                        {...acessibilidadeErro('localidade')}
                         name="localidade"
                         value={dadosLocal.localidade}
                         onChange={handleLocalChange}
                         required
                         autoComplete="address-level2"
                       />
+                      {mensagemDoCampo('localidade')}
                     </div>
                     <div className="col-12 col-md-4">
                       <label htmlFor="novo-local-concelho" className="form-label text-muted small fw-medium">
@@ -552,7 +596,8 @@ const NovoUtentePage: React.FC = () => {
                       </label>
                       <select
                         id="novo-local-concelho"
-                        className="form-select bg-light"
+                        className={classeCampo('concelhoId', 'form-select')}
+                        {...acessibilidadeErro('concelhoId')}
                         name="concelhoId"
                         value={dadosLocal.concelhoId}
                         onChange={handleLocalChange}
@@ -563,6 +608,7 @@ const NovoUtentePage: React.FC = () => {
                           <option key={concelho.id} value={concelho.id}>{concelho.nome}</option>
                         ))}
                       </select>
+                      {mensagemDoCampo('concelhoId')}
                     </div>
                     <div className="col-12 col-md-6">
                       <label htmlFor="novo-local-contacto" className="form-label text-muted small fw-medium">
@@ -597,8 +643,9 @@ const NovoUtentePage: React.FC = () => {
                   </div>
                   {/* Altura explícita: o MapaLeaflet tem um .card com h-100, que não
                       resolve percentagem nenhuma dentro de uma <section> sem altura
-                      própria — sem isto o mapa fica com 0px de altura. */}
-                  <div style={{ height: '360px' }}>
+                      própria. Igual à altura mínima desse .card: com menos, o mapa passava por
+                      cima do texto e do erro que vêm a seguir. */}
+                  <div id="novo-local-mapa" tabIndex={-1} style={{ height: '420px' }}>
                     <MapaLeaflet
                       utentes={[]}
                       modoEdicao
@@ -650,7 +697,7 @@ const NovoUtentePage: React.FC = () => {
                       </span>
                     )}
                   </div>
-                  {erroLocal && <div className="alert alert-danger small mt-2 mb-0" role="alert">{erroLocal}</div>}
+                  {erroLocal?.campo === 'mapa' && <div className="alert alert-danger small mt-2 mb-0" role="alert">{erroLocal.mensagem}</div>}
                 </section>
               ) : (
                 <>
@@ -675,7 +722,7 @@ const NovoUtentePage: React.FC = () => {
                   </select>
                   <button
                     type="button"
-                    className="btn btn-link btn-sm px-0"
+                    className="btn btn-outline-success btn-sm mt-2"
                     onClick={iniciarCriacaoLocal}
                     disabled={aGuardar || carregandoReferencias}
                   >

@@ -37,7 +37,7 @@ function EventoCalendario({ event }: EventProps<EventoAgenda>) {
   return (
     <div className="agenda-evento">
       <div>{formatarHora(event.resource.partidaPrevista)} → {formatarHora(event.resource.regressoPrevisto)}</div>
-      <div className="small text-muted">{event.resource.equipaCodigo ?? 'Sem equipa'}</div>
+      <div className="small">{event.resource.equipaCodigo ?? 'Sem equipa'}</div>
     </div>
   );
 }

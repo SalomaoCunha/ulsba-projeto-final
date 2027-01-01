@@ -163,3 +163,76 @@ test('marcar como feita não deixa fechar com visitas por fazer', async ({ page 
   await expect(modal.getByRole('listitem')).toHaveText('Maria Santos');
   await expect(modal.getByRole('button', { name: 'Fechar mesmo assim' })).toBeDisabled();
 });
+
+test('nova volta: desfazer uma hora repõe as seguintes, e as setas trocam a ordem das paragens', async ({ page }) => {
+  await abrir(page);
+  const pedidos: number[][] = [];
+  await page.route('**/api/v1/voltas/prever-horarios', (rota) => {
+    const ids: number[] = rota.request().postDataJSON().utente_ids;
+    pedidos.push(ids);
+    return rota.fulfill({ json: {
+      distancia_km: 20, geometria: [[38.0138, -7.8697], [38.015, -7.863], [38.0138, -7.8697]], tempos_viagem_min: [14, 14, 14],
+      horarios_visitas: ids.map((id, i) => ({ utente_id: id, paragem_ordem: i + 1, inicio: ['09:44:00', '10:28:00'][i], fim: ['10:14:00', '10:58:00'][i] })),
+      regresso_previsto: '11:12:00', duracao_visita_min: 10, duracao_visita_max: 180,
+    } });
+  });
+  let criada: { utente_ids: number[] } | undefined;
+  await page.route('**/api/v1/voltas', (rota) => {
+    if (rota.request().method() !== 'POST') return rota.fallback();
+    criada = rota.request().postDataJSON();
+    return rota.fulfill({ status: 201, json: { id: 7 } });
+  });
+  await page.goto('/agenda');
+  await expect(page.locator('.rbc-header').first()).toHaveText('seg');
+  const dia = await page.locator('.rbc-day-bg').nth(18).boundingBox();
+  await page.mouse.click(dia!.x + dia!.width / 2, dia!.y + dia!.height - 10);
+  await page.locator('#equipa-rota').selectOption({ index: 1 });
+  await page.locator('#viatura-rota').selectOption({ index: 1 });
+  await page.locator('#utente-rota-1').check();
+  await page.locator('#utente-rota-2').check();
+  await page.clock.fastForward(600);
+
+  const maria = page.getByLabel('Início da visita de Maria Santos');
+  const joao = page.getByLabel('Início da visita de João Pereira');
+  await maria.fill('10:00');
+  await maria.press('Enter');
+  await expect(joao).toHaveValue('10:44');
+  await maria.fill('09:44');
+  await maria.press('Enter');
+  await expect(joao).toHaveValue('10:28');
+
+  const ordem = page.getByRole('list', { name: 'Ordem das paragens' }).getByRole('listitem');
+  await expect(ordem.first()).toContainText('1. Maria Santos');
+  await expect(page.getByRole('button', { name: 'Subir Maria Santos' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Descer João Pereira' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Subir João Pereira' }).click();
+  await expect(ordem.first()).toContainText('1. João Pereira');
+  await page.clock.fastForward(600);
+  await expect(joao).toHaveValue('09:44');
+  await expect(maria).toHaveValue('10:28');
+  expect(pedidos.at(-1)).toEqual([2, 1]);
+  await page.getByRole('button', { name: 'Criar volta' }).click();
+  await expect.poll(() => criada?.utente_ids).toEqual([2, 1]);
+});
+
+test('horas reais: avisa de um início antes da saída prevista e limita o fim pela viagem até à seguinte', async ({ page }) => {
+  const primeira = { ...visita, visita_estado: 'CONCLUIDA', inicio_real: '2026-11-13T09:46:00Z', fim_real: '2026-11-13T10:16:00Z', fim_real_maximo: '2026-11-13T10:22:00Z', pode_registar_horarios: true };
+  const segunda = { ...visita, visita_id: 2, utente_id: 2, utente_nome: 'João Pereira', visita_estado: 'EM_CURSO', inicio_real: '2026-11-13T10:33:00Z' };
+  await abrir(page, {
+    ...volta, estado: 'EM_CURSO', pode_registar_horarios: true, partida_real_maxima: '2026-11-13T09:35:00Z',
+    paragens: [{ ...volta.paragens[0], visitas: [primeira] }, { ...volta.paragens[0], ordem: 2, visitas: [segunda] }],
+  });
+  const previsao = { visitas_alteradas: [], regresso_previsto: null, compromete_regresso_beja: false, aviso_regresso_beja: null, conflitos: [], token_previsao: 'x' };
+  await page.route('**/api/v1/voltas/7/visitas/1/horarios-reais', (rota) => rota.fulfill({ json: previsao }));
+  const gravar = page.getByRole('button', { name: 'Corrigir horários da visita' });
+  await expect(page.getByText('Até às 09:35')).toBeVisible();
+  await page.getByLabel('Fim real').fill('10:30');
+  await expect(page.getByText('Só até às 10:22.')).toBeVisible();
+  await expect(gravar).toBeDisabled();
+  await page.getByLabel('Fim real').fill('10:20');
+  await page.getByLabel('Início real').fill('09:10');
+  const aviso = page.getByText('A saída da Base estava prevista para as 09:30.', { exact: false });
+  await expect(aviso).toHaveCount(1);
+  await gravar.click();
+  await expect(page.getByRole('dialog').getByText('A saída da Base estava prevista', { exact: false })).toBeVisible();
+});
