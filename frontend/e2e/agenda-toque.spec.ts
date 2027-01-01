@@ -24,8 +24,10 @@ const fechar = async (page: Page) => {
 test('mês: tocar num dia vazio abre o formulário desse dia', async ({ page }) => {
   // Toca por baixo do número 18, no fundo da célula.
   const numero = page.locator('.rbc-date-cell').filter({ hasText: /^18$/ });
-  await numero.scrollIntoViewIfNeeded();
-  const linha = (await page.locator('.rbc-month-row').filter({ has: numero }).boundingBox())!;
+  const semana = page.locator('.rbc-month-row').filter({ has: numero });
+  // A semana inteira: se só o número estiver no ecrã, o toque cai fora dele.
+  await semana.evaluate((linha) => linha.scrollIntoView({ block: 'center' }));
+  const linha = (await semana.boundingBox())!;
   const caixa = (await numero.boundingBox())!;
   await page.touchscreen.tap(caixa.x + caixa.width / 2, linha.y + linha.height - 10);
   await expect(page.getByRole('dialog')).toContainText('Equipa da volta · 18/11/2026');
