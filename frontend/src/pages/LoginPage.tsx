@@ -5,12 +5,11 @@ import { apiFetch, lerAvisoLogin, limparAvisoLogin } from '../services/apiClient
 // O servidor adormece quando não é usado; a partir daqui explica-se a demora.
 const DEMORA_MS = 4000;
 
-// Página de autenticação. Os campos vêm pré-preenchidos com uma conta de teste
-// (coordenador) só para facilitar o desenvolvimento/demonstração — não há aqui
-// nenhuma validação de credenciais no frontend, isso é feito pelo backend.
+// Página de autenticação. Não há aqui nenhuma validação de credenciais no
+// frontend, isso é feito pelo backend.
 export default function LoginPage() {
-  const [email, setEmail] = useState('coordenador.teste@ulsba.invalid');
-  const [password, setPassword] = useState('Teste@1234');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [erro, setErro] = useState('');
   const [loading, setLoading] = useState(false);
   const [demorado, setDemorado] = useState(false);
